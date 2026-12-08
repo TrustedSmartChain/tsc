@@ -16,11 +16,11 @@ func TestGenesisRoundTrip(t *testing.T) {
 	node := f.addNode(nodeTypeTrust, networktypes.NodeActive)
 
 	// Burn some quota so the export carries counters.
-	require.NoError(t, f.k.CheckAndConsumeGaslessQuota(f.ctx, &types.MsgAttestRwa{
+	require.NoError(t, f.k.AdmitFeeExempt(f.ctx, &types.MsgAttestRwa{
 		NodeAddress:  node.Address,
 		Attestations: attestations(1),
 	}))
-	require.NoError(t, f.k.CheckAndConsumeGaslessQuota(f.ctx, &types.MsgAttestRwu{
+	require.NoError(t, f.k.AdmitFeeExempt(f.ctx, &types.MsgAttestRwu{
 		NodeAddress:  node.Address,
 		Attestations: attestations(1),
 	}))

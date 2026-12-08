@@ -11,6 +11,7 @@ func (app *ChainApp) RegisterUpgradeHandlers() {
 	app.registerV4UpgradeHandler()
 	app.registerV4_1UpgradeHandler()
 	app.registerV4_2UpgradeHandler()
+	app.registerV4_3UpgradeHandler()
 
 	upgradeInfo, err := app.UpgradeKeeper.ReadUpgradeInfoFromDisk()
 	if err != nil {
@@ -32,10 +33,15 @@ func (app *ChainApp) RegisterUpgradeHandlers() {
 // a plain load.
 //
 // A fork upgrade has no plan, so upgrade-info.json does not name it: the file
-// still holds whichever plan-based upgrade ran last (v3 on mainnet). A
-// scheduled v4.2 fork therefore wins over the file unless the file names v4.2
-// itself, in which case v4.2 arrived through a plan and the plan height
-// applies.
+// still holds whichever plan-based upgrade ran last (v3 on mainnet until
+// v4.2, which mainnet took through a plan at height 913300, so the file now
+// names it). A scheduled v4.2 fork therefore wins over the file unless the
+// file names v4.2 itself, in which case v4.2 arrived through a plan and the
+// plan height applies.
+//
+// Only v4.2 is handled here. v4.3 has no store changes today; if it ever
+// gains some, it must be added here (plan and fork routes alike) with a
+// fork-path test, as v4.2 has.
 func pendingStoreUpgrades(upgradeInfo upgradetypes.Plan, forkHeightV4_2 int64) (int64, *storetypes.StoreUpgrades) {
 	if forkHeightV4_2 != 0 && upgradeInfo.Name != UpgradeNameV4_2 {
 		s := v4_2StoreUpgrades()

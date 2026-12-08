@@ -1,17 +1,18 @@
 package app
 
-// Ante-level tests for the gasless tx machinery: the x/network primitives
-// composed into the chain's cosmos ante chain (app/ante/cosmos.go). The
-// ante handler is built from the app's real keepers exactly as
-// setAnteHandler builds it, and txs are properly signed so the full
-// decorator chain — including signature verification and fee deduction —
-// runs. Fee-market floors are set non-zero throughout: the dev genesis's
+// Ante-level tests for zero-fee ("gasless") txs: the nodelabs fee-exemption
+// gate (feeexempt/ante) composed into the chain's cosmos ante chain
+// (app/ante/cosmos.go). The ante handler is built from the app's real
+// keepers and gate exactly as setAnteHandler builds it, and txs are properly
+// signed and encoded so the full decorator chain — including the gate's
+// checks on the tx bytes, signature verification and fee deduction — runs.
+// Fee-market floors are set non-zero throughout: the dev genesis's
 // base_fee=0 masks fee-path bugs.
-//
-// Everything runs under one app instance in a single test function: the
-// cosmos/evm chain config is a process-global that cannot be set twice.
 
 import (
+	"fmt"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,7 +20,6 @@ import (
 
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
-	"github.com/ethereum/go-ethereum/common"
 
 	"cosmossdk.io/collections"
 	"cosmossdk.io/math"
@@ -31,18 +31,19 @@ import (
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	signingtypes "github.com/cosmos/cosmos-sdk/types/tx/signing"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	authtx "github.com/cosmos/cosmos-sdk/x/auth/tx"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 
-	evmante "github.com/cosmos/evm/ante"
 	antetypes "github.com/cosmos/evm/ante/types"
 
-	accesstypes "github.com/nodelabs-sdk/nodelabs/x/access/types"
+	accesstypes "github.com/nodelabs-sdk/nodelabs/access/types"
+	"github.com/nodelabs-sdk/nodelabs/feeexempt"
+	feeexemptante "github.com/nodelabs-sdk/nodelabs/feeexempt/ante"
 	licensekeeper "github.com/nodelabs-sdk/nodelabs/x/license/keeper"
 	licensetypes "github.com/nodelabs-sdk/nodelabs/x/license/types"
-	networkante "github.com/nodelabs-sdk/nodelabs/x/network/ante"
 	networkkeeper "github.com/nodelabs-sdk/nodelabs/x/network/keeper"
 	networktypes "github.com/nodelabs-sdk/nodelabs/x/network/types"
 
@@ -362,29 +363,7 @@ func setupGaslessEnv(t *testing.T) *gaslessEnv {
 	require.NoError(t, chainApp.BankKeeper.SendCoinsFromModuleToAccount(env.ctx, distrotypes.ModuleName, env.operator, fund))
 
 	// Build the ante handler exactly as setAnteHandler does.
-	gaslessAllowlist := networkante.NewAllowlist(networktypes.GaslessMessages(), attestationtypes.GaslessMessages())
-	admissionRouter := networkante.NewAdmissionRouter(chainApp.NetworkKeeper, networktypes.GaslessMessages()).
-		Merge(networkante.NewAdmissionRouter(chainApp.AttestationKeeper, attestationtypes.GaslessMessages()))
-
-	options := chainante.HandlerOptions{
-		Cdc:                    chainApp.AppCodec(),
-		AccountKeeper:          chainApp.AccountKeeper,
-		BankKeeper:             chainApp.BankKeeper,
-		ExtensionOptionChecker: antetypes.HasDynamicFeeExtensionOption,
-		EvmKeeper:              chainApp.EVMKeeper,
-		FeegrantKeeper:         chainApp.FeeGrantKeeper,
-		IBCKeeper:              chainApp.IBCKeeper,
-		FeeMarketKeeper:        chainApp.FeeMarketKeeper,
-		SignModeHandler:        chainApp.TxConfig().SignModeHandler(),
-		SigGasConsumer:         evmante.SigVerificationGasConsumer,
-		MaxTxGasWanted:         0,
-		DynamicFeeChecker:      true,
-		PendingTxListener:      func(common.Hash) {},
-
-		NetworkKeeper:    chainApp.NetworkKeeper,
-		GaslessAllowlist: gaslessAllowlist,
-		AdmissionRouter:  admissionRouter,
-	}
+	options := chainApp.anteHandlerOptions(chainApp.TxConfig(), 0)
 	require.NoError(t, options.Validate())
 	env.ante = chainante.NewAnteHandler(options)
 
@@ -395,12 +374,24 @@ func setupGaslessEnv(t *testing.T) *gaslessEnv {
 // as a tx extension option.
 func (env *gaslessEnv) signTx(priv cryptotypes.PrivKey, fee sdk.Coins, gas uint64, ext *codectypes.Any, msgs ...sdk.Msg) sdk.Tx {
 	env.t.Helper()
+	return env.buildTx(priv, fee, gas, ext, "", msgs...)
+}
+
+// signTxMemo is signTx for a zero-fee tx with a memo.
+func (env *gaslessEnv) signTxMemo(priv cryptotypes.PrivKey, memo string, gas uint64, msgs ...sdk.Msg) sdk.Tx {
+	env.t.Helper()
+	return env.buildTx(priv, nil, gas, nil, memo, msgs...)
+}
+
+func (env *gaslessEnv) buildTx(priv cryptotypes.PrivKey, fee sdk.Coins, gas uint64, ext *codectypes.Any, memo string, msgs ...sdk.Msg) sdk.Tx {
+	env.t.Helper()
 
 	txConfig := env.app.TxConfig()
 	b := txConfig.NewTxBuilder()
 	require.NoError(env.t, b.SetMsgs(msgs...))
 	b.SetFeeAmount(fee)
 	b.SetGasLimit(gas)
+	b.SetMemo(memo)
 	if ext != nil {
 		b.(authtx.ExtensionOptionsTxBuilder).SetExtensionOptions(ext)
 	}
@@ -437,9 +428,39 @@ func (env *gaslessEnv) signTx(priv cryptotypes.PrivKey, fee sdk.Coins, gas uint6
 	return b.GetTx()
 }
 
+// encode returns tx's bytes as a client broadcasts them.
+func (env *gaslessEnv) encode(tx sdk.Tx) []byte {
+	env.t.Helper()
+	bz, err := env.app.TxConfig().TxEncoder()(tx)
+	require.NoError(env.t, err)
+	return bz
+}
+
+// runAnte runs the ante handler on tx with its encoded bytes in the context,
+// as baseapp does: the gate measures a zero-fee tx's msgs as sent.
 func (env *gaslessEnv) runAnte(tx sdk.Tx) error {
-	_, err := env.ante(env.ctx, tx, false)
+	_, err := env.ante(env.ctx.WithTxBytes(env.encode(tx)), tx, false)
 	return err
+}
+
+// gasLimit is the most gas a zero-fee tx carrying msgs may declare: the base
+// gas plus its msgs' max gas, under the chain's ceiling.
+func (env *gaslessEnv) gasLimit(msgs ...sdk.Msg) uint64 {
+	return env.app.FeeExemptGate.LimitsFor(msgs).Gas
+}
+
+// nextBlock delivers txs in a real block at env.ctx's height and time,
+// commits it, and moves env.ctx to the next height, step later. Writes made
+// through env.ctx before the call are committed with the block.
+func (env *gaslessEnv) nextBlock(step time.Duration, txs ...[]byte) []*abci.ExecTxResult {
+	env.t.Helper()
+	h, tm := env.ctx.BlockHeight(), env.ctx.BlockTime()
+	res, err := env.app.FinalizeBlock(&abci.RequestFinalizeBlock{Height: h, Time: tm, Txs: txs})
+	require.NoError(env.t, err)
+	_, err = env.app.Commit()
+	require.NoError(env.t, err)
+	env.ctx = env.app.NewUncachedContext(false, cmtproto.Header{Height: h + 1, ChainID: gaslessTestChainID, Time: tm.Add(step)})
+	return res.TxResults
 }
 
 func (env *gaslessEnv) statusMsg(node sdk.AccAddress) *networktypes.MsgUpdateNodeStatus {
@@ -449,8 +470,38 @@ func (env *gaslessEnv) statusMsg(node sdk.AccAddress) *networktypes.MsgUpdateNod
 	}
 }
 
+// attestations returns n entries of the shape the node software sends: a
+// 0x-prefixed hex contract address, a supply and the block it was read at.
+func attestations(n int) []attestationtypes.ContractAttestation {
+	out := make([]attestationtypes.ContractAttestation, n)
+	for i := range out {
+		out[i] = attestationtypes.ContractAttestation{
+			ContractAddress: fmt.Sprintf("0x%040x", i+1),
+			CurrentSupply:   math.NewInt(1_000_000),
+			BlockHeight:     100,
+		}
+	}
+	return out
+}
+
 func (env *gaslessEnv) statusCounter(node sdk.AccAddress) uint64 {
 	counter, err := env.app.NetworkKeeper.NodeStatusCounters.Get(env.ctx, node.String())
+	if err != nil {
+		return 0
+	}
+	return counter.DailyCount
+}
+
+func (env *gaslessEnv) rwaCounter(node sdk.AccAddress) uint64 {
+	counter, err := env.app.AttestationKeeper.RwaCounters.Get(env.ctx, node.String())
+	if err != nil {
+		return 0
+	}
+	return counter.DailyCount
+}
+
+func (env *gaslessEnv) rwuCounter(node sdk.AccAddress) uint64 {
+	counter, err := env.app.AttestationKeeper.RwuCounters.Get(env.ctx, node.String())
 	if err != nil {
 		return 0
 	}
@@ -654,15 +705,109 @@ func TestGaslessAnte(t *testing.T) {
 		require.Zero(t, afterRevoke)
 	})
 
-	// A zero-fee tx of allowlisted msgs passes the full ante chain despite
+	// The gate's figures: the chain's options, and which msgs a zero-fee tx
+	// may carry and how many of each.
+	t.Run("fee-exempt msgs and limits", func(t *testing.T) {
+		gate := env.app.FeeExemptGate
+		require.Equal(t, feeexemptante.Options{
+			BaseGas:     FeeExemptBaseGas,
+			BaseTxBytes: FeeExemptBaseTxBytes,
+			MaxGas:      700_000,
+			MaxTxBytes:  50_000,
+		}, gate.Options())
+
+		perTx := map[string]uint64{}
+		for _, m := range gate.Messages() {
+			perTx[m.TypeURL] = m.MaxPerTx
+		}
+		require.Equal(t, map[string]uint64{
+			sdk.MsgTypeURL(&networktypes.MsgActivateNode{}):     10,
+			sdk.MsgTypeURL(&networktypes.MsgDeactivateNode{}):   10,
+			sdk.MsgTypeURL(&networktypes.MsgUpdateNodeStatus{}): 1,
+			sdk.MsgTypeURL(&attestationtypes.MsgAttestRwa{}):    1,
+			sdk.MsgTypeURL(&attestationtypes.MsgAttestRwu{}):    1,
+		}, perTx)
+
+		for _, msg := range []sdk.Msg{
+			&networktypes.MsgAuthorizeActivationKey{},
+			&networktypes.MsgCreateNodeType{},
+			&attestationtypes.MsgUpdateParams{},
+			&banktypes.MsgSend{},
+		} {
+			require.False(t, gate.IsFeeExempt(sdk.MsgTypeURL(msg)), "%s must pay a fee", sdk.MsgTypeURL(msg))
+		}
+
+		// What the node software sends in one attestation window, at its
+		// largest: one msg of each kind, each with MaxAttestationsPerMsg
+		// entries, fits both ceilings with room to spare.
+		rwa := &attestationtypes.MsgAttestRwa{NodeAddress: env.node.String(), Attestations: largestNodeAttestations()}
+		rwu := &attestationtypes.MsgAttestRwu{NodeAddress: env.node.String(), Attestations: largestNodeAttestations()}
+		l := gate.LimitsFor([]sdk.Msg{rwa, rwu})
+		require.Less(t, FeeExemptBaseGas+l.MsgGas, FeeExemptMaxGas)
+		require.Less(t, FeeExemptBaseTxBytes+l.MsgBytes, FeeExemptMaxTxBytes)
+	})
+
+	// The Cosmos ante chain's order: the caps before SetUpContextDecorator
+	// hands out a gas meter, the fee floor wrapped in the zero-fee skip, and
+	// admission after signature verification and the sequence increment.
+	t.Run("ante order", func(t *testing.T) {
+		opts := env.app.anteHandlerOptions(env.app.TxConfig(), 0)
+		decs := chainante.CosmosDecorators(env.ctx, opts)
+		names := make([]string, len(decs))
+		index := map[string]int{}
+		for i, d := range decs {
+			names[i] = fmt.Sprintf("%T", d)
+			if _, dup := index[names[i]]; !dup {
+				index[names[i]] = i
+			}
+		}
+		at := func(name string) int {
+			i, ok := index[name]
+			require.True(t, ok, "%s not in the chain %v", name, names)
+			return i
+		}
+		caps := at("ante.capsDecorator")
+		require.Less(t, caps, at("ante.SetUpContextDecorator"), names)
+		skip := at("ante.skipIfZeroFeeDecorator")
+		require.Equal(t, "cosmos.MinGasPriceDecorator", reflect.ValueOf(decs[skip]).FieldByName("wrapped").Elem().Type().String())
+		require.Less(t, caps, skip)
+		require.Less(t, caps, at("ante.DeductFeeDecorator"))
+		admission := at("ante.admissionDecorator")
+		require.Greater(t, admission, at("ante.SigVerificationDecorator"), names)
+		require.Greater(t, admission, at("ante.IncrementSequenceDecorator"), names)
+
+		// The options are refused without the gate or the dynamic fee
+		// checker the gate delegates paid txs to.
+		noGate := opts
+		noGate.FeeExempt = nil
+		require.ErrorContains(t, noGate.Validate(), "fee-exemption gate is required")
+		noDynamic := opts
+		noDynamic.DynamicFeeChecker = false
+		require.ErrorContains(t, noDynamic.Validate(), "dynamic fee checker is required")
+	})
+
+	// The start-up check: every listed msg has a handler. A gate listing a
+	// type URL with none fails it, and NewChainApp panics with its error.
+	t.Run("fee-exempt msgs have handlers", func(t *testing.T) {
+		router := env.app.MsgServiceRouter()
+		require.NoError(t, checkFeeExemptHandlers(env.app.FeeExemptGate, router))
+
+		msgs := append(attestationtypes.FeeExemptMessages(), feeexempt.Message{TypeURL: "/attestation.v1.MsgNoSuchMsg", MaxGas: 1_000, MaxBytes: 64, MaxPerTx: 1})
+		g, err := feeexemptante.NewGate(env.app.FeeExemptGate.Options(), feeexemptante.Registration{Messages: msgs, Admission: env.app.AttestationKeeper})
+		require.NoError(t, err)
+		require.EqualError(t, checkFeeExemptHandlers(g, router), "fee-exempt message /attestation.v1.MsgNoSuchMsg has no message handler")
+	})
+
+	// A zero-fee tx of fee-exempt msgs passes the full ante chain despite
 	// non-zero fee floors, and the admission quota is burned by the ante
 	// itself — no msg handler ran here, which is exactly the property that
 	// makes failing txs still burn quota.
 	t.Run("zero-fee allowlisted admitted, quota burned", func(t *testing.T) {
-		require.NoError(t, env.runAnte(env.signTx(env.nodePriv, nil, 250_000, nil, env.statusMsg(env.node))))
+		status := env.statusMsg(env.node)
+		require.NoError(t, env.runAnte(env.signTx(env.nodePriv, nil, env.gasLimit(status), nil, status)))
 		require.Equal(t, uint64(1), env.statusCounter(env.node))
 
-		require.NoError(t, env.runAnte(env.signTx(env.nodePriv, nil, 250_000, nil, env.statusMsg(env.node))))
+		require.NoError(t, env.runAnte(env.signTx(env.nodePriv, nil, env.gasLimit(status), nil, status)))
 		require.Equal(t, uint64(2), env.statusCounter(env.node))
 
 		// No fees were deducted from the coin-less node.
@@ -686,39 +831,98 @@ func TestGaslessAnte(t *testing.T) {
 		require.Equal(t, before, env.statusCounter(env.node))
 	})
 
-	// The hard resource caps reject oversized gasless txs before a gas
-	// meter is handed out.
-	t.Run("caps enforced", func(t *testing.T) {
-		params, err := env.app.NetworkKeeper.GetParams(env.ctx)
-		require.NoError(t, err)
+	// The gate's limits reject a zero-fee tx before a gas meter is handed
+	// out: declared gas over the tx's limit or the chain's ceiling, more msgs
+	// of a type than it allows, a msg over its type's size, a tx over its
+	// size limit, and a tx whose msgs cannot be read from its bytes.
+	t.Run("limits enforced", func(t *testing.T) {
+		statusBefore, rwaBefore := env.statusCounter(env.node), env.rwaCounter(env.node)
+		status := env.statusMsg(env.node)
 
-		// Declared gas above the cap.
-		err = env.runAnte(env.signTx(env.nodePriv, nil, params.MaxGaslessGas+1, nil, env.statusMsg(env.node)))
-		require.ErrorContains(t, err, "gas")
+		// Declared gas above the tx's limit: base gas plus its msgs' max gas.
+		err := env.runAnte(env.signTx(env.nodePriv, nil, env.gasLimit(status)+1, nil, status))
+		require.ErrorIs(t, err, sdkerrors.ErrInvalidGasLimit)
 
-		// Msg count above the cap.
-		msgs := make([]sdk.Msg, params.MaxGaslessMsgs+1)
-		for i := range msgs {
-			msgs[i] = env.statusMsg(env.node)
+		// The chain's ceiling: ten activations' figures add up past it, so
+		// their tx's limit is the ceiling.
+		ten := make([]sdk.Msg, 10)
+		for i := range ten {
+			_, node := env.newSigner()
+			ten[i] = &networktypes.MsgActivateNode{
+				ActivationAddress: env.key.String(), Operator: env.operator.String(),
+				NodeAddress: node.String(), NodeType: trustNodeType,
+			}
 		}
-		err = env.runAnte(env.signTx(env.nodePriv, nil, params.MaxGaslessGas, nil, msgs...))
-		require.ErrorContains(t, err, "msgs")
+		require.Equal(t, FeeExemptMaxGas, env.gasLimit(ten...))
+		err = env.runAnte(env.signTx(env.keyPriv, nil, FeeExemptMaxGas+1, nil, ten...))
+		require.ErrorIs(t, err, sdkerrors.ErrInvalidGasLimit)
+		require.ErrorContains(t, err, "ceiling")
 
-		// Encoded size above the cap.
-		tx := env.signTx(env.nodePriv, nil, params.MaxGaslessGas, nil, env.statusMsg(env.node))
-		bigCtx := env.ctx.WithTxBytes(make([]byte, params.MaxGaslessTxBytes+1))
-		_, err = env.ante(bigCtx, tx, false)
-		require.ErrorContains(t, err, "bytes")
+		// More msgs of a type than its max per tx. The quantity limits stand
+		// in for the old cap of 10 msgs in total.
+		eleven := append(append([]sdk.Msg(nil), ten...), ten[0])
+		for _, msgs := range [][]sdk.Msg{
+			{env.statusMsg(env.node), env.statusMsg(env.node)},
+			{
+				&attestationtypes.MsgAttestRwa{NodeAddress: env.node.String(), Attestations: attestations(1)},
+				&attestationtypes.MsgAttestRwa{NodeAddress: env.node.String(), Attestations: attestations(1)},
+			},
+			{
+				&attestationtypes.MsgAttestRwu{NodeAddress: env.node.String(), Attestations: attestations(1)},
+				&attestationtypes.MsgAttestRwu{NodeAddress: env.node.String(), Attestations: attestations(1)},
+			},
+		} {
+			err = env.runAnte(env.signTx(env.nodePriv, nil, env.gasLimit(msgs...), nil, msgs...))
+			require.ErrorIs(t, err, sdkerrors.ErrTooManySignatures)
+		}
+		err = env.runAnte(env.signTx(env.keyPriv, nil, env.gasLimit(eleven...), nil, eleven...))
+		require.ErrorIs(t, err, sdkerrors.ErrTooManySignatures)
 
-		// A paid tx sails past every gasless cap.
-		fee := sdk.NewCoins(sdk.NewCoin(BaseDenom, env.baseFee.MulInt64(int64(params.MaxGaslessGas*10)).TruncateInt()))
-		paid := env.signTx(env.operatorPriv, fee, params.MaxGaslessGas*10, nil, &banktypes.MsgSend{
+		// A msg over its type's max bytes: an attestation whose contract
+		// addresses are at the chain's 128-byte limit is valid, but larger
+		// than any attestation the node software sends.
+		long := largestNodeAttestations()
+		for i := range long {
+			long[i].ContractAddress = fmt.Sprintf("%0*d", attestationtypes.MaxContractAddressLen, i)
+		}
+		oversized := &attestationtypes.MsgAttestRwa{NodeAddress: env.node.String(), Attestations: long}
+		require.NoError(t, oversized.ValidateBasic())
+		err = env.runAnte(env.signTx(env.nodePriv, nil, env.gasLimit(oversized), nil, oversized))
+		require.ErrorIs(t, err, sdkerrors.ErrTxTooLarge)
+		require.ErrorContains(t, err, "max bytes of the type")
+
+		// A tx over its size limit: a memo the gate's msg checks do not see
+		// takes a small status update's tx past base tx bytes plus the status
+		// update's max bytes. The gate runs before the SDK's memo check.
+		memo := strings.Repeat("m", int(env.app.FeeExemptGate.LimitsFor([]sdk.Msg{status}).Bytes))
+		err = env.runAnte(env.signTxMemo(env.nodePriv, memo, env.gasLimit(status), status))
+		require.ErrorIs(t, err, sdkerrors.ErrTxTooLarge)
+		require.ErrorContains(t, err, "zero-fee tx is")
+
+		// Without its bytes the gate cannot measure the msgs as sent.
+		_, err = env.ante(env.ctx, env.signTx(env.nodePriv, nil, env.gasLimit(status), nil, status), false)
+		require.ErrorIs(t, err, sdkerrors.ErrTxDecode)
+
+		// None of the rejected txs reached admission.
+		require.Equal(t, statusBefore, env.statusCounter(env.node))
+		require.Equal(t, rwaBefore, env.rwaCounter(env.node))
+
+		// A paid tx sails past every zero-fee limit, even one made only of
+		// fee-exempt msgs, and skips admission: no quota is burned.
+		gas := 10 * FeeExemptMaxGas
+		fee := sdk.NewCoins(sdk.NewCoin(BaseDenom, env.baseFee.MulInt64(int64(gas)).TruncateInt()))
+		require.NoError(t, env.app.BankKeeper.SendCoins(env.ctx, env.operator, env.node, fee))
+		paidStatus := env.signTx(env.nodePriv, fee, gas, nil, env.statusMsg(env.node), env.statusMsg(env.node))
+		require.NoError(t, env.runAnte(paidStatus))
+		require.Equal(t, statusBefore, env.statusCounter(env.node), "a paid tx skips admission")
+		require.True(t, env.balance(env.node).IsZero(), "the paid tx paid its fee")
+
+		paid := env.signTx(env.operatorPriv, fee, gas, nil, &banktypes.MsgSend{
 			FromAddress: env.operator.String(),
 			ToAddress:   env.node.String(),
 			Amount:      sdk.NewCoins(sdk.NewInt64Coin(BaseDenom, 1)),
 		})
-		_, err = env.ante(bigCtx, paid, false)
-		require.NoError(t, err)
+		require.NoError(t, env.runAnte(paid))
 	})
 
 	// Signer standing is enforced at the ante, exhausted quotas reject at
@@ -726,18 +930,18 @@ func TestGaslessAnte(t *testing.T) {
 	t.Run("admission standing and quota", func(t *testing.T) {
 		// A signer with an account but no node record has no standing.
 		strangerPriv, stranger := env.newSigner()
-		err := env.runAnte(env.signTx(strangerPriv, nil, 250_000, nil, &networktypes.MsgUpdateNodeStatus{
-			NodeAddress: stranger.String(),
-		}))
+		strangerStatus := &networktypes.MsgUpdateNodeStatus{NodeAddress: stranger.String()}
+		err := env.runAnte(env.signTx(strangerPriv, nil, env.gasLimit(strangerStatus), nil, strangerStatus))
 		require.ErrorContains(t, err, "not found")
 
 		// Exhaust node2's daily status quota.
 		params, err := env.app.NetworkKeeper.GetParams(env.ctx)
 		require.NoError(t, err)
+		status2 := env.statusMsg(env.node2)
 		for i := env.statusCounter(env.node2); i < params.StatusDailyLimit; i++ {
-			require.NoError(t, env.runAnte(env.signTx(env.node2Priv, nil, 250_000, nil, env.statusMsg(env.node2))))
+			require.NoError(t, env.runAnte(env.signTx(env.node2Priv, nil, env.gasLimit(status2), nil, status2)))
 		}
-		err = env.runAnte(env.signTx(env.node2Priv, nil, 250_000, nil, env.statusMsg(env.node2)))
+		err = env.runAnte(env.signTx(env.node2Priv, nil, env.gasLimit(status2), nil, status2))
 		require.ErrorContains(t, err, "quota")
 
 		// The attestation route dispatches to the attestation keeper and
@@ -748,10 +952,25 @@ func TestGaslessAnte(t *testing.T) {
 				{ContractAddress: "0xaa", CurrentSupply: math.NewInt(1), BlockHeight: 1},
 			},
 		}
-		require.NoError(t, env.runAnte(env.signTx(env.nodePriv, nil, 250_000, nil, attest)))
-		counter, err := env.app.AttestationKeeper.RwaCounters.Get(env.ctx, env.node.String())
+		require.NoError(t, env.runAnte(env.signTx(env.nodePriv, nil, env.gasLimit(attest), nil, attest)))
+		require.Equal(t, uint64(1), env.rwaCounter(env.node))
+
+		// What the node software sends in one attestation window: one RWA
+		// and one RWU in a tx, each burning its own counter.
+		rwa := &attestationtypes.MsgAttestRwa{NodeAddress: env.node.String(), Attestations: largestNodeAttestations()}
+		rwu := &attestationtypes.MsgAttestRwu{NodeAddress: env.node.String(), Attestations: largestNodeAttestations()}
+		require.NoError(t, env.runAnte(env.signTx(env.nodePriv, nil, env.gasLimit(rwa, rwu), nil, rwa, rwu)))
+		require.Equal(t, uint64(2), env.rwaCounter(env.node))
+		require.Equal(t, uint64(1), env.rwuCounter(env.node))
+
+		// Exhaust the node's daily RWA quota; the next is rejected.
+		attParams, err := env.app.AttestationKeeper.Params.Get(env.ctx)
 		require.NoError(t, err)
-		require.Equal(t, uint64(1), counter.DailyCount)
+		for i := env.rwaCounter(env.node); i < attParams.RwaDailyLimit; i++ {
+			require.NoError(t, env.runAnte(env.signTx(env.nodePriv, nil, env.gasLimit(attest), nil, attest)))
+		}
+		err = env.runAnte(env.signTx(env.nodePriv, nil, env.gasLimit(attest), nil, attest))
+		require.ErrorIs(t, err, attestationtypes.ErrQuotaExceeded)
 	})
 
 	// Regular txs pay exactly the fee semantics they always had.
@@ -806,7 +1025,8 @@ func TestGaslessAnte(t *testing.T) {
 		// with no deduction.
 		counterBefore := env.statusCounter(env.node)
 		nodeBalanceBefore := env.balance(env.node)
-		require.NoError(t, env.runAnte(env.signTx(env.nodePriv, nil, 250_000, dynamicFeeExt(t), env.statusMsg(env.node))))
+		status := env.statusMsg(env.node)
+		require.NoError(t, env.runAnte(env.signTx(env.nodePriv, nil, env.gasLimit(status), dynamicFeeExt(t), status)))
 		require.Equal(t, counterBefore+1, env.statusCounter(env.node))
 		require.Equal(t, nodeBalanceBefore, env.balance(env.node))
 	})

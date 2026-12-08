@@ -156,7 +156,8 @@ func TestUnorderedGaslessTx(t *testing.T) {
 	before := env.statusCounter(env.node)
 	timeout := env.ctx.BlockTime().Add(5 * time.Minute)
 
-	tx := env.signUnorderedTx(env.nodePriv, nil, 200_000, timeout, 0, env.statusMsg(env.node))
+	status := env.statusMsg(env.node)
+	tx := env.signUnorderedTx(env.nodePriv, nil, env.gasLimit(status), timeout, 0, status)
 	require.NoError(t, env.runAnte(tx))
 	require.Equal(t, before+1, env.statusCounter(env.node))
 

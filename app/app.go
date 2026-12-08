@@ -137,12 +137,12 @@ import (
 	ibcexported "github.com/cosmos/ibc-go/v10/modules/core/exported"
 	ibckeeper "github.com/cosmos/ibc-go/v10/modules/core/keeper"
 	ibctm "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
+	feeexemptante "github.com/nodelabs-sdk/nodelabs/feeexempt/ante"
 	license "github.com/nodelabs-sdk/nodelabs/x/license"
 	licensekeeper "github.com/nodelabs-sdk/nodelabs/x/license/keeper"
 	licenseprecompile "github.com/nodelabs-sdk/nodelabs/x/license/precompile"
 	licensetypes "github.com/nodelabs-sdk/nodelabs/x/license/types"
 	network "github.com/nodelabs-sdk/nodelabs/x/network"
-	networkante "github.com/nodelabs-sdk/nodelabs/x/network/ante"
 	networkkeeper "github.com/nodelabs-sdk/nodelabs/x/network/keeper"
 	networktypes "github.com/nodelabs-sdk/nodelabs/x/network/types"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -269,6 +269,11 @@ type ChainApp struct {
 	LicenseKeeper     licensekeeper.Keeper
 	NetworkKeeper     networkkeeper.Keeper
 	AttestationKeeper attestationkeeper.Keeper
+
+	// FeeExemptGate decides which transactions are zero-fee. It is built
+	// once from the network and attestation modules' lists (feeexempt.go)
+	// and the ante handler takes all of its fee-exemption pieces from it.
+	FeeExemptGate *feeexemptante.Gate
 
 	// the module manager
 	ModuleManager      *module.Manager
@@ -621,6 +626,14 @@ func NewChainApp(
 		app.NetworkKeeper,
 	)
 
+	// Fee exemption. Every module with fee-exempt msgs registers them with
+	// the keeper that admits them (feeexempt.go). The limits are code: the
+	// base figures, the ceilings and each module's list. Nothing is stored.
+	app.FeeExemptGate, err = app.newFeeExemptGate()
+	if err != nil {
+		panic(fmt.Sprintf("failed to build the fee-exemption gate: %s", err))
+	}
+
 	// Cosmos EVM keepers
 	app.FeeMarketKeeper = feemarketkeeper.NewKeeper(
 		appCodec,
@@ -953,6 +966,9 @@ func NewChainApp(
 	if err := app.ModuleManager.RegisterServices(app.configurator); err != nil {
 		panic(fmt.Sprintf("failed to register services in module manager: %s", err.Error()))
 	}
+	if err := checkFeeExemptHandlers(app.FeeExemptGate, app.MsgServiceRouter()); err != nil {
+		panic(err)
+	}
 
 	// RegisterUpgradeHandlers is used for registering any on-chain upgrades.
 	app.RegisterUpgradeHandlers()
@@ -1032,15 +1048,20 @@ func NewChainApp(
 }
 
 func (app *ChainApp) setAnteHandler(txConfig client.TxConfig, maxGasWanted uint64) {
-	// Gasless msgs ride the cosmos ante path with a zero fee, subject to
-	// hard resource caps and per-module admission checks: the network
-	// module's msgs route to the network keeper, the attestation msgs to
-	// the attestation keeper.
-	gaslessAllowlist := networkante.NewAllowlist(networktypes.GaslessMessages(), attestationtypes.GaslessMessages())
-	admissionRouter := networkante.NewAdmissionRouter(app.NetworkKeeper, networktypes.GaslessMessages()).
-		Merge(networkante.NewAdmissionRouter(app.AttestationKeeper, attestationtypes.GaslessMessages()))
+	options := app.anteHandlerOptions(txConfig, maxGasWanted)
+	if err := options.Validate(); err != nil {
+		panic(err)
+	}
 
-	options := chainante.HandlerOptions{
+	app.SetAnteHandler(chainante.NewAnteHandler(options))
+}
+
+// anteHandlerOptions returns the ante handler's options. Fee-exempt msgs
+// (the network module's and the attestation module's) ride the cosmos ante
+// path with a zero fee, subject to the fee-exemption gate's limits and their
+// modules' admission checks.
+func (app *ChainApp) anteHandlerOptions(txConfig client.TxConfig, maxGasWanted uint64) chainante.HandlerOptions {
+	return chainante.HandlerOptions{
 		Cdc:                    app.appCodec,
 		AccountKeeper:          app.AccountKeeper,
 		BankKeeper:             app.BankKeeper,
@@ -1055,15 +1076,8 @@ func (app *ChainApp) setAnteHandler(txConfig client.TxConfig, maxGasWanted uint6
 		DynamicFeeChecker:      true,
 		PendingTxListener:      app.onPendingTx,
 
-		NetworkKeeper:    app.NetworkKeeper,
-		GaslessAllowlist: gaslessAllowlist,
-		AdmissionRouter:  admissionRouter,
+		FeeExempt: app.FeeExemptGate,
 	}
-	if err := options.Validate(); err != nil {
-		panic(err)
-	}
-
-	app.SetAnteHandler(chainante.NewAnteHandler(options))
 }
 
 func (app *ChainApp) onPendingTx(hash common.Hash) {

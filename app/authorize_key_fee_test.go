@@ -59,14 +59,14 @@ func (env *gaslessEnv) authorizeKeyMsg(operator sdk.AccAddress) *networktypes.Ms
 }
 
 // MsgAuthorizeActivationKey always pays a fee (nodelabs v0.3.0): it
-// is off the gasless allowlist, so even a licensed operator's zero-fee
+// is not fee-exempt, so even a licensed operator's zero-fee
 // authorization is refused, and a paid one is admitted.
 func TestAuthorizeActivationKeyRequiresFee(t *testing.T) {
 	env := setupGaslessEnv(t)
 	const gas = 200_000
 	fee := sdk.NewCoins(sdk.NewCoin(BaseDenom, env.baseFee.MulInt64(gas).TruncateInt()))
 
-	require.NotContains(t, networktypes.GaslessMessages(), sdk.MsgTypeURL(&networktypes.MsgAuthorizeActivationKey{}))
+	require.False(t, env.app.FeeExemptGate.IsFeeExempt(sdk.MsgTypeURL(&networktypes.MsgAuthorizeActivationKey{})))
 
 	// The env's operator holds an active trust license: under v0.3.0-alpha.1
 	// this was the free path.

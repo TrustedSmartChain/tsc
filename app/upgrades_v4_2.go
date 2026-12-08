@@ -32,14 +32,6 @@ const (
 	// and the upgrade harness use.
 	ForkHeightV4_2 int64 = 0
 
-	// v4_2MaxGaslessGas is the network module's max_gasless_gas after v4.2.
-	// A gasless MsgActivateNode costs ~60.5k gas plus ~47k per tx (nodelabs
-	// localnet measurement), so the previous 300k cap admitted only 4
-	// activations per tx against max_gasless_msgs = 10. 700k fits 10 (~652k)
-	// with headroom. The cap only bounds one tx's share of a block; gasless
-	// spam is bounded by the license-derived admission quotas.
-	v4_2MaxGaslessGas uint64 = 700_000
-
 	// v4_2SignedBlocksWindow is x/slashing's signed_blocks_window after v4.2.
 	// Mainnet moves from ~30s to ~10s blocks alongside v4.2 (timeout_commit,
 	// a node config change), which would cut the old 1,000-block window from
@@ -67,9 +59,13 @@ const (
 //     x/license backfills ActiveLicenseCounts from its holder index, and
 //     x/network replaces the per-node RecentNodeActivity index (prefix 13)
 //     with RecentNodeCounts windows built from the node records. Both modules
-//     keep their store keys, so there are no store upgrades. max_gasless_gas
-//     is raised to v4_2MaxGaslessGas so a gasless tx fits max_gasless_msgs
-//     activations.
+//     keep their store keys, so there are no store upgrades. On mainnet the
+//     handler also raised x/network's max_gasless_gas from 300,000 to
+//     700,000, so a gasless tx fit max_gasless_msgs (10) activations. That
+//     setting no longer exists: v4.3's x/network (consensus version 3) drops
+//     it, and RunMigrations below now takes x/network to version 3 before
+//     the handler could touch it, so the step is gone. The 700,000 lives on
+//     as the fee-exemption gate's ceiling (FeeExemptMaxGas).
 //   - nodelabs v0.3.0: MsgAuthorizeActivationKey always pays a fee
 //     (off the gasless allowlist). Its leftover daily admission counters are
 //     deleted (clearLegacyAuthorizeCounters).
@@ -118,10 +114,6 @@ func (app *ChainApp) registerV4_2UpgradeHandler() {
 				return nil, err
 			}
 
-			if err := app.raiseMaxGaslessGas(ctx, v4_2MaxGaslessGas); err != nil {
-				return nil, err
-			}
-
 			if err := app.clearLegacyAuthorizeCounters(ctx); err != nil {
 				return nil, err
 			}
@@ -135,37 +127,14 @@ func (app *ChainApp) registerV4_2UpgradeHandler() {
 	)
 }
 
-// raiseMaxGaslessGas sets the network module's max_gasless_gas to at least
-// floor and leaves every other param untouched. A cap already at or above
-// floor is kept: the upgrade never tightens a value governance chose.
-func (app *ChainApp) raiseMaxGaslessGas(ctx context.Context, floor uint64) error {
-	params, err := app.NetworkKeeper.GetParams(ctx)
-	if err != nil {
-		return fmt.Errorf("read network params: %w", err)
-	}
-	if params.MaxGaslessGas >= floor {
-		return nil
-	}
-
-	before := params.MaxGaslessGas
-	params.MaxGaslessGas = floor
-	if err := params.Validate(); err != nil {
-		return fmt.Errorf("network params after raising max_gasless_gas: %w", err)
-	}
-	if err := app.NetworkKeeper.Params.Set(ctx, params); err != nil {
-		return err
-	}
-
-	sdk.UnwrapSDKContext(ctx).Logger().Info("Raised max_gasless_gas", "before", before, "after", floor)
-	return nil
-}
-
 // clearLegacyAuthorizeCounters deletes x/network's gasless admission counters
 // of kind "authorize", one per operator that authorized a key while
-// MsgAuthorizeActivationKey was gasless.
+// MsgAuthorizeActivationKey was gasless. The map is x/network's
+// FeeExemptCounters (named GaslessCounters before v4.3; same store prefix
+// and stored name).
 func (app *ChainApp) clearLegacyAuthorizeCounters(ctx context.Context) error {
 	rng := collections.NewPrefixedTripleRange[string, string, string](legacyGaslessKindAuthorize)
-	keys, err := app.NetworkKeeper.GaslessCounters.Iterate(ctx, rng)
+	keys, err := app.NetworkKeeper.FeeExemptCounters.Iterate(ctx, rng)
 	if err != nil {
 		return err
 	}
@@ -173,7 +142,7 @@ func (app *ChainApp) clearLegacyAuthorizeCounters(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := app.NetworkKeeper.GaslessCounters.Clear(ctx, rng); err != nil {
+	if err := app.NetworkKeeper.FeeExemptCounters.Clear(ctx, rng); err != nil {
 		return err
 	}
 	sdk.UnwrapSDKContext(ctx).Logger().Info("Cleared legacy authorize gasless counters", "count", len(n))

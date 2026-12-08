@@ -64,8 +64,9 @@ export SEED_CATALOG=${SEED_CATALOG:-"true"}
 # runs. The param is the chain rule, applies in CheckTx and DeliverTx alike,
 # and is what MinGasPriceDecorator reads.
 #
-# Gasless txs are unaffected: MinGasPriceDecorator is wrapped in
-# SkipForGaslessDecorator, so an allowlisted zero-fee tx skips it entirely.
+# Gasless txs are unaffected: MinGasPriceDecorator is wrapped in the
+# fee-exemption gate's SkipIfZeroFee, so a zero-fee tx of fee-exempt msgs
+# skips it entirely.
 # That asymmetry is the point — with this at zero, a tx mixing a gasless msg
 # with a paid one is indistinguishable from a genuinely gasless one, and the
 # fee floor that separates them is never exercised.

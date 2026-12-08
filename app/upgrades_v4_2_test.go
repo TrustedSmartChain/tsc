@@ -20,10 +20,12 @@ import (
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
 
+	license "github.com/nodelabs-sdk/nodelabs/x/license"
 	licensetypes "github.com/nodelabs-sdk/nodelabs/x/license/types"
+	network "github.com/nodelabs-sdk/nodelabs/x/network"
+	networktypes "github.com/nodelabs-sdk/nodelabs/x/network/types"
 
 	distrotypes "github.com/TrustedSmartChain/tsc/v4/x/distro/types"
-	networktypes "github.com/nodelabs-sdk/nodelabs/x/network/types"
 )
 
 // setupV4_2 returns the gasless env reshaped into the state v4.2 starts from,
@@ -103,10 +105,13 @@ func TestV4_2UpgradeMigratesNodelabsState(t *testing.T) {
 
 	applyV4_2(t, chainApp, ctx)
 
+	// This binary's RunMigrations takes both modules past version 2, to its
+	// own versions (license 4, network 3): the v4.3 migrations run in the
+	// same pass, as they would for any chain still at v1.
 	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
-	require.Equal(t, uint64(2), vm[licensetypes.ModuleName])
-	require.Equal(t, uint64(2), vm[networktypes.ModuleName])
+	require.Equal(t, uint64(license.ConsensusVersion), vm[licensetypes.ModuleName])
+	require.Equal(t, uint64(network.ConsensusVersion), vm[networktypes.ModuleName])
 
 	// x/license: counts backfilled per license type.
 	for _, typeID := range []string{trustLicenseType, nanoLicenseType} {
@@ -131,39 +136,32 @@ func TestV4_2UpgradeMigratesNodelabsState(t *testing.T) {
 	require.Equal(t, ctx.BlockHeight(), done)
 }
 
-func TestV4_2UpgradeRaisesMaxGaslessGas(t *testing.T) {
+// On mainnet v4.2 raised x/network's max_gasless_gas from 300,000 to
+// 700,000. That setting is gone from this binary (x/network version 3), and
+// the same RunMigrations pass that v4.2 runs here takes x/network to version
+// 3, which drops it with the other two caps. What v4.2 must still do with v1
+// settings carrying the caps: rewrite them without the caps and keep every
+// other setting as it was. The 700,000 is the fee-exemption gate's ceiling
+// (FeeExemptMaxGas).
+func TestV4_2UpgradeDropsGaslessCaps(t *testing.T) {
 	env, ctx := setupV4_2(t)
 	chainApp := env.app
 
-	before, err := chainApp.NetworkKeeper.GetParams(ctx)
+	kept, err := chainApp.NetworkKeeper.GetParams(ctx)
 	require.NoError(t, err)
-	require.Less(t, before.MaxGaslessGas, v4_2MaxGaslessGas)
+	kept.StatusDailyLimit = 23 // away from its default, to show it survives
+	store := ctx.KVStore(chainApp.GetKey(networktypes.StoreKey))
+	store.Set(networktypes.ParamsPrefix, networkParamsWithGaslessCaps(t, kept, 300_000, 10, 50_000))
 
 	applyV4_2(t, chainApp, ctx)
 
 	after, err := chainApp.NetworkKeeper.GetParams(ctx)
 	require.NoError(t, err)
-	require.Equal(t, v4_2MaxGaslessGas, after.MaxGaslessGas)
-
-	// Nothing else moves.
-	after.MaxGaslessGas = before.MaxGaslessGas
-	require.Equal(t, before, after)
-}
-
-func TestV4_2UpgradeKeepsHigherMaxGaslessGas(t *testing.T) {
-	env, ctx := setupV4_2(t)
-	chainApp := env.app
-
-	params, err := chainApp.NetworkKeeper.GetParams(ctx)
-	require.NoError(t, err)
-	params.MaxGaslessGas = 900_000
-	require.NoError(t, chainApp.NetworkKeeper.Params.Set(ctx, params))
-
-	applyV4_2(t, chainApp, ctx)
-
-	after, err := chainApp.NetworkKeeper.GetParams(ctx)
-	require.NoError(t, err)
-	require.Equal(t, uint64(900_000), after.MaxGaslessGas)
+	require.Equal(t, kept, after)
+	for _, field := range []protowire.Number{8, 9, 10} {
+		require.False(t, hasProtoField(t, store.Get(networktypes.ParamsPrefix), field), "field %d survived the upgrade", field)
+	}
+	require.Equal(t, uint64(700_000), FeeExemptMaxGas)
 }
 
 // TestV4_2ForkUpgrade drives v4.2 through the fork path: no plan in state,
@@ -207,10 +205,10 @@ func TestV4_2ForkUpgrade(t *testing.T) {
 func TestV4_2UpgradeClearsLegacyAuthorizeCounters(t *testing.T) {
 	env, ctx := setupV4_2(t)
 	chainApp := env.app
-	gc := chainApp.NetworkKeeper.GaslessCounters
+	gc := chainApp.NetworkKeeper.FeeExemptCounters
 
-	authorizeKey := collections.Join3(legacyGaslessKindAuthorize, env.operator.String(), networktypes.GaslessScopeNone)
-	activateKey := collections.Join3(networktypes.GaslessKindActivate, env.key.String(), trustNodeType)
+	authorizeKey := collections.Join3(legacyGaslessKindAuthorize, env.operator.String(), networktypes.FeeExemptScopeNone)
+	activateKey := collections.Join3(networktypes.FeeExemptKindActivate, env.key.String(), trustNodeType)
 	require.NoError(t, gc.Set(ctx, authorizeKey, networktypes.ActivityCounter{DailyCount: 3}))
 	require.NoError(t, gc.Set(ctx, activateKey, networktypes.ActivityCounter{DailyCount: 7}))
 

@@ -57,6 +57,7 @@ func forkUpgrades() []forkUpgrade {
 		{Name: UpgradeNameV4, Height: ForkHeightV4},
 		{Name: UpgradeNameV4_1, Height: ForkHeightV4_1},
 		{Name: UpgradeNameV4_2, Height: ForkHeightV4_2},
+		{Name: UpgradeNameV4_3, Height: ForkHeightV4_3},
 	}
 }
 

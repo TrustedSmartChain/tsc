@@ -3,6 +3,7 @@ package types
 import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/nodelabs-sdk/nodelabs/feeexempt"
 	networktypes "github.com/nodelabs-sdk/nodelabs/x/network/types"
 )
 
@@ -48,13 +49,48 @@ func (msg *MsgAttestRwa) AllowedNodeTypes() []string { return []string{NodeTypeT
 // denied, so a tier added later reports nothing until it is added here too.
 func (msg *MsgAttestRwu) AllowedNodeTypes() []string { return []string{NodeTypeTrust, NodeTypeNano} }
 
-// GaslessMessages returns the msg type URLs this module admits with a zero
-// fee, appended to the network module's list when composing the app's
-// gasless allowlist.
-func GaslessMessages() []string {
-	return []string{
-		sdk.MsgTypeURL(&MsgAttestRwa{}),
-		sdk.MsgTypeURL(&MsgAttestRwu{}),
+// MeasuredAttestRwaGas, MeasuredAttestRwaBytes, MeasuredAttestRwuGas and
+// MeasuredAttestRwuBytes are what one attestation msg adds to a zero-fee tx
+// beyond the tx's own cost, measured by the app's measurement test
+// (app/feeexempt_measure_test.go, TestMeasureFeeExemptAttestations), which
+// fails if an attestation comes to cost more. They were measured in real
+// blocks with the largest msg the node software sends (MaxAttestationsPerMsg
+// entries, each a 0x-prefixed 20-byte hex contract address, a 256-bit supply
+// and a block height at its widest varint), signed with a node's
+// eth_secp256k1 key, from a node in the state that makes it cost most (its
+// first attestation of the day: the counter rolls over and runs the daily
+// license check, the node moves between recent-activity windows), ordered
+// and unordered. Both kinds cost the same: 192,495 gas and 13,880 bytes, of
+// which about 138,800 gas is x/auth's charge of 10 gas per tx byte.
+//
+// An attestation larger than this (longer contract addresses, up to the
+// chain's MaxContractAddressLen) is valid but over its zero-fee size, and
+// must be sent with a fee.
+const (
+	MeasuredAttestRwaGas   = 192_495
+	MeasuredAttestRwaBytes = 13_880
+	MeasuredAttestRwuGas   = 192_495
+	MeasuredAttestRwuBytes = 13_880
+
+	// The most messages of each type one zero-fee transaction may carry. A
+	// node sends at most one of each per transaction: each attestation
+	// window's transaction holds one MsgAttestRwa (trust tier only) and one
+	// MsgAttestRwu, each carrying every reading of its kind.
+	attestRwaMaxPerTx = 1
+	attestRwuMaxPerTx = 1
+)
+
+// FeeExemptMessages returns the msgs this module admits in a zero-fee
+// transaction, with their allowances, for building the app's fee-exemption
+// gate beside x/network's list. Each is vetted by Keeper.AdmitFeeExempt.
+// The gas and size figures are the measured costs above plus the headroom
+// rule (feeexempt.WithHeadroom): 241,000 gas and 17,408 bytes for each.
+func FeeExemptMessages() []feeexempt.Message {
+	gas := func(measured uint64) uint64 { return feeexempt.WithHeadroom(measured, feeexempt.GasUnit) }
+	size := func(measured uint64) uint64 { return feeexempt.WithHeadroom(measured, feeexempt.BytesUnit) }
+	return []feeexempt.Message{
+		{TypeURL: sdk.MsgTypeURL(&MsgAttestRwa{}), MaxGas: gas(MeasuredAttestRwaGas), MaxBytes: size(MeasuredAttestRwaBytes), MaxPerTx: attestRwaMaxPerTx},
+		{TypeURL: sdk.MsgTypeURL(&MsgAttestRwu{}), MaxGas: gas(MeasuredAttestRwuGas), MaxBytes: size(MeasuredAttestRwuBytes), MaxPerTx: attestRwuMaxPerTx},
 	}
 }
 

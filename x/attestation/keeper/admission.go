@@ -11,15 +11,16 @@ import (
 	"github.com/TrustedSmartChain/tsc/v4/x/attestation/types"
 )
 
-// CheckAndConsumeGaslessQuota is the ante-side admission check for the
-// attestation module's gasless msgs: the signing node must be active, on
-// the counter's first roll of each UTC day the operator must still hold at
-// least one active counted license, and the per-node daily counter is
-// incremented against the msg's limit. It runs in the ante chain, so its
-// writes are committed even when the msg handler later fails (failing txs
-// still burn quota) and over-limit spam is rejected at CheckTx. Handlers
-// re-read these counters and never re-increment.
-func (k Keeper) CheckAndConsumeGaslessQuota(ctx context.Context, m sdk.Msg) error {
+// AdmitFeeExempt is the ante-side admission check for the attestation
+// module's fee-exempt msgs (it implements feeexempt/ante.Admission): the
+// signing node must be active, on the counter's first roll of each UTC day
+// the operator must still hold at least one active counted license, and the
+// per-node daily counter is incremented against the msg's limit. It runs in
+// the ante chain, so its writes are committed even when the msg handler
+// later fails (failing txs still burn quota) and over-limit spam is rejected
+// at CheckTx. Handlers re-read these counters and never re-increment. A paid
+// attestation skips this check, as it always has.
+func (k Keeper) AdmitFeeExempt(ctx context.Context, m sdk.Msg) error {
 	params, err := k.Params.Get(ctx)
 	if err != nil {
 		return err

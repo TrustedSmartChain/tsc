@@ -43,7 +43,7 @@ func TestNodeStatsSetRegardlessOfGasPath(t *testing.T) {
 	// the time forward.
 	ctx := f.WithBlockTime(fixtureBlockTime.Add(time.Minute))
 	msg := &types.MsgAttestRwa{NodeAddress: node.Address, Attestations: attestations(1)}
-	require.NoError(t, f.k.CheckAndConsumeGaslessQuota(ctx, msg))
+	require.NoError(t, f.k.AdmitFeeExempt(ctx, msg))
 	_, err = f.msgServer.AttestRwa(ctx, msg)
 	require.NoError(t, err)
 
