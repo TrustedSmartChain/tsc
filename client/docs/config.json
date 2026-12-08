@@ -7,22 +7,6 @@
   },
   "apis": [
     {
-      "url": "./tmp-swagger-gen/distro/v1/query.swagger.json",
-      "operationIds": {
-        "rename": {
-          "Params": "DistroParams"
-        }
-      }
-    },
-    {
-      "url": "./tmp-swagger-gen/distro/v1/tx.swagger.json",
-      "operationIds": {
-        "rename": {
-          "UpdateParams": "DistroUpdateParams"
-        }
-      }
-    },
-    {
       "url": "./tmp-swagger-gen/lockup/v1/query.swagger.json",
       "operationIds": {
         "rename": {
@@ -64,6 +48,32 @@
           "TransferOwnership": "NetworkTransferOwnership",
           "GrantAccess": "NetworkGrantAccess",
           "RevokeAccess": "NetworkRevokeAccess"
+        }
+      }
+    },
+    {
+      "url": "./tmp-swagger-gen/distro/v2/query.swagger.json",
+      "operationIds": {
+        "rename": {
+          "Params": "DistroParams",
+          "Actions": "DistroActions",
+          "Grants": "DistroGrants",
+          "GrantsByGrantee": "DistroGrantsByGrantee",
+          "GrantsByScope": "DistroGrantsByScope",
+          "Can": "DistroCan",
+          "Vote": "DistroVoteRecord"
+        }
+      }
+    },
+    {
+      "url": "./tmp-swagger-gen/distro/v2/tx.swagger.json",
+      "operationIds": {
+        "rename": {
+          "UpdateParams": "DistroUpdateParams",
+          "TransferOwnership": "DistroTransferOwnership",
+          "GrantAccess": "DistroGrantAccess",
+          "RevokeAccess": "DistroRevokeAccess",
+          "Vote": "DistroVote"
         }
       }
     },

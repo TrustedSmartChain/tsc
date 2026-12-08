@@ -49,6 +49,7 @@ require (
 	github.com/grpc-ecosystem/grpc-gateway v1.16.0
 	github.com/nodelabs-sdk/nodelabs/access v0.4.0-alpha.2
 	github.com/nodelabs-sdk/nodelabs/feeexempt v0.4.0-alpha.2
+	github.com/nodelabs-sdk/nodelabs/x/distro v0.4.0-alpha.2
 	github.com/nodelabs-sdk/nodelabs/x/license v0.4.0-alpha.2
 	github.com/nodelabs-sdk/nodelabs/x/license/precompile v0.4.0-alpha.2
 	github.com/nodelabs-sdk/nodelabs/x/network v0.4.0-alpha.2

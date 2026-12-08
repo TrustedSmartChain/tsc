@@ -1,0 +1,462 @@
+package app
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
+
+	"cosmossdk.io/collections"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
+
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+
+	distro "github.com/nodelabs-sdk/nodelabs/x/distro"
+	"github.com/nodelabs-sdk/nodelabs/x/distro/testutil/votetest"
+	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
+	license "github.com/nodelabs-sdk/nodelabs/x/license"
+	licensetest "github.com/nodelabs-sdk/nodelabs/x/license/testutil/keeper"
+	licensetypes "github.com/nodelabs-sdk/nodelabs/x/license/types"
+	network "github.com/nodelabs-sdk/nodelabs/x/network"
+	networktypes "github.com/nodelabs-sdk/nodelabs/x/network/types"
+
+	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
+)
+
+// The gasless env's blocks start on 2025-06-01 (gaslessTestBlockTime), the
+// day the v4.3 tests upgrade on, so the distro types start the day after.
+const (
+	v4_3UpgradeDate = "2025-06-01"
+	v4_3FirstDate   = "2025-06-02"
+)
+
+// useDistroLocalFirstDate builds the apps the test makes after it with their
+// distro types starting on date.
+func useDistroLocalFirstDate(t *testing.T, date string) {
+	t.Helper()
+	prev := DistroLocalFirstDate
+	t.Cleanup(func() { DistroLocalFirstDate = prev })
+	DistroLocalFirstDate = date
+}
+
+// removedDistroParams is the removed distro module's params as mainnet holds
+// them: start 2025-03-29, a 48-month halving period, aTSC, and a minting and
+// a receiving address (the removed module's defaults).
+func removedDistroParams() legacydistro.Params {
+	return legacydistro.Params{
+		MintingAddress:        "tsc1cd3de90g8ktz20qtyc945chwg8pg8xn9trwpz4",
+		ReceivingAddress:      "tsc1grl8wuaj0yg6wvzvyxdtnnajp9em49m5fjz07v",
+		Denom:                 "aTSC",
+		DistributionStartDate: "2025-03-29",
+		MonthsInHalvingPeriod: 48,
+	}
+}
+
+func removedDistroParamsBytes(t *testing.T, p legacydistro.Params) []byte {
+	t.Helper()
+	bz, err := p.Marshal()
+	require.NoError(t, err)
+	return bz
+}
+
+// distroStoreKeys lists every key of the distro store.
+func distroStoreKeys(t *testing.T, chainApp *ChainApp, ctx sdk.Context) map[string][]byte {
+	t.Helper()
+	store := ctx.KVStore(chainApp.GetKey(distrotypes.StoreKey))
+	it := store.Iterator(nil, nil)
+	defer it.Close()
+	out := map[string][]byte{}
+	for ; it.Valid(); it.Next() {
+		out[string(it.Key())] = append([]byte(nil), it.Value()...)
+	}
+	return out
+}
+
+// setRemovedDistroState makes the distro store hold what the removed module
+// left: its params at prefix 0 and nothing else.
+func setRemovedDistroState(t *testing.T, chainApp *ChainApp, ctx sdk.Context, p legacydistro.Params) {
+	t.Helper()
+	store := ctx.KVStore(chainApp.GetKey(distrotypes.StoreKey))
+	for k := range distroStoreKeys(t, chainApp, ctx) {
+		store.Delete([]byte(k))
+	}
+	store.Set(removedDistroParamsKey, removedDistroParamsBytes(t, p))
+}
+
+// distroBigHolder holds 250 tsc.node.trust licenses, 25,000 of vote weight
+// before the 20,000 cap.
+var distroBigHolder = sdk.AccAddress([]byte("v4.3 big license holder"))
+
+// seedV4_3Licenses gives the env's operator one tsc.node.trust and two
+// tsc.node.nano licenses (110 of vote weight) and distroBigHolder 250
+// tsc.node.trust licenses, creating both license types.
+func seedV4_3Licenses(t *testing.T, env *gaslessEnv, ctx sdk.Context) {
+	t.Helper()
+	lk := env.app.LicenseKeeper
+	licensetest.SeedActiveLicenses(t, lk, ctx, env.operator.String(), DistroTrustLicenseType, 1)
+	licensetest.SeedActiveLicenses(t, lk, ctx, env.operator.String(), DistroNanoLicenseType, 2)
+	licensetest.SeedActiveLicenses(t, lk, ctx, distroBigHolder.String(), DistroTrustLicenseType, 250)
+}
+
+// v4_3Snapshot is the state a refused v4.3 upgrade must leave as it was.
+type v4_3Snapshot struct {
+	distro        map[string][]byte
+	networkParams []byte
+	versions      map[string]uint64
+	voteSettings  licensetypes.VoteSettings
+	distroAccount sdk.AccountI
+	doneHeight    int64
+}
+
+func takeV4_3Snapshot(t *testing.T, chainApp *ChainApp, ctx sdk.Context) v4_3Snapshot {
+	t.Helper()
+	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
+	require.NoError(t, err)
+	vs, err := chainApp.LicenseKeeper.GetVoteSettings(ctx)
+	require.NoError(t, err)
+	done, err := chainApp.UpgradeKeeper.GetDoneHeight(ctx, UpgradeNameV4_3)
+	require.NoError(t, err)
+	return v4_3Snapshot{
+		distro:        distroStoreKeys(t, chainApp, ctx),
+		networkParams: ctx.KVStore(chainApp.GetKey(networktypes.StoreKey)).Get(networktypes.ParamsPrefix),
+		versions:      vm,
+		voteSettings:  vs,
+		distroAccount: chainApp.AccountKeeper.GetAccount(ctx, authtypes.NewModuleAddress(distrotypes.ModuleName)),
+		doneHeight:    done,
+	}
+}
+
+// requireV4_3Refused applies v4.3 and requires it to fail with an error
+// containing want, leaving the state as it was.
+func requireV4_3Refused(t *testing.T, chainApp *ChainApp, ctx sdk.Context, want string) error {
+	t.Helper()
+	before := takeV4_3Snapshot(t, chainApp, ctx)
+	err := chainApp.UpgradeKeeper.ApplyUpgrade(ctx, upgradetypes.Plan{Name: UpgradeNameV4_3, Height: ctx.BlockHeight()})
+	require.ErrorContains(t, err, want)
+	require.Equal(t, before, takeV4_3Snapshot(t, chainApp, ctx), "a refused upgrade changed the state")
+	return err
+}
+
+// TestV4_3ReplacesTheDistroModule drives the v4.3 upgrade from state shaped
+// like mainnet at v4.2 (setupV4_3) and checks what it leaves: the removed
+// module's keys gone, the new module's genesis in place with TSC's emission
+// settings and parameters, the license vote weights and the capped total,
+// the version map (distro goes down from 2 to 1), the module account. Then,
+// in real blocks: an old MsgMint fails cleanly, authorizing a voting agent
+// needs a fee, the first distributions open when blocks reach the day after
+// the first date, and a zero-fee vote from the authorized agent is admitted
+// (with a memo it is refused).
+func TestV4_3ReplacesTheDistroModule(t *testing.T) {
+	env, ctx, _ := setupV4_3(t)
+	chainApp := env.app
+	firstDay := dayOf(t, v4_3FirstDate)
+	require.Equal(t, firstDay, chainApp.distroFirstDay)
+
+	supply := chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount
+	licenseParams, err := chainApp.LicenseKeeper.GetParams(ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, licenseParams.Owner)
+	maddr := authtypes.NewModuleAddress(distrotypes.ModuleName)
+	accBefore := chainApp.AccountKeeper.GetAccount(ctx, maddr)
+	require.NotNil(t, accBefore)
+	balanceBefore := chainApp.BankKeeper.GetAllBalances(ctx, maddr)
+	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), vm[distrotypes.ModuleName], "setup: the removed module's version")
+
+	applyV4_3(t, chainApp, ctx)
+
+	// The removed module's params are gone; the new module's state is its
+	// genesis.
+	require.Nil(t, ctx.KVStore(chainApp.GetKey(distrotypes.StoreKey)).Get(removedDistroParamsKey))
+	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint32(18), es.BaseDecimals)
+	require.NotNil(t, es.SupplyCap)
+	require.Equal(t, "21000000000000000000000000", es.SupplyCap.String())
+	require.Equal(t, supply.String(), es.EmittedBefore.String(), "emitted_before is the supply in the upgrade block")
+	totals, err := chainApp.DistroKeeper.GetModuleTotals(ctx)
+	require.NoError(t, err)
+	require.True(t, totals.MintedTotal.IsZero())
+	params, err := chainApp.DistroKeeper.GetParams(ctx)
+	require.NoError(t, err)
+	want := DistroParams()
+	want.Owner = licenseParams.Owner
+	require.True(t, params.Challenges.Bond.IsNil() || params.Challenges.Bond.IsZero(), "no challenge bond")
+	want.Challenges.Bond = params.Challenges.Bond
+	require.Equal(t, want, params)
+	require.Equal(t, 24*time.Hour, params.Approval.VotingPeriod)
+	require.Equal(t, 48*time.Hour, params.Finalization.ChallengePeriod)
+	require.Equal(t, uint32(5), params.Voting.Agents.MaxVotesPerRound)
+	require.Equal(t, uint32(10), params.Voting.Agents.MaxChangesPerDay)
+	v1, err := chainApp.DistroKeeper.AlgorithmVersions.Get(ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, distrotypes.AlgorithmVersion{Version: 1, EffectiveDay: firstDay, Precision: 8, FormatVersion: 1}, v1)
+	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(ctx))
+
+	// The version map: distro is the new module's version 1, down from the
+	// removed module's 2; network and license are migrated.
+	vm, err = chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), vm[distrotypes.ModuleName])
+	require.Equal(t, uint64(distro.ConsensusVersion), vm[distrotypes.ModuleName])
+	require.Equal(t, uint64(network.ConsensusVersion), vm[networktypes.ModuleName])
+	require.Equal(t, uint64(license.ConsensusVersion), vm[licensetypes.ModuleName])
+
+	// The license vote weights, and the capped total: the operator's 100 +
+	// 2 x 5, and the big holder's 250 x 100 capped at 20,000.
+	vs, err := chainApp.LicenseKeeper.GetVoteSettings(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(20_000), vs.MaxWeightPerHolder)
+	require.ElementsMatch(t, []licensetypes.LicenseTypeVoteWeight{
+		{LicenseTypeId: "tsc.node.trust", Weight: 100}, {LicenseTypeId: "tsc.node.nano", Weight: 5},
+	}, vs.Weights)
+	w, err := chainApp.LicenseKeeper.GetHolderCappedVoteWeight(ctx, env.operator.String())
+	require.NoError(t, err)
+	require.Equal(t, uint64(110), w)
+	w, err = chainApp.LicenseKeeper.GetHolderCappedVoteWeight(ctx, distroBigHolder.String())
+	require.NoError(t, err)
+	require.Equal(t, uint64(20_000), w)
+	total, err := chainApp.LicenseKeeper.GetTotalCappedVoteWeight(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(20_110), total)
+
+	// The module account already had both permissions: left as it was.
+	require.Equal(t, accBefore, chainApp.AccountKeeper.GetAccount(ctx, maddr))
+	require.Equal(t, balanceBefore, chainApp.BankKeeper.GetAllBalances(ctx, maddr))
+
+	done, err := chainApp.UpgradeKeeper.GetDoneHeight(ctx, UpgradeNameV4_3)
+	require.NoError(t, err)
+	require.Equal(t, ctx.BlockHeight(), done)
+
+	// Commit the upgrade block.
+	env.nextBlock(5 * time.Second)
+
+	// An old MsgMint still decodes and is charged its fee, then fails in
+	// delivery: nothing handles it any more.
+	const paidGas = 300_000
+	fee := sdk.NewCoins(sdk.NewCoin(BaseDenom, env.baseFee.MulInt64(paidGas).TruncateInt()))
+	supplyBefore := chainApp.BankKeeper.GetSupply(env.ctx, BaseDenom).Amount
+	mint := &legacydistro.MsgMint{Amount: "1000000000000000000", Minter: env.operator.String()}
+	res := env.nextBlock(5*time.Second, env.encode(env.signTx(env.operatorPriv, fee, paidGas, nil, mint)))
+	require.Equal(t, sdkerrors.ErrUnknownRequest.Codespace(), res[0].Codespace, res[0].Log)
+	require.Equal(t, sdkerrors.ErrUnknownRequest.ABCICode(), res[0].Code, res[0].Log)
+	require.Contains(t, res[0].Log, "no message handler found")
+	require.Equal(t, supplyBefore, chainApp.BankKeeper.GetSupply(env.ctx, BaseDenom).Amount, "MsgMint minted")
+
+	// Authorizing a voting agent pays a fee on TSC: with none it is refused,
+	// with one it goes through.
+	auth := &distrotypes.MsgAuthorizeVotingAgent{Operator: env.operator.String(), Agent: env.node.String()}
+	res = env.nextBlock(5*time.Second, env.encode(env.signTx(env.operatorPriv, nil, paidGas, nil, auth)))
+	require.Equal(t, sdkerrors.ErrInsufficientFee.ABCICode(), res[0].Code, res[0].Log)
+	res = env.nextBlock(5*time.Second, env.encode(env.signTx(env.operatorPriv, fee, paidGas, nil, auth)))
+	require.Zero(t, res[0].Code, res[0].Log)
+
+	// Blocks run up to the day after the first date: the first date's
+	// distributions open for voting.
+	end := mustTime(t, v4_3FirstDate).Add(24*time.Hour + time.Minute)
+	for env.ctx.BlockTime().Before(end) {
+		env.nextBlock(6 * time.Hour)
+	}
+	env.nextBlock(5 * time.Second)
+	for _, typ := range []string{DistroTypeNetwork, DistroTypeStaking} {
+		d, err := chainApp.DistroKeeper.Distributions.Get(env.ctx, collections.Join(typ, firstDay))
+		require.NoError(t, err, typ)
+		require.Equal(t, distrotypes.StatusVoting, d.Status, typ)
+		require.Equal(t, uint32(1), d.Round, typ)
+	}
+	snap, err := chainApp.DistroKeeper.Snapshots.Get(env.ctx, firstDay)
+	require.NoError(t, err)
+
+	// A zero-fee vote from the authorized agent is admitted; with a memo it
+	// is refused.
+	vote := votetest.New(env.node.String(), DistroTypeNetwork, v4_3FirstDate, 1, 1, snap.Height, "tsc",
+		votetest.Total(DistroRewardNodeTrust, 700), votetest.Total(DistroRewardNodeNano, 300))
+	vote.Summary.RewardDenom = DistroRewardDenom
+	votetest.Seal(vote, gaslessTestChainID, 3)
+	res = env.nextBlock(5*time.Second, env.encode(env.signTxMemo(env.nodePriv, "memo", env.gasLimit(vote), vote)))
+	require.Equal(t, distrotypes.ErrMemoNotAllowed.Codespace(), res[0].Codespace, res[0].Log)
+	require.Equal(t, distrotypes.ErrMemoNotAllowed.ABCICode(), res[0].Code, res[0].Log)
+	res = env.nextBlock(5*time.Second, env.encode(env.signTx(env.nodePriv, nil, env.gasLimit(vote), nil, vote)))
+	require.Zero(t, res[0].Code, res[0].Log)
+	require.True(t, env.balance(env.node).IsZero(), "the zero-fee vote paid nothing")
+	_, err = chainApp.DistroKeeper.Votes.Get(env.ctx, collections.Join3(DistroTypeNetwork, firstDay, env.operator.String()))
+	require.NoError(t, err, "the vote is recorded")
+	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(env.ctx))
+}
+
+func mustTime(t *testing.T, date string) time.Time {
+	t.Helper()
+	tm, err := time.Parse("2006-01-02", date)
+	require.NoError(t, err)
+	return tm.UTC()
+}
+
+func dayOf(t *testing.T, date string) uint32 {
+	t.Helper()
+	d, err := distrotypes.DayFromDate(date)
+	require.NoError(t, err)
+	return d
+}
+
+// v4.3 refuses a chain whose removed distro module ran another schedule, or
+// has no params at all, and leaves the state as it was.
+func TestV4_3RefusesAnotherSchedule(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*legacydistro.Params)
+		want   string
+	}{
+		{"start date", func(p *legacydistro.Params) { p.DistributionStartDate = "2025-07-22" }, "distribution_start_date is 2025-07-22"},
+		{"halving period", func(p *legacydistro.Params) { p.MonthsInHalvingPeriod = 36 }, "months_in_halving_period is 36"},
+		{"denom", func(p *legacydistro.Params) { p.Denom = "uTSC" }, `denom is "uTSC"`},
+		{"no params", nil, "params are not in the distro store"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, ctx, _ := setupV4_3(t)
+			if tc.change == nil {
+				ctx.KVStore(env.app.GetKey(distrotypes.StoreKey)).Delete(removedDistroParamsKey)
+			} else {
+				p := removedDistroParams()
+				tc.change(&p)
+				setRemovedDistroState(t, env.app, ctx, p)
+			}
+			requireV4_3Refused(t, env.app, ctx, tc.want)
+		})
+	}
+}
+
+// A first date other than the day after the upgrade day is refused: the
+// upgrade day is the removed module's last mint's to pay, and a later date
+// would leave the days between to nobody.
+func TestV4_3RefusesFirstDateNotTheDayAfter(t *testing.T) {
+	env, ctx, _ := setupV4_3(t)
+	env.app.distroFirstDay = dayOf(t, v4_3UpgradeDate)
+	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-06-01, but the upgrade runs on 2025-06-01, so it must be 2025-06-02, the day after")
+	// Two days after the upgrade day: the day between would be paid by
+	// nobody.
+	env.app.distroFirstDay = dayOf(t, "2025-06-03")
+	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-06-03, but the upgrade runs on 2025-06-01, so it must be 2025-06-02, the day after")
+}
+
+// ReplaceEarlierModule keeps refusing limit rules that fail on a type's
+// first date: here the staking type has no rules.
+func TestV4_3ReplaceRefusesBadLimitRules(t *testing.T) {
+	env, ctx, _ := setupV4_3(t)
+	// The keeper holds DistroLimitRules by value, but its Types map is
+	// shared: removing staking's rules here removes them from the keeper's.
+	staking := DistroLimitRules.Types[DistroTypeStaking]
+	t.Cleanup(func() { DistroLimitRules.Types[DistroTypeStaking] = staking })
+	delete(DistroLimitRules.Types, DistroTypeStaking)
+	err := requireV4_3Refused(t, env.app, ctx, "replace the distro module")
+	require.ErrorIs(t, err, distrotypes.ErrInvalidTypeConfig)
+	require.ErrorContains(t, err, `no limit rules for distribution type "staking"`)
+	require.ErrorContains(t, err, "the limit rules do not cover distribution type \"staking\" on its first date not yet finalized, "+v4_3FirstDate)
+}
+
+// A license type the vote weights name must exist; without it the upgrade
+// fails rather than leave that type's holders without a vote.
+func TestV4_3RefusesMissingLicenseType(t *testing.T) {
+	env, ctx, _ := setupV4_3(t)
+	require.NoError(t, env.app.LicenseKeeper.LicenseTypes.Remove(ctx, DistroNanoLicenseType))
+	err := requireV4_3Refused(t, env.app, ctx, "set TSC's license vote weights")
+	require.ErrorIs(t, err, licensetypes.ErrLicenseTypeNotFound)
+	require.ErrorContains(t, err, "license type tsc.node.nano not found")
+}
+
+// Where the stored distro account lacks a permission, or is not a module
+// account at all, v4.3 rewrites it as the distro module account with Minter
+// and Burner, keeping its account number, sequence and balance.
+func TestV4_3RewritesTheDistroModuleAccount(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		acc  func(base *authtypes.BaseAccount) sdk.AccountI
+	}{
+		{"minter only", func(base *authtypes.BaseAccount) sdk.AccountI {
+			return authtypes.NewModuleAccount(base, distrotypes.ModuleName, authtypes.Minter)
+		}},
+		{"no permissions", func(base *authtypes.BaseAccount) sdk.AccountI {
+			return authtypes.NewModuleAccount(base, distrotypes.ModuleName)
+		}},
+		{"ordinary account", func(base *authtypes.BaseAccount) sdk.AccountI { return base }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, ctx, _ := setupV4_3(t)
+			chainApp := env.app
+			maddr := authtypes.NewModuleAddress(distrotypes.ModuleName)
+			old := chainApp.AccountKeeper.GetAccount(ctx, maddr)
+			require.NotNil(t, old)
+			base := authtypes.NewBaseAccount(maddr, nil, old.GetAccountNumber(), 7)
+			chainApp.AccountKeeper.SetAccount(ctx, tc.acc(base))
+			balance := chainApp.BankKeeper.GetAllBalances(ctx, maddr)
+
+			applyV4_3(t, chainApp, ctx)
+
+			acc := chainApp.AccountKeeper.GetAccount(ctx, maddr)
+			macc, ok := acc.(sdk.ModuleAccountI)
+			require.True(t, ok, "%T", acc)
+			require.Equal(t, distrotypes.ModuleName, macc.GetName())
+			require.True(t, macc.HasPermission(authtypes.Minter))
+			require.True(t, macc.HasPermission(authtypes.Burner))
+			require.Equal(t, old.GetAccountNumber(), macc.GetAccountNumber())
+			require.Equal(t, uint64(7), macc.GetSequence())
+			require.Equal(t, balance, chainApp.BankKeeper.GetAllBalances(ctx, maddr))
+		})
+	}
+}
+
+// The upgrade runs at the block's day from its header, as PreBlocker sets
+// it; setupV4_3's context is on v4_3UpgradeDate.
+func TestV4_3SetupIsOnTheUpgradeDay(t *testing.T) {
+	_, ctx, _ := setupV4_3(t)
+	require.Equal(t, v4_3UpgradeDate, ctx.BlockTime().UTC().Format("2006-01-02"))
+	require.Equal(t, ctx.BlockTime(), ctx.HeaderInfo().Time)
+}
+
+// With no account stored at the distro module address, v4.3 creates none:
+// the account keeper makes the module account, with the permissions this
+// app gives it, the first time the module asks for it.
+func TestV4_3WithNoDistroModuleAccount(t *testing.T) {
+	env, ctx, _ := setupV4_3(t)
+	chainApp := env.app
+	maddr := authtypes.NewModuleAddress(distrotypes.ModuleName)
+	acc := chainApp.AccountKeeper.GetAccount(ctx, maddr)
+	require.NotNil(t, acc)
+	require.True(t, chainApp.BankKeeper.GetAllBalances(ctx, maddr).IsZero())
+	chainApp.AccountKeeper.RemoveAccount(ctx, acc)
+
+	applyV4_3(t, chainApp, ctx)
+
+	require.Nil(t, chainApp.AccountKeeper.GetAccount(ctx, maddr), "the upgrade stored an account")
+	macc := chainApp.AccountKeeper.GetModuleAccount(ctx, distrotypes.ModuleName)
+	require.NotNil(t, macc)
+	require.Equal(t, maddr, macc.GetAddress())
+	require.True(t, macc.HasPermission(authtypes.Minter))
+	require.True(t, macc.HasPermission(authtypes.Burner))
+}
+
+// The removed module's params may still carry max_supply (field 4), which
+// its own v1 -> v2 migration dropped: v4.3 reads them all the same, skipping
+// the field, and replaces the module.
+func TestV4_3ReadsRemovedParamsWithMaxSupply(t *testing.T) {
+	env, ctx, _ := setupV4_3(t)
+	chainApp := env.app
+	bz := removedDistroParamsBytes(t, removedDistroParams())
+	bz = protowire.AppendTag(bz, 4, protowire.BytesType)
+	bz = protowire.AppendString(bz, "21000000000000000000000000")
+	store := ctx.KVStore(chainApp.GetKey(distrotypes.StoreKey))
+	store.Set(removedDistroParamsKey, bz)
+
+	p, err := chainApp.readRemovedDistroParams(ctx)
+	require.NoError(t, err)
+	require.Equal(t, removedDistroParams(), p)
+
+	applyV4_3(t, chainApp, ctx)
+	require.Nil(t, store.Get(removedDistroParamsKey))
+	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(distro.ConsensusVersion), vm[distrotypes.ModuleName])
+}

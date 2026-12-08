@@ -17,6 +17,8 @@ import (
 	network "github.com/nodelabs-sdk/nodelabs/x/network"
 	networktypes "github.com/nodelabs-sdk/nodelabs/x/network/types"
 
+	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
+
 	attestationtypes "github.com/TrustedSmartChain/tsc/v4/x/attestation/types"
 )
 
@@ -46,14 +48,23 @@ func networkParamsWithGaslessCaps(t *testing.T, kept networktypes.Params, gas, m
 }
 
 // setupV4_3 returns the gasless env reshaped into the state v4.3 starts from
-// (what the v4.2 binary left): x/network at version 2 with its settings
-// carrying the three gasless caps at values away from mainnet's (1,234,567
-// gas, 1 msg, 31,337 bytes) and a status limit away from its default, and
-// x/license at version 2. It returns the settings v4.3 must keep, and a
-// context carrying HeaderInfo (the upgrade keeper records the done height
-// from it, as BaseApp sets it in PreBlocker).
+// (what the v4.2 binary left on mainnet):
+//   - x/network at version 2 with its settings carrying the three gasless
+//     caps at values away from mainnet's (1,234,567 gas, 1 msg, 31,337
+//     bytes) and a status limit away from its default;
+//   - x/license at version 2, with the two license types TSC's vote weights
+//     name (tsc.node.trust and tsc.node.nano) and holders of them;
+//   - the removed distro module at version 2: its store holds only its
+//     params (removedDistroParams), at prefix 0;
+//   - a non-zero supply of aTSC.
+//
+// The app is built with its distro types starting on v4_3FirstDate, the day
+// after the upgrade block. It returns the network settings v4.3 must keep,
+// and a context carrying HeaderInfo (the upgrade keeper records the done
+// height from it, as BaseApp sets it in PreBlocker).
 func setupV4_3(t *testing.T) (*gaslessEnv, sdk.Context, networktypes.Params) {
 	t.Helper()
+	useDistroLocalFirstDate(t, v4_3FirstDate)
 	env := setupGaslessEnv(t)
 	ctx := env.ctx.WithHeaderInfo(header.Info{Height: env.ctx.BlockHeight(), Time: env.ctx.BlockTime()})
 	chainApp := env.app
@@ -63,10 +74,15 @@ func setupV4_3(t *testing.T) (*gaslessEnv, sdk.Context, networktypes.Params) {
 	kept.StatusDailyLimit = 23
 	ctx.KVStore(chainApp.GetKey(networktypes.StoreKey)).Set(networktypes.ParamsPrefix, networkParamsWithGaslessCaps(t, kept, 1_234_567, 1, 31_337))
 
+	seedV4_3Licenses(t, env, ctx)
+	setRemovedDistroState(t, chainApp, ctx, removedDistroParams())
+	require.True(t, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.IsPositive())
+
 	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
 	vm[networktypes.ModuleName] = 2
 	vm[licensetypes.ModuleName] = 2
+	vm[distrotypes.ModuleName] = 2
 	require.NoError(t, chainApp.UpgradeKeeper.SetModuleVersionMap(ctx, vm))
 
 	return env, ctx, kept

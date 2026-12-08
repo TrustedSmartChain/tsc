@@ -7,6 +7,7 @@ import (
 
 	"github.com/nodelabs-sdk/nodelabs/feeexempt"
 	feeexemptante "github.com/nodelabs-sdk/nodelabs/feeexempt/ante"
+	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 	networktypes "github.com/nodelabs-sdk/nodelabs/x/network/types"
 
 	attestationtypes "github.com/TrustedSmartChain/tsc/v4/x/attestation/types"
@@ -47,11 +48,14 @@ var (
 )
 
 // feeExemptRegistrations are the modules whose messages a zero-fee
-// transaction may carry, each with the keeper that admits them.
+// transaction may carry, each with the keeper that admits them. The distro
+// module registers its required list only (the vote): authorizing and
+// revoking a voting agent pay a fee on TSC.
 func (app *ChainApp) feeExemptRegistrations() []feeexemptante.Registration {
 	return []feeexemptante.Registration{
 		{Messages: networktypes.FeeExemptMessages(), Admission: app.NetworkKeeper},
 		{Messages: attestationtypes.FeeExemptMessages(), Admission: app.AttestationKeeper},
+		{Messages: distrotypes.FeeExemptMessages(false), Admission: app.DistroKeeper},
 	}
 }
 

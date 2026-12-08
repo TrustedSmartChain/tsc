@@ -19,7 +19,6 @@ Both IDs come from genesis. The EVM chain ID is the number after `_` in the chai
 
 TSC-specific modules in [x/](x/):
 
-- **`x/distro`**: issues new TSC on a halving schedule, capped at the fixed 21,000,000 TSC supply. It is the only module that mints.
 - **`x/lockup`**: locks tokens until a date, optionally sending and delegating them in the same transaction.
 - **`x/attestation`**: active nodes report RWA and RWU contract supply here. It enforces daily per-node limits on gasless attestations and records when each node last attested.
 
@@ -27,6 +26,7 @@ From the nodelabs SDK:
 
 - **`x/license`**: license types and the licenses issued to operators.
 - **`x/network`**: node types, activation keys, node activation and status. It also admits allowlisted messages with a zero fee (gasless) under per-node quotas.
+- **`x/distro`**: daily reward distributions that node operators' voting agents vote on, claimed by recipients against the voted reward roots. It issues new TSC within limit rules compiled into `tscd` (10,500,000 TSC per four-year cycle from 2025-03-29, halving each cycle), capped at the fixed 21,000,000 TSC supply, and is the only module that mints. It replaced TSC's own `x/distro` in v4.3.
 
 The app also includes the standard SDK modules (bank, staking, gov, slashing, authz, feegrant, upgrade and others), IBC with ICA, and the EVM, fee market and ERC-20 modules from cosmos/evm. Unordered Cosmos transactions are enabled.
 

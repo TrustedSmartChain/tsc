@@ -21,6 +21,7 @@ import (
 
 	"github.com/nodelabs-sdk/nodelabs/feeexempt"
 	feeexemptante "github.com/nodelabs-sdk/nodelabs/feeexempt/ante"
+	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 	networktypes "github.com/nodelabs-sdk/nodelabs/x/network/types"
 
 	attestationtypes "github.com/TrustedSmartChain/tsc/v4/x/attestation/types"
@@ -212,8 +213,8 @@ func (env *gaslessEnv) measureDeliver(sizes map[string]uint64, node measureNode,
 }
 
 // liftLimits swaps the app's gate, in place, for one with the same
-// registrations but base figures so large, and attestation figures so
-// generous, that no measured tx reaches a limit, so a measurement can declare
+// registrations but base figures so large, and attestation and distro
+// figures so generous, that no measured tx reaches a limit, so a measurement can declare
 // generous gas and carry several attestations. The ante handler holds the
 // gate by pointer, so it sees the swap. The returned function puts the app's
 // own gate back.
@@ -224,14 +225,58 @@ func (env *gaslessEnv) liftLimits() func() {
 	for i := range att {
 		att[i].MaxGas, att[i].MaxBytes, att[i].MaxPerTx = 10_000_000, 10_000_000, 10
 	}
+	distro := distrotypes.FeeExemptMessages(false)
+	for i := range distro {
+		distro[i].MaxGas, distro[i].MaxBytes = 10_000_000, 10_000_000
+	}
 	lifted, err := feeexemptante.NewGate(
 		feeexemptante.Options{BaseGas: 100_000_000, BaseTxBytes: 10_000_000},
 		feeexemptante.Registration{Messages: networktypes.FeeExemptMessages(), Admission: env.app.NetworkKeeper},
 		feeexemptante.Registration{Messages: att, Admission: env.app.AttestationKeeper},
+		feeexemptante.Registration{Messages: distro, Admission: env.app.DistroKeeper},
 	)
 	require.NoError(env.t, err)
 	*env.app.FeeExemptGate = *lifted
 	return func() { *env.app.FeeExemptGate = saved }
+}
+
+// measureTxOwnCost measures, per mode (ordered and unordered), a zero-fee
+// tx's own cost on this app: from one small attestation and ten, of a node
+// that already attested today (each msg then does the same work), less ten
+// times the cost of one msg. It returns each mode's cost and the larger of
+// the two. It sets the block time to its widest timestamp encoding and
+// raises the attestation daily limits, and must run with the gate's limits
+// lifted (liftLimits).
+func (env *gaslessEnv) measureTxOwnCost(sizes map[string]uint64) (map[bool]measureCost, measureCost) {
+	t := env.t
+	t.Helper()
+	env.ctx = env.ctx.WithBlockTime(env.ctx.BlockTime().Truncate(time.Second).Add(999_999_999 * time.Nanosecond))
+	params := attestationtypes.Params{RwaDailyLimit: 1_000, RwuDailyLimit: 1_000}
+	require.NoError(t, env.app.AttestationKeeper.Params.Set(env.ctx, params))
+	env.nextBlock(time.Second)
+
+	small := func(node measureNode) sdk.Msg {
+		return &attestationtypes.MsgAttestRwu{NodeAddress: node.addr.String(), Attestations: attestations(1)}
+	}
+	baseNode := env.worstStateNode(trustNodeType, trustLicenseType)
+	env.nextBlock(time.Second)
+	env.measureDeliver(sizes, baseNode, false, small(baseNode)) // first of the day
+	base := map[bool]measureCost{}
+	var worstBase measureCost
+	for _, unordered := range []bool{false, true} {
+		one := env.measureDeliver(sizes, baseNode, unordered, small(baseNode))
+		tenMsgs := make([]sdk.Msg, 10)
+		for i := range tenMsgs {
+			tenMsgs[i] = small(baseNode)
+		}
+		ten := env.measureDeliver(sizes, baseNode, unordered, tenMsgs...)
+		perMsg := measureCost{gas: (ten.gas - one.gas) / 9, bytes: (ten.bytes - one.bytes) / 9}
+		base[unordered] = one.less(perMsg)
+		worstBase.atLeast(base[unordered])
+		t.Logf("unordered=%v: 1 small attestation %d gas %d B; 10 %d gas %d B; per msg %d gas %d B; tx's own cost %d gas %d B",
+			unordered, one.gas, one.bytes, ten.gas, ten.bytes, perMsg.gas, perMsg.bytes, base[unordered].gas, base[unordered].bytes)
+	}
+	return base, worstBase
 }
 
 // TestMeasureFeeExemptAttestations measures, in real blocks on this app with
@@ -257,41 +302,11 @@ func TestMeasureFeeExemptAttestations(t *testing.T) {
 	env := setupGaslessEnv(t)
 	require.Equal(t, Bech32Prefix, sdk.GetConfig().GetBech32AccountAddrPrefix())
 
-	// The widest timestamp encoding, and room under the daily quotas for
-	// the measurements.
-	env.ctx = env.ctx.WithBlockTime(env.ctx.BlockTime().Truncate(time.Second).Add(999_999_999 * time.Nanosecond))
-	params := attestationtypes.Params{RwaDailyLimit: 1_000, RwuDailyLimit: 1_000}
-	require.NoError(t, env.app.AttestationKeeper.Params.Set(env.ctx, params))
-	env.nextBlock(time.Second)
-
 	restore := env.liftLimits()
 	sizes := map[string]uint64{}
 	rwaURL := sdk.MsgTypeURL(&attestationtypes.MsgAttestRwa{})
 	rwuURL := sdk.MsgTypeURL(&attestationtypes.MsgAttestRwu{})
-
-	// The tx's own cost, per mode: one small attestation and ten, from a
-	// node that already attested today (each msg then does the same work).
-	small := func(node measureNode) sdk.Msg {
-		return &attestationtypes.MsgAttestRwu{NodeAddress: node.addr.String(), Attestations: attestations(1)}
-	}
-	baseNode := env.worstStateNode(trustNodeType, trustLicenseType)
-	env.nextBlock(time.Second)
-	env.measureDeliver(sizes, baseNode, false, small(baseNode)) // first of the day
-	base := map[bool]measureCost{}
-	var worstBase measureCost
-	for _, unordered := range []bool{false, true} {
-		one := env.measureDeliver(sizes, baseNode, unordered, small(baseNode))
-		tenMsgs := make([]sdk.Msg, 10)
-		for i := range tenMsgs {
-			tenMsgs[i] = small(baseNode)
-		}
-		ten := env.measureDeliver(sizes, baseNode, unordered, tenMsgs...)
-		perMsg := measureCost{gas: (ten.gas - one.gas) / 9, bytes: (ten.bytes - one.bytes) / 9}
-		base[unordered] = one.less(perMsg)
-		worstBase.atLeast(base[unordered])
-		t.Logf("unordered=%v: 1 small attestation %d gas %d B; 10 %d gas %d B; per msg %d gas %d B; tx's own cost %d gas %d B",
-			unordered, one.gas, one.bytes, ten.gas, ten.bytes, perMsg.gas, perMsg.bytes, base[unordered].gas, base[unordered].bytes)
-	}
+	base, worstBase := env.measureTxOwnCost(sizes)
 
 	// The largest attestations, per kind and sending tier, first of the
 	// day in the costliest state and again later the same day.

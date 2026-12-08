@@ -25,7 +25,6 @@ import (
 	"cosmossdk.io/math"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 
-	distrotypes "github.com/TrustedSmartChain/tsc/v4/x/distro/types"
 	clienttx "github.com/cosmos/cosmos-sdk/client/tx"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
@@ -42,6 +41,7 @@ import (
 	accesstypes "github.com/nodelabs-sdk/nodelabs/access/types"
 	"github.com/nodelabs-sdk/nodelabs/feeexempt"
 	feeexemptante "github.com/nodelabs-sdk/nodelabs/feeexempt/ante"
+	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 	licensekeeper "github.com/nodelabs-sdk/nodelabs/x/license/keeper"
 	licensetypes "github.com/nodelabs-sdk/nodelabs/x/license/types"
 	networkkeeper "github.com/nodelabs-sdk/nodelabs/x/network/keeper"
@@ -726,9 +726,14 @@ func TestGaslessAnte(t *testing.T) {
 			sdk.MsgTypeURL(&networktypes.MsgUpdateNodeStatus{}): 1,
 			sdk.MsgTypeURL(&attestationtypes.MsgAttestRwa{}):    1,
 			sdk.MsgTypeURL(&attestationtypes.MsgAttestRwu{}):    1,
+			sdk.MsgTypeURL(&distrotypes.MsgVote{}):              1,
 		}, perTx)
 
+		// Authorizing and revoking a voting agent pay a fee on TSC: the
+		// distro module's optional list is not registered.
 		for _, msg := range []sdk.Msg{
+			&distrotypes.MsgAuthorizeVotingAgent{},
+			&distrotypes.MsgRevokeVotingAgent{},
 			&networktypes.MsgAuthorizeActivationKey{},
 			&networktypes.MsgCreateNodeType{},
 			&attestationtypes.MsgUpdateParams{},
@@ -775,6 +780,8 @@ func TestGaslessAnte(t *testing.T) {
 		admission := at("ante.admissionDecorator")
 		require.Greater(t, admission, at("ante.SigVerificationDecorator"), names)
 		require.Greater(t, admission, at("ante.IncrementSequenceDecorator"), names)
+		// The distro memo check right after the SDK's memo check.
+		require.Equal(t, at("ante.ValidateMemoDecorator")+1, at("ante.MemoDecorator"), names)
 
 		// The options are refused without the gate or the dynamic fee
 		// checker the gate delegates paid txs to.

@@ -62,9 +62,9 @@ func ChainIDFromOpts(appOpts servertypes.AppOptions) (string, error) {
 	}
 }
 
-// chainIDFromGenesis reads the chain_id field of the genesis file under
-// --home, honouring the genesis_file override the same way the SDK does.
-func chainIDFromGenesis(appOpts servertypes.AppOptions) (string, error) {
+// genesisFileFromOpts is the path of the genesis file under --home,
+// honouring the genesis_file override the same way the SDK does.
+func genesisFileFromOpts(appOpts servertypes.AppOptions) string {
 	genesisPath := cast.ToString(appOpts.Get("genesis_file"))
 	if genesisPath == "" {
 		genesisPath = filepath.Join("config", "genesis.json")
@@ -72,8 +72,13 @@ func chainIDFromGenesis(appOpts servertypes.AppOptions) (string, error) {
 	if !filepath.IsAbs(genesisPath) {
 		genesisPath = filepath.Join(cast.ToString(appOpts.Get(flags.FlagHome)), genesisPath)
 	}
+	return genesisPath
+}
 
-	f, err := os.Open(genesisPath)
+// chainIDFromGenesis reads the chain_id field of the genesis file
+// (genesisFileFromOpts).
+func chainIDFromGenesis(appOpts servertypes.AppOptions) (string, error) {
+	f, err := os.Open(genesisFileFromOpts(appOpts))
 	if err != nil {
 		return "", err
 	}

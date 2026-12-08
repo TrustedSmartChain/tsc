@@ -79,6 +79,15 @@ endif
 ifeq ($(LINK_STATICALLY),true)
 	ldflags += -linkmode=external -extldflags "-Wl,-z,muldefs -static"
 endif
+# DISTRO_LOCAL_FIRST_DATE, when set (YYYY-MM-DD, UTC), is compiled in as the
+# distro first date of every chain not in the first-date table
+# (app.DistroLocalFirstDate, app/distro_first_dates.go) by build and install.
+# Set it to the day after the planned upgrade day to rehearse the v4.3
+# upgrade on a local chain. Unset, such a chain starts on its genesis day.
+# It never applies to mainnet or testnet.
+ifneq ($(strip $(DISTRO_LOCAL_FIRST_DATE)),)
+  ldflags += -X github.com/TrustedSmartChain/tsc/v4/app.DistroLocalFirstDate=$(DISTRO_LOCAL_FIRST_DATE)
+endif
 ldflags += $(LDFLAGS)
 ldflags := $(strip $(ldflags))
 

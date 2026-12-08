@@ -18,10 +18,10 @@ set -eu
 
 export KEY="acc0"
 export KEY2="acc1"
-# KEY3 is the validator operator (gentx below) and the license/network module
-# owner in genesis. The label is historical: it does NOT derive x/distro's
-# DefaultMintingAddress, so MsgMint is not signable on this dev chain. Seed
-# distro's minting_address from $KEY3_ADDR below if you need to exercise it.
+# KEY3 is the validator operator (gentx below) and the license, network and
+# distro module owner in genesis. The label is historical: the distro module
+# that had a minting address was replaced in v4.3, and nothing mints by
+# signature any more.
 export KEY3="minting"
 
 # The EIP-155 suffix of the chain id ("tsc_8878788-1" -> 8878788) is the EVM
@@ -184,9 +184,9 @@ from_scratch () {
   # to clear: fee >= ceil(min_gas_price x gas_limit).
   update_test_genesis `printf '.app_state["feemarket"]["params"]["min_gas_price"]="%s"' $MIN_GAS_PRICE`
 
-  # staking. Staking issues no rewards on this chain: there is no inflation
-  # module (x/mint was removed in v4.2), and new TSC comes only from x/distro,
-  # capped at the fixed 21,000,000 TSC supply.
+  # staking. There is no inflation module (x/mint was removed in v4.2): new
+  # TSC comes only from x/distro, as rewards claimed against distributions the
+  # nodes vote, capped at the fixed 21,000,000 TSC supply.
   update_test_genesis `printf '.app_state["staking"]["params"]["bond_denom"]="%s"' $DENOM`
   update_test_genesis '.app_state["staking"]["params"]["min_commission_rate"]="0.050000000000000000"'
 
@@ -220,6 +220,16 @@ from_scratch () {
   # once per module.
   update_test_genesis `printf '.app_state["license"]["params"]["owner"]="%s"' $KEY3_ADDR`
   update_test_genesis `printf '.app_state["network"]["params"]["owner"]="%s"' $KEY3_ADDR`
+  # x/distro. Its genesis is tscd's default (app/distro_types.go): TSC's
+  # parameters, the 21,000,000 TSC cap and algorithm version 1, effective on
+  # the day init runs (UTC). A chain ID not in app/distro_first_dates.go (any
+  # local chain, including this script's default tsc_8878788-1; the table
+  # holds only tsc_87878-1 and tsc_8878788-4) starts its types on the day of
+  # its genesis time, which init writes at the same moment, so the two agree.
+  # If you change genesis_time to another UTC day, change the algorithm
+  # version's effective_day with it, or InitChain refuses the genesis. Only
+  # the owner is set here.
+  update_test_genesis `printf '.app_state["distro"]["params"]["owner"]="%s"' $KEY3_ADDR`
   # The catalog. All four seeds below move together and are guarded as a unit:
   # x/license validates grant scopes at genesis against the license type
   # registry, so seeding a grant scoped to "tsc.node.trust" while license_types
@@ -254,6 +264,11 @@ from_scratch () {
   # panics at InitChain, so renaming a license type means renaming it here too.
   update_test_genesis `printf '.app_state["license"]["grants"]=[{"grantee":"%s","action":"type.create","scope":""},{"grantee":"%s","action":"issue","scope":"tsc.node.trust"},{"grantee":"%s","action":"revoke","scope":"tsc.node.trust"},{"grantee":"%s","action":"issue","scope":"tsc.node.nano"},{"grantee":"%s","action":"revoke","scope":"tsc.node.nano"}]' $KEY3_ADDR $KEY3_ADDR $KEY3_ADDR $KEY3_ADDR $KEY3_ADDR`
   update_test_genesis `printf '.app_state["network"]["grants"]=[{"grantee":"%s","action":"nodetype.create","scope":""}]' $KEY3_ADDR`
+  # The license vote weights x/distro's license voter group reads, as the
+  # v4.3 upgrade sets them: 100 per trust license, 5 per nano license, a
+  # holder capped at 20,000. They name the license types, so they move with
+  # the catalog.
+  update_test_genesis '.app_state["license"]["vote_settings"]={"weights":[{"license_type_id":"tsc.node.nano","weight":"5"},{"license_type_id":"tsc.node.trust","weight":"100"}],"max_weight_per_holder":"20000"}'
   else
     echo "SEED_CATALOG=false — genesis carries module ownership only, as the v3 handler does"
   fi

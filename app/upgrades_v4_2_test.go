@@ -25,7 +25,7 @@ import (
 	network "github.com/nodelabs-sdk/nodelabs/x/network"
 	networktypes "github.com/nodelabs-sdk/nodelabs/x/network/types"
 
-	distrotypes "github.com/TrustedSmartChain/tsc/v4/x/distro/types"
+	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 )
 
 // setupV4_2 returns the gasless env reshaped into the state v4.2 starts from,
@@ -364,22 +364,21 @@ func TestV4_2StoreLoadDeletesMint(t *testing.T) {
 	require.Equal(t, commitAfterUpgrade(t, true), commitAfterUpgrade(t, false))
 }
 
-// x/distro v1 params carried max_supply (field 4). The v4.2 upgrade re-writes
-// them without it, keeping every other value, and moves x/distro to v2.
-func TestV4_2MigratesDistroParams(t *testing.T) {
+// Under this binary the v4.2 handler leaves the distro store alone. The
+// removed module's v1 -> v2 migration (dropping max_supply, field 4) went
+// with it: distro is the nodelabs module now, at consensus version 1, so
+// RunMigrations runs nothing for it. The old params stay as v4.2 found them,
+// field 4 included, for v4.3 to read (it skips the field).
+func TestV4_2LeavesTheRemovedDistroParams(t *testing.T) {
 	env, ctx := setupV4_2(t)
 	chainApp := env.app
 	store := ctx.KVStore(chainApp.GetKey(distrotypes.StoreKey))
-	paramsKey := []byte(distrotypes.ParamsKey)
+	paramsKey := []byte{0}
 
-	params, err := chainApp.DistroKeeper.Params.Get(ctx)
-	require.NoError(t, err)
-	bz, err := params.Marshal()
-	require.NoError(t, err)
-	v1 := protowire.AppendTag(append([]byte(nil), bz...), 4, protowire.BytesType)
+	v1 := removedDistroParamsBytes(t, removedDistroParams())
+	v1 = protowire.AppendTag(v1, 4, protowire.BytesType)
 	v1 = protowire.AppendString(v1, "21000000000000000000000000")
 	store.Set(paramsKey, v1)
-	require.True(t, hasProtoField(t, store.Get(paramsKey), 4))
 
 	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
@@ -388,13 +387,10 @@ func TestV4_2MigratesDistroParams(t *testing.T) {
 
 	applyV4_2(t, chainApp, ctx)
 
-	require.False(t, hasProtoField(t, store.Get(paramsKey), 4), "max_supply survived the upgrade")
-	after, err := chainApp.DistroKeeper.Params.Get(ctx)
-	require.NoError(t, err)
-	require.Equal(t, params, after)
+	require.Equal(t, v1, store.Get(paramsKey), "the v4.2 handler changed the removed module's params")
 	vm, err = chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
-	require.Equal(t, uint64(2), vm[distrotypes.ModuleName])
+	require.Equal(t, uint64(1), vm[distrotypes.ModuleName])
 }
 
 func hasProtoField(t *testing.T, bz []byte, field protowire.Number) bool {

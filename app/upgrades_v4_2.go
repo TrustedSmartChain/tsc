@@ -73,11 +73,15 @@ const (
 //     MsgUpdateNodeStatus and returned by the node queries. Existing records
 //     read it as zero (never reported) until their next status update, so
 //     there is no migration.
-//   - Fixed 21,000,000 TSC supply: x/distro's max_supply param is replaced by
-//     the compiled-in types.MaxSupply (x/distro v1->v2 migration, run by
-//     RunMigrations, re-writes its params without the field), and x/mint is
-//     removed from the app: its store is deleted (v4_2StoreUpgrades) and its
-//     module account stays blocked (retiredModuleAccounts).
+//   - Fixed 21,000,000 TSC supply: x/distro's max_supply param was replaced
+//     by a compiled-in cap (the removed distro module's v1->v2 migration,
+//     run by RunMigrations, re-wrote its params without the field), and
+//     x/mint is removed from the app: its store is deleted
+//     (v4_2StoreUpgrades) and its module account stays blocked
+//     (retiredModuleAccounts). This binary no longer has that module: v4.3
+//     replaces it with the nodelabs distro module, which is at its first
+//     consensus version, so RunMigrations runs nothing for distro here and
+//     v4.3 reads the old params whether or not the field was dropped.
 //   - 10s blocks: x/slashing's signed_blocks_window goes to
 //     v4_2SignedBlocksWindow, and every validator's missed-block record is
 //     reset to match the new window (raiseSignedBlocksWindow). The block time
@@ -201,7 +205,7 @@ func (app *ChainApp) raiseSignedBlocksWindow(ctx context.Context, floor int64) e
 }
 
 // v4_2StoreUpgrades deletes x/mint's store. The supply is fixed at
-// types.MaxSupply and x/distro is its only issuer, so v4.2 removes x/mint (it
+// 21,000,000 TSC and x/distro is its only issuer, so v4.2 removes x/mint (it
 // ran at zero inflation, but governance could have turned it on).
 //
 // Deletion is disk cleanup: the app hash covers only mounted stores, and this

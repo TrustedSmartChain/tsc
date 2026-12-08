@@ -4,134 +4,6 @@ info:
   description: A REST interface for state queries and transactions.
   version: 1.0.0
 paths:
-  /tsc/distro/v1/params:
-    get:
-      summary: Params queries all parameters of the module.
-      operationId: DistroParams
-      responses:
-        '200':
-          description: A successful response.
-          schema:
-            type: object
-            properties:
-              params:
-                description: params defines the parameters of the module.
-                type: object
-                properties:
-                  minting_address:
-                    type: string
-                  receiving_address:
-                    type: string
-                  denom:
-                    type: string
-                  max_supply:
-                    type: string
-                  distribution_start_date:
-                    type: string
-                  months_in_halving_period:
-                    type: string
-                    format: uint64
-            description: >-
-              QueryParamsResponse is the response type for the Query/Params RPC
-              method.
-        default:
-          description: An unexpected error response.
-          schema:
-            type: object
-            properties:
-              error:
-                type: string
-              code:
-                type: integer
-                format: int32
-              message:
-                type: string
-              details:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    type_url:
-                      type: string
-                    value:
-                      type: string
-                      format: byte
-      tags:
-        - Query
-  /tsc/distro/v1/tx/mint:
-    post:
-      operationId: Mint
-      responses:
-        '200':
-          description: A successful response.
-          schema:
-            type: object
-        default:
-          description: An unexpected error response.
-          schema:
-            type: object
-            properties:
-              error:
-                type: string
-              code:
-                type: integer
-                format: int32
-              message:
-                type: string
-              details:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    type_url:
-                      type: string
-                    value:
-                      type: string
-                      format: byte
-      tags:
-        - Msg
-  /tsc/distro/v1/tx/update_params:
-    post:
-      summary: UpdateParams defines a governance operation for updating the parameters.
-      description: 'Since: cosmos-sdk 0.47'
-      operationId: DistroUpdateParams
-      responses:
-        '200':
-          description: A successful response.
-          schema:
-            type: object
-            description: >-
-              MsgUpdateParamsResponse defines the response structure for
-              executing a
-
-              MsgUpdateParams message.
-
-
-              Since: cosmos-sdk 0.47
-        default:
-          description: An unexpected error response.
-          schema:
-            type: object
-            properties:
-              error:
-                type: string
-              code:
-                type: integer
-                format: int32
-              message:
-                type: string
-              details:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    type_url:
-                      type: string
-                    value:
-                      type: string
-                      format: byte
-      tags:
-        - Msg
   /tsc/lockup/account_locks:
     get:
       summary: AccountLocks queries active locks for multiple addresses.
@@ -5593,44 +5465,6 @@ paths:
       tags:
         - Msg
 definitions:
-  distro.v1.Params:
-    type: object
-    properties:
-      minting_address:
-        type: string
-      receiving_address:
-        type: string
-      denom:
-        type: string
-      max_supply:
-        type: string
-      distribution_start_date:
-        type: string
-      months_in_halving_period:
-        type: string
-        format: uint64
-    description: Params defines the set of module parameters.
-  distro.v1.QueryParamsResponse:
-    type: object
-    properties:
-      params:
-        description: params defines the parameters of the module.
-        type: object
-        properties:
-          minting_address:
-            type: string
-          receiving_address:
-            type: string
-          denom:
-            type: string
-          max_supply:
-            type: string
-          distribution_start_date:
-            type: string
-          months_in_halving_period:
-            type: string
-            format: uint64
-    description: QueryParamsResponse is the response type for the Query/Params RPC method.
   google.protobuf.Any:
     type: object
     properties:
@@ -5659,15 +5493,6 @@ definitions:
             value:
               type: string
               format: byte
-  distro.v1.MsgMintResponse:
-    type: object
-  distro.v1.MsgUpdateParamsResponse:
-    type: object
-    description: |-
-      MsgUpdateParamsResponse defines the response structure for executing a
-      MsgUpdateParams message.
-
-      Since: cosmos-sdk 0.47
   cosmos.base.query.v1beta1.PageRequest:
     type: object
     properties:

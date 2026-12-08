@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	autocliv1 "cosmossdk.io/api/cosmos/autocli/v1"
 	reflectionv1 "cosmossdk.io/api/cosmos/reflection/v1"
@@ -32,11 +33,9 @@ import (
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 	chainante "github.com/TrustedSmartChain/tsc/v4/app/ante"
 	"github.com/TrustedSmartChain/tsc/v4/app/hooks"
+	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
 	docs "github.com/TrustedSmartChain/tsc/v4/client/docs"
 	lockupprecompile "github.com/TrustedSmartChain/tsc/v4/precompiles/lockup"
-	distro "github.com/TrustedSmartChain/tsc/v4/x/distro"
-	distrokeeper "github.com/TrustedSmartChain/tsc/v4/x/distro/keeper"
-	distrotypes "github.com/TrustedSmartChain/tsc/v4/x/distro/types"
 	lockup "github.com/TrustedSmartChain/tsc/v4/x/lockup"
 	lockupkeeper "github.com/TrustedSmartChain/tsc/v4/x/lockup/keeper"
 	lockuptypes "github.com/TrustedSmartChain/tsc/v4/x/lockup/types"
@@ -138,6 +137,9 @@ import (
 	ibckeeper "github.com/cosmos/ibc-go/v10/modules/core/keeper"
 	ibctm "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
 	feeexemptante "github.com/nodelabs-sdk/nodelabs/feeexempt/ante"
+	distro "github.com/nodelabs-sdk/nodelabs/x/distro"
+	distrokeeper "github.com/nodelabs-sdk/nodelabs/x/distro/keeper"
+	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 	license "github.com/nodelabs-sdk/nodelabs/x/license"
 	licensekeeper "github.com/nodelabs-sdk/nodelabs/x/license/keeper"
 	licenseprecompile "github.com/nodelabs-sdk/nodelabs/x/license/precompile"
@@ -207,14 +209,16 @@ var maccPerms = map[string][]string{
 	evmtypes.ModuleName:            {authtypes.Minter, authtypes.Burner},
 	feemarkettypes.ModuleName:      nil,
 	erc20types.ModuleName:          {authtypes.Minter, authtypes.Burner},
-	distrotypes.ModuleName:         {authtypes.Minter, authtypes.Burner},
+	// The distro module mints rewards (Minter) and may burn slashed
+	// challenge bonds (Burner): the module's own list.
+	distrotypes.ModuleName: distrotypes.ModuleAccountPermissions(true),
 }
 
 // retiredModuleAccounts are module accounts left in state by modules this
 // binary no longer runs. They are kept blocked (see BlockedAddresses).
 var retiredModuleAccounts = []string{
 	"wasm", // x/wasm, removed in v4.1
-	"mint", // x/mint, removed in v4.2: the supply is fixed (x/distro is the only issuer)
+	"mint", // x/mint, removed in v4.2: the supply is fixed (the distro module is the only issuer)
 }
 
 var (
@@ -269,6 +273,15 @@ type ChainApp struct {
 	LicenseKeeper     licensekeeper.Keeper
 	NetworkKeeper     networkkeeper.Keeper
 	AttestationKeeper attestationkeeper.Keeper
+
+	// distroFirstDay is the first date the distro module's types were built
+	// with (distro_first_dates.go); the v4.3 upgrade checks it.
+	distroFirstDay uint32
+	// distroChainKnown is whether the app was built for a chain ID (from its
+	// genesis file or --chain-id). It is not for the throwaway app the CLI
+	// builds, whose first date is only today's fallback, so its basic
+	// manager does not check a genesis against its types (distroModuleBasic).
+	distroChainKnown bool
 
 	// FeeExemptGate decides which transactions are zero-fee. It is built
 	// once from the network and attestation modules' lists (feeexempt.go)
@@ -579,16 +592,6 @@ func NewChainApp(
 		appCodec,
 	)
 
-	// Create the distro Keeper
-	app.DistroKeeper = distrokeeper.NewKeeper(
-		appCodec,
-		runtime.NewKVStoreService(keys[distrotypes.StoreKey]),
-		logger,
-		authAddr,
-		app.AccountKeeper,
-		app.BankKeeper,
-	)
-
 	// Create the license Keeper. Ownership and grants are the module's own
 	// state: the owner is a module parameter and grants live in the module's
 	// store. Issuance creates holder accounts, so license holders can sign
@@ -626,6 +629,43 @@ func NewChainApp(
 		app.NetworkKeeper,
 	)
 
+	// Create the distro Keeper: TSC's coded config, types and limit rules
+	// (distro_types.go, distro_limits.go), its types starting on this chain's
+	// first date (distro_first_dates.go). It reads x/network for voting
+	// agents, x/license for license weights and holds and x/staking for
+	// validator power and stake; slashed challenge bonds may go to the
+	// community pool. NewKeeper refuses invalid config or types, and the
+	// limit rules are validated here.
+	// The error is not lost: a contradicting --chain-id is refused by
+	// mustResolveEVMChainID above, and with no genesis file and no flag (the
+	// throwaway app the CLI builds) there is no chain ID to have.
+	distroChainID, chainIDErr := ChainIDFromOpts(appOpts)
+	app.distroChainKnown = chainIDErr == nil && distroChainID != ""
+	app.distroFirstDay, err = distroFirstDay(distroChainID, func() (time.Time, bool) { return genesisTimeFromOpts(appOpts) }, time.Now())
+	if err != nil {
+		panic(err)
+	}
+	if n := distroNetworkOf(distroChainID); n != nil && n.firstDate == "" {
+		logger.Warn("the distro first date of this network is not set in this build; the v4.3 upgrade will refuse to run",
+			"network", n.name, "chain_id", distroChainID)
+	}
+	if err := DistroLimitRules.Validate(); err != nil {
+		panic(fmt.Sprintf("invalid distro limit rules: %s", err))
+	}
+	app.DistroKeeper = distrokeeper.NewKeeper(
+		appCodec,
+		runtime.NewKVStoreService(keys[distrotypes.StoreKey]),
+		logger,
+		authAddr,
+		distroConfig(),
+		distroTypes(app.distroFirstDay),
+		DistroLimitRules,
+		app.NetworkKeeper,
+		app.LicenseKeeper,
+		app.StakingKeeper,
+		distrotypes.BondKeepers{Bank: app.BankKeeper, Account: app.AccountKeeper, CommunityPool: app.DistrKeeper},
+	)
+
 	// Fee exemption. Every module with fee-exempt msgs registers them with
 	// the keeper that admits them (feeexempt.go). The limits are code: the
 	// base figures, the ceilings and each module's list. Nothing is stored.
@@ -633,6 +673,8 @@ func NewChainApp(
 	if err != nil {
 		panic(fmt.Sprintf("failed to build the fee-exemption gate: %s", err))
 	}
+	// The distro module refuses to start unless the gate exempts its vote.
+	app.DistroKeeper.SetFeeExemptChecker(app.FeeExemptGate)
 
 	// Cosmos EVM keepers
 	app.FeeMarketKeeper = feemarketkeeper.NewKeeper(
@@ -801,6 +843,8 @@ func NewChainApp(
 
 	/****  Module Options ****/
 
+	distroModule := distro.NewAppModule(appCodec, app.DistroKeeper)
+
 	// NOTE: Any module instantiated in the module manager that is later modified
 	// must be passed by reference here.
 	app.ModuleManager = module.NewManager(
@@ -834,7 +878,7 @@ func NewChainApp(
 		feemarket.NewAppModule(app.FeeMarketKeeper),
 		erc20.NewAppModule(app.Erc20Keeper, app.AccountKeeper),
 		// Custom modules
-		distro.NewAppModule(appCodec, app.DistroKeeper),
+		distroModule,
 		lockup.NewAppModule(appCodec, app.LockupKeeper),
 		license.NewAppModule(appCodec, app.LicenseKeeper),
 		network.NewAppModule(appCodec, app.NetworkKeeper),
@@ -854,10 +898,18 @@ func NewChainApp(
 			ibctransfertypes.ModuleName: transfer.AppModuleBasic{},
 			evmtypes.ModuleName:         evmAppModuleBasic{},
 			banktypes.ModuleName:        bankAppModuleBasic{},
+			// TSC's distro genesis, so `tscd init` writes one this app
+			// accepts, and genesis validation without the types for an app
+			// that does not know its chain.
+			distrotypes.ModuleName: distroModuleBasic{AppModule: distroModule, firstDay: app.distroFirstDay, checkTypes: app.distroChainKnown},
 		},
 	)
 	app.BasicModuleManager.RegisterLegacyAminoCodec(legacyAmino)
 	app.BasicModuleManager.RegisterInterfaces(interfaceRegistry)
+	// The removed distro module's messages (distro.v1) stay decodable for
+	// historical transactions; nothing handles them (app/legacydistro).
+	legacydistro.RegisterLegacyAminoCodec(legacyAmino)
+	legacydistro.RegisterInterfaces(interfaceRegistry)
 
 	// NOTE: upgrade module is required to be prioritized
 	app.ModuleManager.SetOrderPreBlockers(
@@ -949,7 +1001,6 @@ func NewChainApp(
 		consensusparamtypes.ModuleName,
 		epochstypes.ModuleName,
 		// Custom
-		distrotypes.ModuleName,
 		lockuptypes.ModuleName,
 		// The network module initializes after license because it consumes the
 		// license keeper, and attestation after network. Each module imports
@@ -958,6 +1009,9 @@ func NewChainApp(
 		licensetypes.ModuleName,
 		networktypes.ModuleName,
 		attestationtypes.ModuleName,
+		// The distro module after x/bank, whose balances it checks for the
+		// bonds of open challenges, and after the modules it reads.
+		distrotypes.ModuleName,
 	}
 	app.ModuleManager.SetOrderInitGenesis(genesisModuleOrder...)
 	app.ModuleManager.SetOrderExportGenesis(genesisModuleOrder...)

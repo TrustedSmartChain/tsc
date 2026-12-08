@@ -6,6 +6,8 @@ import (
 	evmtypes "github.com/cosmos/evm/x/vm/types"
 	ibcante "github.com/cosmos/ibc-go/v10/modules/core/ante"
 
+	distroante "github.com/nodelabs-sdk/nodelabs/x/distro/ante"
+
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/x/auth/ante"
 	sdkvesting "github.com/cosmos/cosmos-sdk/x/auth/vesting/types"
@@ -17,6 +19,8 @@ import (
 //   - the caps decorator rejects a zero-fee tx over any of its four limits
 //     (quantity per message type, message size, declared gas, tx size)
 //     before SetUpContextDecorator hands out a gas meter;
+//   - the distro memo decorator refuses a memo on a tx carrying distro msgs
+//     other than claims;
 //   - MinGasPriceDecorator is skipped for zero-fee txs;
 //   - the TxFeeChecker clears zero-fee txs at zero fee and delegates paid
 //     txs to the dynamic fee checker;
@@ -54,6 +58,7 @@ func CosmosDecorators(ctx sdk.Context, options HandlerOptions) []sdk.AnteDecorat
 		ante.NewValidateBasicDecorator(),
 		ante.NewTxTimeoutHeightDecorator(),
 		ante.NewValidateMemoDecorator(options.AccountKeeper),
+		distroante.NewMemoDecorator(), // no memo with distro msgs other than claims
 		options.FeeExempt.SkipIfZeroFee(cosmosante.NewMinGasPriceDecorator(&feemarketParams)),
 		ante.NewConsumeGasForTxSizeDecorator(options.AccountKeeper),
 		ante.NewDeductFeeDecorator(options.AccountKeeper, options.BankKeeper, options.FeegrantKeeper, txFeeChecker),
