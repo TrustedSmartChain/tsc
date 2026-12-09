@@ -250,7 +250,7 @@ func TestV4_3NetworkValues(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, gs.Grants)
 		require.Empty(t, gs.TrustedMembers)
-		require.Equal(t, DistroParams().Voting, params.Voting, "the voter groups are the defaults")
+		require.Equal(t, DistroParams().Voting, params.Voting, "the voter groups are DistroParams'")
 	})
 }
 

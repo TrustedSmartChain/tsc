@@ -374,6 +374,18 @@ verify_upgrade() {
   [ "$DOWNER" = "$LOWNER" ] && [ "$DOWNER" = "$OWNER" ] || die "distro owner $DOWNER, license owner $LOWNER"
   ok "distro owner = license owner = $DOWNER"
 
+  # The challenge bond is 50 TSC (DistroChallengeBondTSC), slashed bonds go to
+  # the community pool, and the upgrade grants no distro action.
+  DP=$(Q distro params | jq -c '.params.challenges')
+  echo "$DP" | jq -e '.bond.denom == "aTSC" and .bond.amount == "50000000000000000000"' > /dev/null \
+    || die "the distro challenge bond is not 50 TSC: $DP"
+  echo "$DP" | jq -e '.slashing.destination == "SLASH_DESTINATION_COMMUNITY_POOL" and ((.slashing.recipient // "") == "")' > /dev/null \
+    || die "slashed challenge bonds do not go to the community pool: $DP"
+  ok "distro challenges: $DP"
+  DG=$(Q distro grants | jq -c '.grants // []')
+  [ "$DG" = "[]" ] || die "the upgrade left distro grants: $DG"
+  ok "no distro grant"
+
   NP=$(Q network params | jq -c '.params')
   for f in max_gasless_gas max_gasless_msgs max_gasless_tx_bytes; do
     echo "$NP" | jq -e "has(\"$f\") | not" > /dev/null || die "x/network params still carry $f: $NP"

@@ -194,9 +194,18 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.NoError(t, err)
 	want := DistroParams()
 	want.Owner = licenseParams.Owner
-	require.True(t, params.Challenges.Bond.IsNil() || params.Challenges.Bond.IsZero(), "no challenge bond")
-	want.Challenges.Bond = params.Challenges.Bond
 	require.Equal(t, want, params)
+	require.Equal(t, "50000000000000000000aTSC", params.Challenges.Bond.String(), "the challenge bond is 50 TSC")
+	require.Equal(t, distrotypes.SlashDestination_SLASH_DESTINATION_COMMUNITY_POOL, params.Challenges.Slashing.Destination)
+	// The upgrade grants no distro action: grants are given by message
+	// after it.
+	grants, err := chainApp.DistroKeeper.Grants.Export(ctx)
+	require.NoError(t, err)
+	require.Empty(t, grants, "no distro grant after the upgrade")
+	exported, err := chainApp.DistroKeeper.ExportGenesis(ctx)
+	require.NoError(t, err)
+	require.Empty(t, exported.Grants)
+	require.Empty(t, exported.TrustedMembers)
 	require.Equal(t, 24*time.Hour, params.Approval.VotingPeriod)
 	require.Equal(t, 48*time.Hour, params.Finalization.ChallengePeriod)
 	require.Equal(t, uint32(5), params.Voting.Agents.MaxVotesPerRound)

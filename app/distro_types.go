@@ -9,6 +9,7 @@ import (
 
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/codec"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/nodelabs-sdk/nodelabs/x/distro"
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
@@ -51,14 +52,55 @@ const (
 // module compiled in (its MaxSupply) since v4.2.
 var DistroSupplyCap = math.NewIntWithDecimal(21_000_000, 18)
 
-// DistroConfig is TSC's coded distro config: the module's defaults with
-// TSC's reward denomination and its minimum resume window of 6 hours (the
-// module's default too, written out because it is TSC's decision).
+// DistroChallengeBondTSC is the distro challenge bond, in whole TSC: what a
+// challenger pays to file a challenge, returned when the challenge is upheld
+// and slashed, in whole or in part, to the community pool when it is
+// rejected. 50 TSC on every network (the owner's decision of 2026-12-09,
+// which he expects may change). The v4.3 upgrade writes it into the distro
+// params (DistroParams); once the chain runs, a change is a MsgUpdateParams
+// from the distro authority, and a change here only alters what a new chain
+// or a later upgrade writes.
+const DistroChallengeBondTSC = 50
+
+// DistroChallengeBond is DistroChallengeBondTSC in aTSC, the reward
+// denomination.
+func DistroChallengeBond() sdk.Coin {
+	return sdk.NewCoin(DistroRewardDenom, math.NewIntWithDecimal(DistroChallengeBondTSC, 18))
+}
+
+// DistroConfig is TSC's coded distro config, every value written out here
+// rather than taken from the module's DefaultConfig, so a change to the
+// module's defaults cannot change TSC (TestDistroConfigPin pins it). Every
+// value but the reward denomination is the module's default as of
+// nodelabs feature/distro-v2 71ec1a1.
 func DistroConfig() distrotypes.Config {
-	c := distrotypes.DefaultConfig()
-	c.RewardDenom = DistroRewardDenom
-	c.Extensions.Resume.Min = 6 * time.Hour
-	return c
+	return distrotypes.Config{
+		RewardDenom: DistroRewardDenom,
+		Approval: distrotypes.ApprovalConfig{
+			VotingPeriodTolerance: 10 * time.Minute,
+			// Lockstep is deferred in the module and must be false.
+			Lockstep: false,
+		},
+		Extensions: distrotypes.ExtensionsConfig{
+			Challenge: distrotypes.ExtensionRange{Min: 6 * time.Hour, Max: 30 * distrotypes.Day},
+			// The minimum resume window of 6 hours is TSC's decision.
+			Resume: distrotypes.ExtensionRange{Min: 6 * time.Hour, Max: 30 * distrotypes.Day},
+		},
+		Limits: distrotypes.LimitsConfig{
+			MaxEvidenceSummaryBytes:  1024,
+			MaxEvidenceAdditions:     10,
+			MaxReasonBytes:           512,
+			MaxImplementationIdBytes: 32,
+			MaxUriBytes:              256,
+			MaxProofDepth:            40,
+			MaxClaimsPerMsg:          50,
+			MaxWalletsPerHoldMsg:     100,
+		},
+		Performance: distrotypes.PerformanceConfig{
+			MaxFinalizationsPerBlock: 100,
+			MaxPrunePerBlock:         500,
+		},
+	}
 }
 
 // DistroTypes is TSC's distribution types, both from firstDay with no last
@@ -113,18 +155,56 @@ var (
 	distroTypes  = DistroTypes
 )
 
-// DistroParams is TSC's distro parameters: the module's defaults with a
-// voting period of 24 hours, a challenge period of 48 hours, at most 5 votes
-// per voting agent per distribution per round and at most 10 voting-agent
-// changes per operator per day. The owner and the provisional values are
-// set apart (distroProvisional, upgrades_v4_3.go).
+// distroGenesisParams is the params DistroGenesis writes: DistroParams,
+// which a test may replace to check that the v4.3 upgrade refuses params
+// other than DistroParams (checkDistroParamsStored).
+var distroGenesisParams = DistroParams
+
+// DistroParams is TSC's distro parameters, every value written out here
+// rather than taken from the module's DefaultParams, so a change to the
+// module's defaults cannot change what TSC starts with (TestDistroParamsPin
+// pins it). The owner is left empty: it differs by network, and the v4.3
+// upgrade sets it (distroOwner, upgrades_v4_3.go).
 func DistroParams() distrotypes.Params {
-	p := distrotypes.DefaultParams()
-	p.Approval.VotingPeriod = 24 * time.Hour
-	p.Finalization.ChallengePeriod = 48 * time.Hour
-	p.Voting.Agents.MaxVotesPerRound = 5
-	p.Voting.Agents.MaxChangesPerDay = 10
-	return p
+	return distrotypes.Params{
+		Owner: "",
+		Approval: distrotypes.ApprovalParams{
+			VotingPeriod:  24 * time.Hour,
+			MinInterval:   12 * time.Hour,
+			TallyInterval: 60 * time.Minute,
+		},
+		Finalization: distrotypes.FinalizationParams{
+			ChallengePeriod: 48 * time.Hour,
+			MinInterval:     12 * time.Hour,
+		},
+		Challenges: distrotypes.ChallengeParams{
+			Bond: DistroChallengeBond(),
+			// Slashed bonds go to the community pool (the owner's decision
+			// of 2026-12-09), which takes no recipient.
+			Slashing: distrotypes.Slashing{
+				Destination: distrotypes.SlashDestination_SLASH_DESTINATION_COMMUNITY_POOL,
+				Recipient:   "",
+			},
+		},
+		Voting: distrotypes.VotingParams{
+			Agents: distrotypes.VotingAgentParams{
+				MaxPerOperator:   5,
+				MaxChangesPerDay: 10,
+				MaxVotesPerRound: 5,
+			},
+			// AWAITING THE OWNER'S DECISION: the voter groups are not
+			// decided. These are the module's defaults as of nodelabs
+			// feature/distro-v2 71ec1a1, written out: the license and
+			// validator groups enabled at 0.667, the stakeholder group
+			// disabled at 0.667 and the trusted group disabled at 1.0.
+			Groups: distrotypes.VoterGroups{
+				License:     distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.667")},
+				Validator:   distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.667")},
+				Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyMustNewDecFromStr("0.667")},
+				Trusted:     distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyMustNewDecFromStr("1.0")},
+			},
+		},
+	}
 }
 
 // DistroGenesis is the distro genesis of a chain whose types start on
@@ -136,7 +216,7 @@ func DistroParams() distrotypes.Params {
 // starts the module from.
 func DistroGenesis(firstDay uint32, emittedBefore math.Int) *distrotypes.GenesisState {
 	gs := distrotypes.DefaultGenesis()
-	gs.Params = DistroParams()
+	gs.Params = distroGenesisParams()
 	supplyCap := DistroSupplyCap
 	gs.EmissionSettings = distrotypes.EmissionSettings{
 		BaseDecimals:  DistroLimitRules.BaseDecimals,

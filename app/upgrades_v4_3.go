@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
@@ -96,7 +97,13 @@ const (
 //  7. replaces the removed module with the new one (ReplaceEarlierModule):
 //     every key of the distro store is deleted and the module's genesis runs
 //     with distroUpgradeGenesis, which TSC's types and limit rules must
-//     accept, or the upgrade fails;
+//     accept, or the upgrade fails. Every distro param is set: DistroParams
+//     (a challenge bond of 50 TSC, DistroChallengeBondTSC; slashed bonds to
+//     the community pool; the voter groups, which await the owner's
+//     decision) with the network's owner. No access grant and no trusted
+//     member is set: grants are given by message after the upgrade. The
+//     handler then reads the params back and refuses the upgrade unless they
+//     are exactly those, with the bond set (checkDistroParamsStored);
 //  8. sets the distro entry of the version map to the new module's
 //     consensus version, 1 (the removed module was at 2: the stored version
 //     goes down, and RunMigrations runs nothing for the module);
@@ -168,6 +175,9 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	}
 	if err := app.DistroKeeper.ReplaceEarlierModule(ctx, gs); err != nil {
 		return nil, fmt.Errorf("replace the distro module: %w", err)
+	}
+	if err := app.checkDistroParamsStored(ctx, owner); err != nil {
+		return nil, err
 	}
 	ctx.Logger().Info("Replaced the distro module",
 		"first_date", distrotypes.DateFromDay(app.distroFirstDay), "emitted_before", emittedBefore.String(), "owner", owner,
@@ -432,21 +442,48 @@ func (app *ChainApp) distroUpgradeGenesis(ctx sdk.Context, emittedBefore math.In
 	return gs, nil
 }
 
-// distroProvisional sets the values of the v4.3 distro genesis that are kept
-// apart from TSC's decided values (DistroParams), the same on every network,
-// so they are easy to change:
+// distroProvisional sets the values of the v4.3 distro genesis that are not
+// params, the same on every network:
 //
-//   - the voter groups: the module's defaults (license and validator groups
-//     enabled, stakeholder and trusted disabled, the default thresholds), as
-//     DistroParams leaves them;
 //   - no trusted members;
-//   - no access grants;
-//   - the challenge bond and the slash destination: the module's defaults
-//     (no bond set; slashed bonds to the community pool), as DistroParams
-//     leaves them.
+//   - no access grants: the upgrade grants no distro action, and the owner
+//     gives grants by MsgGrantAccess after it (the owner's decision of
+//     2026-12-09).
+//
+// The params, the voter groups (awaiting the owner's decision) and the
+// challenge bond among them, are DistroParams.
 func (app *ChainApp) distroProvisional(_ sdk.Context, gs *distrotypes.GenesisState) error {
 	gs.TrustedMembers = []string{}
 	gs.Grants = nil
+	return nil
+}
+
+// checkDistroParamsStored reads the distro params the v4.3 upgrade stored and
+// refuses them unless they are exactly DistroParams with owner as the owner
+// and the challenge bond set: a later change that left a param unset or
+// other than TSC's (a module default moving, a genesis value overwritten)
+// fails the upgrade rather than start the module with it.
+func (app *ChainApp) checkDistroParamsStored(ctx sdk.Context, owner string) error {
+	got, err := app.DistroKeeper.GetParams(ctx)
+	if err != nil {
+		return fmt.Errorf("read the stored distro params: %w", err)
+	}
+	if got.ChallengeBondUnset() {
+		return fmt.Errorf("the stored distro params have no challenge bond; it must be %s", DistroChallengeBond())
+	}
+	want := DistroParams()
+	want.Owner = owner
+	gotBz, err := got.Marshal()
+	if err != nil {
+		return fmt.Errorf("encode the stored distro params: %w", err)
+	}
+	wantBz, err := want.Marshal()
+	if err != nil {
+		return fmt.Errorf("encode TSC's distro params: %w", err)
+	}
+	if !bytes.Equal(gotBz, wantBz) {
+		return fmt.Errorf("the stored distro params are not TSC's: stored %s, want %s", got.String(), want.String())
+	}
 	return nil
 }
 
