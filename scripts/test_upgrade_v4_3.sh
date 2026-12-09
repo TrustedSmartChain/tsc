@@ -5,14 +5,19 @@
 #   1. a chain is initialized and run by the released v4.2.0 binary, with
 #      state shaped like mainnet where the v4.3 handler reads it (the removed
 #      x/distro's params, the license and node catalog, an operator with
-#      licenses and an active node, x/network's gasless settings);
-#   2. on v4.2.0: the old distro module's last mint (everything its schedule
-#      allows today), a zero-fee status update the old way, and a
-#      governance software-upgrade proposal named v4.3, passed;
+#      licenses and an active node, x/network's gasless settings), and a
+#      supply below the old schedule's limit, so the upgrade has a remainder
+#      to mint;
+#   2. on v4.2.0: tsc.node.nano licenses for two more holders with
+#      different start dates (one of them after the upgrade day), one
+#      revoked, a zero-fee status update the old way, and a governance
+#      software-upgrade proposal named v4.3, passed;
 #   3. the old node halts at the plan height with UPGRADE "v4.3" NEEDED;
-#   4. the binary built from this working tree takes over, applies the
+#   4. a binary built with a first date on the upgrade day is started first
+#      and must refuse the upgrade (WRONG_DATE_CHECK=false skips this);
+#   5. the binary built from this working tree takes over, applies the
 #      upgrade and keeps producing blocks;
-#   5. the result is checked against what the handler must leave (see the
+#   6. the result is checked against what the handler must leave (see the
 #      "Verifying" steps), and the script fails on any miss.
 #
 # Usage:
@@ -30,16 +35,18 @@
 # (git archive has no .git, so VERSION and COMMIT are passed by hand.)
 #
 # The new binary is built from this working tree with
-# `make build DISTRO_LOCAL_FIRST_DATE=<the UTC day after today>` and copied
-# into the run directory. NEW_BINARY=/path skips the build; its compiled
-# first date is checked either way (through `tscd init`), and the script
-# refuses a binary built for another date.
+# `make build DISTRO_LOCAL_FIRST_DATE=<FIRST_DAY_OFFSET (default 2) UTC days
+# after today>` and copied into the run directory, so the first date is not
+# the day after the upgrade day and the remainder the upgrade mints covers
+# more than one day. NEW_BINARY=/path skips the build; its compiled first
+# date is checked either way (through `tscd init`), and the script refuses a
+# binary built for another date. The wrongly dated binary (first date on the
+# upgrade day) is built the same way, or taken from WRONG_BINARY=/path.
 #
-# The clock. The new module's first date must be the UTC day after the day
-# the upgrade block lands on, and the old module's last mint must land the
-# same day as the upgrade. The script computes both dates when it starts and
+# The clock. The new module's first date must be after the UTC day the
+# upgrade block lands on. The script computes the dates when it starts and
 # refuses to run when fewer than MIN_MINUTES_BEFORE_MIDNIGHT (default 20)
-# minutes remain before 00:00 UTC; it checks again after the build and
+# minutes remain before 00:00 UTC; it checks again after the builds and
 # after the upgrade that the day did not change.
 #
 # The chain ID must not be in the distro first-date table
@@ -80,6 +87,9 @@ export EXPEDITED_VOTING_PERIOD=${EXPEDITED_VOTING_PERIOD:-"10s"}
 export UPGRADE_DELTA=${UPGRADE_DELTA:-"45"}
 export MIN_MINUTES_BEFORE_MIDNIGHT=${MIN_MINUTES_BEFORE_MIDNIGHT:-"20"}
 export KEEP_RUNNING=${KEEP_RUNNING:-"false"}
+export FIRST_DAY_OFFSET=${FIRST_DAY_OFFSET:-"2"}
+export WRONG_DATE_CHECK=${WRONG_DATE_CHECK:-"true"}
+WRONG_BINARY=${WRONG_BINARY:-""}
 
 # The fee floor (feemarket min_gas_price), as on a real network, so that
 # "without a fee" means refused.
@@ -141,13 +151,14 @@ NOW_DAY=$(( NOW / 86400 ))
 SECS_LEFT=$(( 86400 - NOW % 86400 ))
 UPGRADE_DAY=$NOW_DAY
 UPGRADE_DATE=$(day_to_date $UPGRADE_DAY)
-FIRST_DAY=$(( UPGRADE_DAY + 1 ))
+FIRST_DAY=$(( UPGRADE_DAY + FIRST_DAY_OFFSET ))
+[ "$FIRST_DAY_OFFSET" -ge 1 ] || die "FIRST_DAY_OFFSET must be at least 1"
 FIRST_DATE=$(day_to_date $FIRST_DAY)
 echo "now:             $(date -u +%Y-%m-%dT%H:%M:%SZ) ($(( SECS_LEFT / 60 )) minutes before 00:00 UTC)"
 echo "upgrade day:     $UPGRADE_DATE (day $UPGRADE_DAY)"
 echo "distro first day: $FIRST_DATE (day $FIRST_DAY)"
 [ $SECS_LEFT -ge $(( MIN_MINUTES_BEFORE_MIDNIGHT * 60 )) ] || \
-  die "only $(( SECS_LEFT / 60 )) minutes remain before 00:00 UTC; the mint and the upgrade must land on the same UTC day. Run again after midnight UTC, or lower MIN_MINUTES_BEFORE_MIDNIGHT."
+  die "only $(( SECS_LEFT / 60 )) minutes remain before 00:00 UTC; the upgrade must land on $UPGRADE_DATE. Run again after midnight UTC, or lower MIN_MINUTES_BEFORE_MIDNIGHT."
 
 mkdir -p "$RUN_DIR"
 echo "run directory:   $RUN_DIR"
@@ -173,6 +184,22 @@ COMPILED_DAY=$(jq -r '.app_state.distro.algorithm_versions[0].effective_day' "$R
 [ "$COMPILED_DAY" = "$FIRST_DAY" ] || \
   die "the new binary's distro first day is $COMPILED_DAY ($(day_to_date "$COMPILED_DAY" 2>/dev/null || true)), expected $FIRST_DAY ($FIRST_DATE): build it with DISTRO_LOCAL_FIRST_DATE=$FIRST_DATE"
 ok "new binary $NEW_BIN: version $("$NEW_BIN" version 2>&1 | head -1), distro first date $FIRST_DATE"
+
+# The wrongly dated binary: its first date is the upgrade day itself, which
+# the handler must refuse.
+WRONG_BIN="$RUN_DIR/tscd-v4.3-wrong-date"
+if [ "$WRONG_DATE_CHECK" != "false" ]; then
+  if [ -n "$WRONG_BINARY" ]; then
+    cp "$WRONG_BINARY" "$WRONG_BIN"
+  else
+    make -C "$REPO_ROOT" build DISTRO_LOCAL_FIRST_DATE="$UPGRADE_DATE"
+    cp "$REPO_ROOT/build/tscd" "$WRONG_BIN"
+  fi
+  "$WRONG_BIN" init probe --chain-id "$CHAIN_ID" --home "$RUN_DIR/probe-wrong" > /dev/null 2>&1
+  WRONG_DAY=$(jq -r '.app_state.distro.algorithm_versions[0].effective_day' "$RUN_DIR/probe-wrong/config/genesis.json")
+  [ "$WRONG_DAY" = "$UPGRADE_DAY" ] || die "the wrongly dated binary's first day is $WRONG_DAY, expected the upgrade day $UPGRADE_DAY"
+  ok "wrongly dated binary $WRONG_BIN: distro first date $UPGRADE_DATE (the upgrade day)"
+fi
 [ $(( $(date -u +%s) / 86400 )) -eq $UPGRADE_DAY ] || die "the UTC day changed during the build; run again"
 
 # ---------------------------------------------------------------------------
@@ -194,10 +221,18 @@ RECEIVER=$(add_key receiver "effort shift garlic pledge tiny where theme advice 
 OPERATOR=$(add_key operator "decorate bright ozone fork gallery riot bus exhaust worth way bone indoor calm squirrel merry zero scheme cotton until shop any excess stage laundry")
 ACTKEY=$(add_key activation "wealth flavor believe regret funny network recall kiss grape useless pepper cram hint member few certain unveil rather brick bargain curious require crowd raise")
 NODEKEY=$(add_key node "tilt steel wet bottom afraid return thrive wrestle camera bitter tape pretty")
+# Two more nano holders, with keys made up for this run.
+new_key() {
+  OLD keys add "$1" --keyring-backend $KEYRING --algo $KEYALGO --home "$HOME_DIR" > /dev/null 2>&1
+  OLD keys show "$1" -a --keyring-backend $KEYRING --home "$HOME_DIR"
+}
+HOLDER1=$(new_key holder1)
+HOLDER2=$(new_key holder2)
 echo "validator $VAL"
 echo "owner (license, network; old distro minting address) $OWNER"
 echo "receiver (old distro receiving address) $RECEIVER"
 echo "operator $OPERATOR, activation key $ACTKEY, node $NODEKEY"
+echo "nano holders $HOLDER1, $HOLDER2"
 
 OLD init localvalidator --chain-id "$CHAIN_ID" --default-denom $DENOM --home "$HOME_DIR" > /dev/null 2>&1
 G="$HOME_DIR/config/genesis.json"
@@ -240,7 +275,7 @@ gen '.app_state.network.params.max_gasless_msgs="10"'
 gen '.app_state.network.params.max_gasless_tx_bytes="50000"'
 
 # 2,000,000 TSC in all: under the 21,000,000 cap and under what the old
-# schedule allows by now, so the last mint has something to mint.
+# schedule allows by now, so the upgrade has a remainder to mint.
 E18=000000000000000000
 OLD genesis add-genesis-account validator 1000000${E18}$DENOM --keyring-backend $KEYRING --home "$HOME_DIR" --append
 OLD genesis add-genesis-account owner      900000${E18}$DENOM --keyring-backend $KEYRING --home "$HOME_DIR" --append
@@ -348,25 +383,17 @@ r=$(json_tx "$OLD_BINARY" node 200000 '[]' "$(status_msg old)")
 [ "$(balance "$OLD_BINARY" "$NODEKEY")" = "$before" ] || die "the zero-fee status update on v4.2.0 paid a fee"
 ok "zero-fee status update on v4.2.0 (gas 200000, no fee)"
 
-# The old module's last mint: everything its schedule allows today. The
-# old limit is on the total supply: 10,500,000 TSC per 1,461-day period from
-# 2025-03-29, pro rata by days elapsed counting today, so today's limit is
-# 10500000e18 * (today - 20176 + 1) / 1461.
-LIMIT=$(echo "10500000${E18} * ($UPGRADE_DAY - 20176 + 1) / 1461" | bc)
-SUPPLY=$(supply "$OLD_BINARY")
-MINT=$(echo "$LIMIT - $SUPPLY" | bc)
-echo "  old schedule's limit today $LIMIT, supply $SUPPLY, mint $MINT"
-[ "$(echo "$MINT > 0" | bc)" = "1" ] || die "nothing to mint: supply $SUPPLY is at the limit $LIMIT"
-tx "$OLD_BINARY" "the last MsgMint, $MINT $DENOM" distro mint "$MINT" --from owner $FEES
-[ "$(supply "$OLD_BINARY")" = "$LIMIT" ] || die "after the mint the supply is $(supply "$OLD_BINARY"), expected $LIMIT"
-ok "supply is now the old schedule's limit for $UPGRADE_DATE: $LIMIT"
-out=$(OLD tx distro mint 1 --from owner $FEES --keyring-backend $KEYRING --home "$HOME_DIR" --chain-id "$CHAIN_ID" --node "$NODE" -y -o json 2>&1) || true
-r=$(result "$OLD_BINARY" "$out")
-[ "${r%%|*}" != "0" ] || die "a mint of 1 $DENOM more went through"
-ok "one $DENOM more is refused: ${r#*|}"
-MINT_HEIGHT=$(rpc_height)
-MINT_DAY=$(rfc3339_day "$(block_time "$MINT_HEIGHT")")
-[ "$MINT_DAY" = "$UPGRADE_DAY" ] || die "the mint landed on day $MINT_DAY, not the upgrade day $UPGRADE_DAY"
+# Nano licenses for two more holders, with start dates in the past, one
+# after the upgrade day (held on the upgrade day), and one revoked (not
+# held). The operator's two start on the upgrade day.
+D1=$(day_to_date $(( UPGRADE_DAY - 30 )))
+D2=$(day_to_date $(( UPGRADE_DAY - 10 )))
+DFUT=$(day_to_date $(( UPGRADE_DAY + 5 )))
+tx "$OLD_BINARY" "issue tsc.node.nano: 2 to holder1 from $D1, 1 to holder1 from $D2, 3 to holder2 from $D1, 1 to holder2 from $DFUT" \
+  license issue-licenses "tsc.node.nano:$HOLDER1:2:$D1" "tsc.node.nano:$HOLDER1:1:$D2" "tsc.node.nano:$HOLDER2:3:$D1" "tsc.node.nano:$HOLDER2:1:$DFUT" --from owner $FEES
+REVOKED_ID=$(OLD q license licenses-by-holder "$HOLDER2" --node "$NODE" -o json | jq -r "[.licenses[] | select(.start_date==\"$D1\") | .id] | sort_by(tonumber) | last")
+tx "$OLD_BINARY" "revoke holder2's license $REVOKED_ID" license revoke-licenses tsc.node.nano "$REVOKED_ID" --from owner $FEES
+[ "$(OLD q license license "$REVOKED_ID" --node "$NODE" -o json | jq -r '.license.status')" = "LICENSE_STATUS_REVOKED" ] || die "license $REVOKED_ID is not revoked"
 
 # ---------------------------------------------------------------------------
 step "Governance: software upgrade \"$UPGRADE_NAME\""
@@ -409,9 +436,30 @@ ok "log: $(grep -m1 -oF "UPGRADE \"$UPGRADE_NAME\" NEEDED at height: $UPGRADE_HE
 LAST_HEIGHT=$(curl -s "http://127.0.0.1:$RPC/abci_info" | jq -r '.result.response.last_block_height')
 [ "$LAST_HEIGHT" -eq $(( UPGRADE_HEIGHT - 1 )) ] || die "the app's last committed height is $LAST_HEIGHT, expected $(( UPGRADE_HEIGHT - 1 ))"
 SUPPLY_BEFORE=$(supply "$OLD_BINARY")
-ok "last v4.2.0 height $LAST_HEIGHT, supply $SUPPLY_BEFORE"
+RECEIVER_BEFORE=$(balance "$OLD_BINARY" "$RECEIVER")
+ok "last v4.2.0 height $LAST_HEIGHT, supply $SUPPLY_BEFORE, receiving address balance $RECEIVER_BEFORE"
 kill "$NODE_PID"; wait "$NODE_PID" 2>/dev/null || true; NODE_PID=""
 [ "$(jq -r '.name' "$HOME_DIR/data/upgrade-info.json")" = "$UPGRADE_NAME" ] || die "upgrade-info.json does not name $UPGRADE_NAME"
+
+# ---------------------------------------------------------------------------
+if [ "$WRONG_DATE_CHECK" != "false" ]; then
+  step "A binary whose first date is the upgrade day refuses the upgrade"
+  WRONG_LOG="$RUN_DIR/node-v4.3-wrong-date.log"
+  start_node "$WRONG_BIN" "$WRONG_LOG"
+  echo "pid $NODE_PID, log $WRONG_LOG"
+  WANT="the distro first date is $UPGRADE_DATE, but the upgrade runs on $UPGRADE_DATE, so it must be after that day"
+  waited=0
+  while ! grep -qF "$WANT" "$WRONG_LOG"; do
+    [ $waited -ge 120 ] && die "the wrongly dated binary did not refuse the upgrade within 120s (see $WRONG_LOG)"
+    sleep 1; waited=$((waited+1))
+  done
+  ok "log: v4.3 upgrade: $WANT, $(day_to_date $(( UPGRADE_DAY + 1 ))) or later"
+  sleep 2
+  H=$(curl -s "http://127.0.0.1:$RPC/abci_info" 2>/dev/null | jq -r '.result.response.last_block_height // empty' 2>/dev/null || true)
+  [ -z "$H" ] || [ "$H" -lt "$UPGRADE_HEIGHT" ] || die "the wrongly dated binary committed height $H"
+  ok "no block at the upgrade height was committed (app height ${H:-unreachable})"
+  kill "$NODE_PID" 2>/dev/null || true; wait "$NODE_PID" 2>/dev/null || true; NODE_PID=""
+fi
 
 # ---------------------------------------------------------------------------
 step "Running v4.3"
@@ -426,14 +474,16 @@ Q() { NEW q "$@" --node "$NODE" -o json; }
 
 step "Verifying the upgrade"
 
-grep -q "Replaced the distro module" "$NEW_LOG" || die "no \"Replaced the distro module\" in $NEW_LOG"
-ok "log: $(grep -m1 "Replaced the distro module" "$NEW_LOG" | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-300)"
+for marker in "Minted the rest of the removed distro module's schedule" "Replaced the distro module" "Held the existing tsc.node.nano licenses" "Holding a license on the upgrade day"; do
+  grep -qF "$marker" "$NEW_LOG" || die "no \"$marker\" in $NEW_LOG"
+  ok "log: $(grep -m1 -F "$marker" "$NEW_LOG" | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-400)"
+done
 APPLIED=$(Q upgrade applied "$UPGRADE_NAME" | jq -r '.height // .header.height')
 [ "$APPLIED" = "$UPGRADE_HEIGHT" ] || die "applied at $APPLIED, expected $UPGRADE_HEIGHT"
 ok "x/upgrade: $UPGRADE_NAME applied at height $APPLIED"
 UPGRADE_BLOCK_DAY=$(rfc3339_day "$(block_time "$UPGRADE_HEIGHT")")
 [ "$UPGRADE_BLOCK_DAY" = "$UPGRADE_DAY" ] || die "the upgrade block is on day $UPGRADE_BLOCK_DAY, not $UPGRADE_DAY"
-ok "the upgrade block ($(block_time "$UPGRADE_HEIGHT")) is on $UPGRADE_DATE, the day before the first date"
+ok "the upgrade block ($(block_time "$UPGRADE_HEIGHT")) is on $UPGRADE_DATE, $FIRST_DAY_OFFSET day(s) before the first date"
 
 VERSIONS=$(Q upgrade module-versions)
 for mv in distro:1 network:3 license:4; do
@@ -448,11 +498,28 @@ ok "REST /tsc/distro/v1/params: $(echo "$OLD_ROUTE" | jq -c .)"
 curl -s "http://127.0.0.1:$REST/nodelabs/distro/params" | jq -e '.params.owner' > /dev/null || die "REST /nodelabs/distro/params does not answer"
 ok "REST /nodelabs/distro/params answers"
 
+# The remainder mint. The old limit through the day before the first date,
+# computed here on its own: 10,500,000 TSC per 1,461-day period from
+# 2025-03-29, pro rata by days elapsed counting the last day, so through day
+# D it is 10500000e18 * (D - 20176 + 1) / 1461, truncated (inside the first
+# period, which ends on 2029-03-28, day 21636).
+THROUGH_DAY=$(( FIRST_DAY - 1 ))
+[ $THROUGH_DAY -le 21636 ] || die "the script's formula covers the first period only"
+LIMIT=$(echo "10500000${E18} * ($THROUGH_DAY - 20176 + 1) / 1461" | bc)
+REMAINDER=$(echo "$LIMIT - $SUPPLY_BEFORE" | bc)
+[ "$(echo "$REMAINDER > 0" | bc)" = "1" ] || die "setup: no remainder (supply $SUPPLY_BEFORE, limit $LIMIT)"
+SUPPLY_AT_UPGRADE=$(supply "$NEW_BIN" --height "$UPGRADE_HEIGHT")
+[ "$SUPPLY_AT_UPGRADE" = "$LIMIT" ] || die "the supply at the upgrade height is $SUPPLY_AT_UPGRADE, expected the old limit through $(day_to_date $THROUGH_DAY), $LIMIT"
+ok "supply at the upgrade height = the old limit through $(day_to_date $THROUGH_DAY): $LIMIT"
+RECEIVER_AFTER=$(balance "$NEW_BIN" "$RECEIVER")
+[ "$(echo "$RECEIVER_AFTER - $RECEIVER_BEFORE" | bc)" = "$REMAINDER" ] || die "the receiving address rose by $(echo "$RECEIVER_AFTER - $RECEIVER_BEFORE" | bc), expected $REMAINDER"
+ok "receiving address $RECEIVER rose by exactly the remainder, $REMAINDER"
+
 ES=$(Q distro emission-settings)
-[ "$(echo "$ES" | jq -r '.emission_settings.emitted_before')" = "$SUPPLY_BEFORE" ] || die "emitted_before is $(echo "$ES" | jq -r '.emission_settings.emitted_before'), expected $SUPPLY_BEFORE"
+[ "$(echo "$ES" | jq -r '.emission_settings.emitted_before')" = "$SUPPLY_AT_UPGRADE" ] || die "emitted_before is $(echo "$ES" | jq -r '.emission_settings.emitted_before'), expected $SUPPLY_AT_UPGRADE"
 [ "$(echo "$ES" | jq -r '.emission_settings.supply_cap')" = "21000000${E18}" ] || die "supply_cap: $(echo "$ES" | jq -c .)"
 [ "$(echo "$ES" | jq -r '.emission_settings.base_decimals')" = "18" ] || die "base_decimals: $(echo "$ES" | jq -c .)"
-ok "emission settings: $(echo "$ES" | jq -c .emission_settings) (emitted_before = the supply before the upgrade)"
+ok "emission settings: $(echo "$ES" | jq -c .emission_settings) (emitted_before = the supply after the remainder mint)"
 
 TYPES=$(Q distro distribution-types)
 [ "$(echo "$TYPES" | jq -r '[.entries[].distribution_type.id] | sort | join(",")')" = "network,staking" ] || die "distribution types: $(echo "$TYPES" | jq -c '[.entries[].distribution_type.id]')"
@@ -470,6 +537,27 @@ VS=$(Q license vote-settings | jq -c '.vote_settings')
 ok "license vote settings: $VS"
 W=$(Q license holder-vote-weight "$OPERATOR" 2>/dev/null | jq -c . || echo "(no query)")
 echo "  operator's vote weight: $W"
+
+# The nano holds: one per (holder, start date), unreleased; holder2's
+# license from after the upgrade day is held on the upgrade day; the revoked
+# license is not held; the trust license is not held.
+HOLDS=$(Q license unreleased-license-holds | jq -c '[.holds[] | "\(.holder)|\(.hold_day)|\(.count)|\(.released // false)"] | sort')
+WANT_HOLDS=$(jq -nc --arg o "$OPERATOR" --arg h1 "$HOLDER1" --arg h2 "$HOLDER2" \
+  --arg u "$UPGRADE_DAY" --arg d1 "$(( UPGRADE_DAY - 30 ))" --arg d2 "$(( UPGRADE_DAY - 10 ))" \
+  '["\($o)|\($u)|2|false", "\($h1)|\($d1)|2|false", "\($h1)|\($d2)|1|false", "\($h2)|\($d1)|2|false", "\($h2)|\($u)|1|false"] | sort')
+[ "$HOLDS" = "$WANT_HOLDS" ] || die "holds: $HOLDS, expected $WANT_HOLDS"
+ok "nano holds (holder|hold day|count|released): $HOLDS"
+for h in "$OPERATOR|$UPGRADE_DATE|2" "$HOLDER1|$D1|2" "$HOLDER1|$D2|1" "$HOLDER2|$D1|2" "$HOLDER2|$UPGRADE_DATE|1"; do
+  IFS='|' read -r hh hd hc <<< "$h"
+  got=$(Q license license-hold "$hh" tsc.node.nano "$hd" | jq -r '.hold.count')
+  [ "$got" = "$hc" ] || die "license-hold $hh $hd: count $got, expected $hc"
+done
+ok "each hold reads back by its date"
+[ "$(Q license license "$REVOKED_ID" | jq -r '.license.hold_day // 0')" = "0" ] || die "the revoked license $REVOKED_ID is held"
+ok "the revoked license $REVOKED_ID has no hold"
+NOT_HELD=$(Q license licenses-by-type tsc.node.trust | jq -r '[.licenses[] | select((.hold_day // 0) != 0)] | length')
+[ "$NOT_HELD" = "0" ] || die "$NOT_HELD trust license(s) are held"
+ok "no tsc.node.trust license is held"
 
 DOWNER=$(Q distro params | jq -r '.params.owner')
 LOWNER=$(Q license params | jq -r '.params.owner')
@@ -522,7 +610,7 @@ ok "still producing blocks (at $(rpc_height))"
 
 # ---------------------------------------------------------------------------
 step "SUCCESS: v4.2.0 -> $UPGRADE_NAME rehearsed on $CHAIN_ID"
-echo "upgrade height: $UPGRADE_HEIGHT on $UPGRADE_DATE; distro first date $FIRST_DATE"
+echo "upgrade height: $UPGRADE_HEIGHT on $UPGRADE_DATE; distro first date $FIRST_DATE; remainder minted $REMAINDER"
 echo "run directory:  $RUN_DIR"
 if [ "$KEEP_RUNNING" != "false" ]; then
   echo "Leaving the node running: pid $NODE_PID, rpc $NODE. Stop it with: kill $NODE_PID"

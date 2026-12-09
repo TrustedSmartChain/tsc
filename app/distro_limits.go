@@ -9,8 +9,9 @@ import (
 
 // DistroOriginDay is the day TSC's emission schedule starts from,
 // 2025-03-29 (Unix day 20,176). The removed distro module's
-// distribution_start_date held the same date; the v4.3 upgrade refuses a
-// chain whose stored start date is any other.
+// distribution_start_date held the same date on mainnet; testnet's held
+// 2025-07-22. The v4.3 upgrade refuses a chain whose stored start date is
+// not its network's (distroOldStartDay).
 const DistroOriginDay uint32 = 20176
 
 // DistroCycleDays is the length of one emission cycle, 1,461 days (four

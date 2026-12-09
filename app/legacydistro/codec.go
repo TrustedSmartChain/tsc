@@ -4,7 +4,9 @@
 // responses, Params and GenesisState.
 //
 // It is the counterpart of app/legacy_ethtx.go for old EVM transactions:
-// decoding only. Nothing here runs a message. No message server is
+// decoding only, plus the removed module's minting limit (limit.go), which
+// the v4.3 upgrade uses to mint the rest of the old schedule. Nothing here
+// runs a message. No message server is
 // registered for these types, so a transaction carrying one after v4.3 is
 // decoded, signed and charged its fee like any other, and then fails in
 // delivery with ErrUnknownRequest ("no message handler found"), without a

@@ -64,8 +64,19 @@ func networkParamsWithGaslessCaps(t *testing.T, kept networktypes.Params, gas, m
 // height from it, as BaseApp sets it in PreBlocker).
 func setupV4_3(t *testing.T) (*gaslessEnv, sdk.Context, networktypes.Params) {
 	t.Helper()
-	useDistroLocalFirstDate(t, v4_3FirstDate)
+	return setupV4_3At(t, v4_3FirstDate, time.Time{})
+}
+
+// setupV4_3At is setupV4_3 with the app built for firstDate, and, unless
+// upgradeTime is zero, the upgrade context's block time moved to
+// upgradeTime.
+func setupV4_3At(t *testing.T, firstDate string, upgradeTime time.Time) (*gaslessEnv, sdk.Context, networktypes.Params) {
+	t.Helper()
+	useDistroLocalFirstDate(t, firstDate)
 	env := setupGaslessEnv(t)
+	if !upgradeTime.IsZero() {
+		env.ctx = env.ctx.WithBlockTime(upgradeTime)
+	}
 	ctx := env.ctx.WithHeaderInfo(header.Info{Height: env.ctx.BlockHeight(), Time: env.ctx.BlockTime()})
 	chainApp := env.app
 
@@ -96,9 +107,10 @@ func applyV4_3(t *testing.T, chainApp *ChainApp, ctx sdk.Context) {
 	}))
 }
 
-// v4.3 runs the module migrations (network 2 -> 3, license 2 -> 3 -> 4) and
-// nothing else: the network settings are rewritten without the three caps
-// and otherwise kept, and the license records are untouched. After it,
+// v4.3 runs the module migrations (network 2 -> 3, license 2 -> 3 -> 4): the
+// network settings are rewritten without the three caps and otherwise kept,
+// and the license params and counts are as they were (the nano holds are
+// TestV4_3HoldsNanoLicenses's). After it,
 // zero-fee txs still work in real blocks (a status update and the node's
 // largest attestation tx; both are admitted before the upgrade too, so they
 // show the chain still works, not that the upgrade changed anything), and
@@ -134,7 +146,7 @@ func TestV4_3UpgradeMigratesNodelabsState(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, kept, got)
 
-	// x/license: its records are as they were.
+	// x/license: its params and counts are as they were.
 	afterLicenseParams, err := chainApp.LicenseKeeper.GetParams(ctx)
 	require.NoError(t, err)
 	require.Equal(t, licenseParams, afterLicenseParams)

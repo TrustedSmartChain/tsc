@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"cosmossdk.io/collections"
+	"cosmossdk.io/math"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -155,7 +156,12 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	firstDay := dayOf(t, v4_3FirstDate)
 	require.Equal(t, firstDay, chainApp.distroFirstDay)
 
-	supply := chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount
+	supplyBefore := chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount
+	// The old schedule's limit through the day before the first date, the
+	// upgrade day 2025-06-01 (v4.2.0's figure): the upgrade mints the rest.
+	oldLimit, ok := math.NewIntFromString("467145790554414784394250")
+	require.True(t, ok)
+	require.True(t, oldLimit.GT(supplyBefore), "setup: a remainder to mint")
 	licenseParams, err := chainApp.LicenseKeeper.GetParams(ctx)
 	require.NoError(t, err)
 	require.NotEmpty(t, licenseParams.Owner)
@@ -177,7 +183,8 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.Equal(t, uint32(18), es.BaseDecimals)
 	require.NotNil(t, es.SupplyCap)
 	require.Equal(t, "21000000000000000000000000", es.SupplyCap.String())
-	require.Equal(t, supply.String(), es.EmittedBefore.String(), "emitted_before is the supply in the upgrade block")
+	require.Equal(t, oldLimit.String(), chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String(), "the supply is the old limit")
+	require.Equal(t, oldLimit.String(), es.EmittedBefore.String(), "emitted_before is the supply after the remainder mint")
 	totals, err := chainApp.DistroKeeper.GetModuleTotals(ctx)
 	require.NoError(t, err)
 	require.True(t, totals.MintedTotal.IsZero())
@@ -239,7 +246,7 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	// delivery: nothing handles it any more.
 	const paidGas = 300_000
 	fee := sdk.NewCoins(sdk.NewCoin(BaseDenom, env.baseFee.MulInt64(paidGas).TruncateInt()))
-	supplyBefore := chainApp.BankKeeper.GetSupply(env.ctx, BaseDenom).Amount
+	supplyBefore = chainApp.BankKeeper.GetSupply(env.ctx, BaseDenom).Amount
 	mint := &legacydistro.MsgMint{Amount: "1000000000000000000", Minter: env.operator.String()}
 	res := env.nextBlock(5*time.Second, env.encode(env.signTx(env.operatorPriv, fee, paidGas, nil, mint)))
 	require.Equal(t, sdkerrors.ErrUnknownRequest.Codespace(), res[0].Codespace, res[0].Log)
@@ -329,17 +336,15 @@ func TestV4_3RefusesAnotherSchedule(t *testing.T) {
 	}
 }
 
-// A first date other than the day after the upgrade day is refused: the
-// upgrade day is the removed module's last mint's to pay, and a later date
-// would leave the days between to nobody.
-func TestV4_3RefusesFirstDateNotTheDayAfter(t *testing.T) {
+// A first date on or before the upgrade day is refused: the upgrade mints
+// the old schedule through the day before the first date, so such a date
+// would pay the upgrade day twice.
+func TestV4_3RefusesFirstDateNotAfterUpgradeDay(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
 	env.app.distroFirstDay = dayOf(t, v4_3UpgradeDate)
-	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-06-01, but the upgrade runs on 2025-06-01, so it must be 2025-06-02, the day after")
-	// Two days after the upgrade day: the day between would be paid by
-	// nobody.
-	env.app.distroFirstDay = dayOf(t, "2025-06-03")
-	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-06-03, but the upgrade runs on 2025-06-01, so it must be 2025-06-02, the day after")
+	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-06-01, but the upgrade runs on 2025-06-01, so it must be after that day, 2025-06-02 or later")
+	env.app.distroFirstDay = dayOf(t, "2025-05-30")
+	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-05-30, but the upgrade runs on 2025-06-01, so it must be after that day, 2025-06-02 or later")
 }
 
 // ReplaceEarlierModule keeps refusing limit rules that fail on a type's
@@ -358,11 +363,12 @@ func TestV4_3ReplaceRefusesBadLimitRules(t *testing.T) {
 }
 
 // A license type the vote weights name must exist; without it the upgrade
-// fails rather than leave that type's holders without a vote.
+// fails rather than leave that type's holders without a vote. For
+// tsc.node.nano the holds, which run first, already refuse.
 func TestV4_3RefusesMissingLicenseType(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
 	require.NoError(t, env.app.LicenseKeeper.LicenseTypes.Remove(ctx, DistroNanoLicenseType))
-	err := requireV4_3Refused(t, env.app, ctx, "set TSC's license vote weights")
+	err := requireV4_3Refused(t, env.app, ctx, "hold the tsc.node.nano licenses")
 	require.ErrorIs(t, err, licensetypes.ErrLicenseTypeNotFound)
 	require.ErrorContains(t, err, "license type tsc.node.nano not found")
 }
@@ -416,9 +422,9 @@ func TestV4_3SetupIsOnTheUpgradeDay(t *testing.T) {
 	require.Equal(t, ctx.BlockTime(), ctx.HeaderInfo().Time)
 }
 
-// With no account stored at the distro module address, v4.3 creates none:
-// the account keeper makes the module account, with the permissions this
-// app gives it, the first time the module asks for it.
+// With no account stored at the distro module address, v4.3 does not write
+// one itself: the remainder mint asks the account keeper for the module
+// account, which makes it with the permissions this app gives it.
 func TestV4_3WithNoDistroModuleAccount(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
 	chainApp := env.app
@@ -430,8 +436,9 @@ func TestV4_3WithNoDistroModuleAccount(t *testing.T) {
 
 	applyV4_3(t, chainApp, ctx)
 
-	require.Nil(t, chainApp.AccountKeeper.GetAccount(ctx, maddr), "the upgrade stored an account")
-	macc := chainApp.AccountKeeper.GetModuleAccount(ctx, distrotypes.ModuleName)
+	macc, ok := chainApp.AccountKeeper.GetAccount(ctx, maddr).(sdk.ModuleAccountI)
+	require.True(t, ok, "the remainder mint made the module account")
+	require.Equal(t, distrotypes.ModuleName, macc.GetName())
 	require.NotNil(t, macc)
 	require.Equal(t, maddr, macc.GetAddress())
 	require.True(t, macc.HasPermission(authtypes.Minter))

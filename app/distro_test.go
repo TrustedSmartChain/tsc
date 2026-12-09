@@ -17,6 +17,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/cosmos/cosmos-sdk/types/bech32"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 
 	distrokeeper "github.com/nodelabs-sdk/nodelabs/x/distro/keeper"
@@ -150,35 +151,63 @@ func TestDistroDailyLimits(t *testing.T) {
 	require.Equal(t, tsc("3593.42915811").String(), c2.String())
 }
 
-// distroFirstDatesPin is the first-date table as this test expects it, one
-// entry per chain ID. It is held here on purpose, apart from distroNetworks:
-// setting or changing a network's date means editing both, so neither
-// happens by accident. Once a network has run v4.3 its date must never
-// change: until its first distribution exists, the module treats a changed
-// coded start day as a new type and rewrites the type's record at the next
-// block, so an edited date silently moves the start of emission on the nodes
-// that run the edit, and splits them from the nodes that do not.
-var distroFirstDatesPin = map[string]string{
-	"tsc_87878-1":   "", // mainnet: TO SET AT RELEASE
-	"tsc_8878788-4": "", // testnet: TO SET AT RELEASE
+// distroNetworksPin is the network table as this test expects it, one entry
+// per chain ID, every field. It is held here on purpose, apart from
+// distroNetworks: setting or changing a network's value means editing both,
+// so neither happens by accident. Once a network has run v4.3 its first
+// date must never change: until its first distribution exists, the module
+// treats a changed coded start day as a new type and rewrites the type's
+// record at the next block, so an edited date silently moves the start of
+// emission on the nodes that run the edit, and splits them from the nodes
+// that do not.
+var distroNetworksPin = map[string]distroNetwork{
+	"tsc_87878-1": {
+		name: "mainnet", chainID: "tsc_87878-1",
+		firstDate:    "", // TO SET AT RELEASE
+		oldStartDate: "2025-03-29",
+		owner:        "", // TO SET AT RELEASE: no mainnet key exists yet
+	},
+	"tsc_8878788-4": {
+		name: "testnet", chainID: "tsc_8878788-4",
+		firstDate:    "", // TO SET AT RELEASE
+		oldStartDate: "2025-07-22",
+		owner:        "tsc1a467v4dw9xrtn6ktur2parfxqnd03999u9h9hn",
+	},
 }
 
-// TestDistroFirstDates pins the first-date table, and checks how a chain ID
+// TestDistroFirstDates pins the network table, and checks how a chain ID
 // finds its entry, the local rule, and the upgrade's first-date check.
 func TestDistroFirstDates(t *testing.T) {
-	// The table is the pin: the same chain IDs and dates, and every set
-	// date a valid date.
-	got := map[string]string{}
+	// The table is the pin: the same chain IDs and every field, every set
+	// date a valid date, every set owner a canonical tsc address.
+	got := map[string]distroNetwork{}
 	for _, n := range distroNetworks {
 		_, dup := got[n.chainID]
 		require.False(t, dup, n.chainID)
-		got[n.chainID] = n.firstDate
+		got[n.chainID] = n
 		if n.firstDate != "" {
 			_, err := distrotypes.DayFromDate(n.firstDate)
 			require.NoError(t, err, "%s: first date %q", n.name, n.firstDate)
 		}
+		_, err := distrotypes.DayFromDate(n.oldStartDate)
+		require.NoError(t, err, "%s: old start date %q", n.name, n.oldStartDate)
+		if n.owner != "" {
+			hrp, bz, err := bech32.DecodeAndConvert(n.owner)
+			require.NoError(t, err, "%s: owner %q", n.name, n.owner)
+			require.Equal(t, "tsc", hrp, "%s: owner %q", n.name, n.owner)
+			require.Len(t, bz, 20, "%s: owner %q", n.name, n.owner)
+			require.Equal(t, n.owner, sdk.AccAddress(bz).String(), "%s: owner %q is not canonical", n.name, n.owner)
+		}
 	}
-	require.Equal(t, distroFirstDatesPin, got, "distroNetworks and distroFirstDatesPin must be changed together")
+	require.Equal(t, distroNetworksPin, got, "distroNetworks and distroNetworksPin must be changed together")
+
+	// The old start date each chain's upgrade expects: the network's, or
+	// the coded origin for a chain not in the table.
+	for chainID, want := range map[string]string{"tsc_87878-1": "2025-03-29", "tsc_8878788-4": "2025-07-22", "tsc_8878788-1": "2025-03-29", "chain-test": "2025-03-29"} {
+		d, err := distroOldStartDay(chainID)
+		require.NoError(t, err, chainID)
+		require.Equal(t, want, distrotypes.DateFromDay(d), chainID)
+	}
 
 	// An unset entry makes the upgrade refuse on that chain.
 	for _, n := range distroNetworks {
@@ -234,27 +263,28 @@ func TestDistroFirstDates(t *testing.T) {
 	require.Equal(t, "2027-01-10", day("tsc_87878-1", genesisAt(genesis)))
 	require.Equal(t, "2027-02-03", day("tsc_87878-2", noGenesis), "another revision is another chain")
 
-	// The upgrade's check: the first date must be the day after the
-	// upgrade day, exactly.
-	jan9, jan10, jan11 := dayOf(t, "2027-01-09"), dayOf(t, "2027-01-10"), dayOf(t, "2027-01-11")
+	// The upgrade's check: the first date must be after the upgrade day.
+	jan9, jan10, jan11, jan14 := dayOf(t, "2027-01-09"), dayOf(t, "2027-01-10"), dayOf(t, "2027-01-11"), dayOf(t, "2027-01-14")
 	upgrade := time.Date(2027, 1, 9, 17, 0, 0, 0, time.UTC)
 	require.NoError(t, checkDistroFirstDay("tsc_87878-1", jan10, upgrade))
+	require.NoError(t, checkDistroFirstDay("tsc_87878-1", jan10, upgrade.Add(-24*time.Hour)), "two days after the upgrade day")
 	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", jan9, upgrade), "the app was built with distro first date 2027-01-09")
 	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", jan10, upgrade.Add(24*time.Hour)),
-		"the distro first date is 2027-01-10, but the upgrade runs on 2027-01-10, so it must be 2027-01-11, the day after")
-	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", jan10, upgrade.Add(-24*time.Hour)),
-		"the distro first date is 2027-01-10, but the upgrade runs on 2027-01-08, so it must be 2027-01-09, the day after")
+		"the distro first date is 2027-01-10, but the upgrade runs on 2027-01-10, so it must be after that day, 2027-01-11 or later")
+	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", jan10, upgrade.Add(48*time.Hour)),
+		"the distro first date is 2027-01-10, but the upgrade runs on 2027-01-11, so it must be after that day, 2027-01-12 or later")
 	// A chain not in the table: the same rule, with the app's own date.
 	for _, tc := range []struct {
 		first uint32
 		block time.Time
 		ok    bool
 	}{
-		{jan9, upgrade, false},  // the upgrade day itself
-		{jan10, upgrade, true},  // the day after
-		{jan11, upgrade, false}, // two days after: 2027-01-10 would be paid by nobody
-		// A block at exactly midnight is on the day that midnight starts.
-		{jan10, time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC), false},
+		{jan9, upgrade, false},                                       // the upgrade day itself
+		{jan9, upgrade.Add(24 * time.Hour), false},                   // before the upgrade day
+		{jan10, upgrade, true},                                       // the day after
+		{jan11, upgrade, true},                                       // two days after
+		{jan14, upgrade, true},                                       // five days after
+		{jan10, time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC), false}, // a block at exactly midnight is on the day that midnight starts
 		{jan11, time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC), true},
 		{jan10, time.Date(2027, 1, 9, 23, 59, 59, 999_999_999, time.UTC), true},
 	} {
@@ -262,7 +292,7 @@ func TestDistroFirstDates(t *testing.T) {
 		if tc.ok {
 			require.NoError(t, err, "%s at %s", distrotypes.DateFromDay(tc.first), tc.block)
 		} else {
-			require.ErrorContains(t, err, "the day after", "%s at %s", distrotypes.DateFromDay(tc.first), tc.block)
+			require.ErrorContains(t, err, "so it must be after that day", "%s at %s", distrotypes.DateFromDay(tc.first), tc.block)
 		}
 	}
 }
