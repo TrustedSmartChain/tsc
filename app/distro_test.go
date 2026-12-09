@@ -263,36 +263,37 @@ func TestDistroFirstDates(t *testing.T) {
 	require.Equal(t, "2027-01-10", day("tsc_87878-1", genesisAt(genesis)))
 	require.Equal(t, "2027-02-03", day("tsc_87878-2", noGenesis), "another revision is another chain")
 
-	// The upgrade's check: the first date must be after the upgrade day.
-	jan9, jan10, jan11, jan14 := dayOf(t, "2027-01-09"), dayOf(t, "2027-01-10"), dayOf(t, "2027-01-11"), dayOf(t, "2027-01-14")
+	// The upgrade's check: the first date must be the upgrade day or later.
+	jan8, jan9, jan10, jan11, jan14 := dayOf(t, "2027-01-08"), dayOf(t, "2027-01-09"), dayOf(t, "2027-01-10"), dayOf(t, "2027-01-11"), dayOf(t, "2027-01-14")
 	upgrade := time.Date(2027, 1, 9, 17, 0, 0, 0, time.UTC)
 	require.NoError(t, checkDistroFirstDay("tsc_87878-1", jan10, upgrade))
+	require.NoError(t, checkDistroFirstDay("tsc_87878-1", jan10, upgrade.Add(24*time.Hour)), "the upgrade day itself")
 	require.NoError(t, checkDistroFirstDay("tsc_87878-1", jan10, upgrade.Add(-24*time.Hour)), "two days after the upgrade day")
 	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", jan9, upgrade), "the app was built with distro first date 2027-01-09")
-	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", jan10, upgrade.Add(24*time.Hour)),
-		"the distro first date is 2027-01-10, but the upgrade runs on 2027-01-10, so it must be after that day, 2027-01-11 or later")
 	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", jan10, upgrade.Add(48*time.Hour)),
-		"the distro first date is 2027-01-10, but the upgrade runs on 2027-01-11, so it must be after that day, 2027-01-12 or later")
+		"the distro first date is 2027-01-10, but the upgrade runs on 2027-01-11, so it must be that day or later")
 	// A chain not in the table: the same rule, with the app's own date.
 	for _, tc := range []struct {
 		first uint32
 		block time.Time
 		ok    bool
 	}{
-		{jan9, upgrade, false},                                       // the upgrade day itself
-		{jan9, upgrade.Add(24 * time.Hour), false},                   // before the upgrade day
-		{jan10, upgrade, true},                                       // the day after
-		{jan11, upgrade, true},                                       // two days after
-		{jan14, upgrade, true},                                       // five days after
-		{jan10, time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC), false}, // a block at exactly midnight is on the day that midnight starts
-		{jan11, time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC), true},
-		{jan10, time.Date(2027, 1, 9, 23, 59, 59, 999_999_999, time.UTC), true},
+		{jan8, upgrade, false},                     // the day before the upgrade day
+		{jan9, upgrade.Add(48 * time.Hour), false}, // two days before
+		{jan9, upgrade, true},                      // the upgrade day itself
+		{jan10, upgrade, true},                     // the day after
+		{jan11, upgrade, true},                     // two days after
+		{jan14, upgrade, true},                     // five days after
+		// A block at exactly midnight is on the day that midnight starts.
+		{jan9, time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC), false},
+		{jan10, time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC), true},
+		{jan9, time.Date(2027, 1, 9, 23, 59, 59, 999_999_999, time.UTC), true},
 	} {
 		err := checkDistroFirstDay("tsc_9000-1", tc.first, tc.block)
 		if tc.ok {
 			require.NoError(t, err, "%s at %s", distrotypes.DateFromDay(tc.first), tc.block)
 		} else {
-			require.ErrorContains(t, err, "so it must be after that day", "%s at %s", distrotypes.DateFromDay(tc.first), tc.block)
+			require.ErrorContains(t, err, "so it must be that day or later", "%s at %s", distrotypes.DateFromDay(tc.first), tc.block)
 		}
 	}
 }

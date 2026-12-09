@@ -48,11 +48,14 @@ const (
 	// the upgrade, under the 700,000 cap.
 	//
 	// A second precondition: the binary must carry the network's distro
-	// first date, a UTC day after the upgrade day, and its distro owner
+	// first date, the UTC upgrade day or a later day, and its distro owner
 	// (distroNetworks, distro_first_dates.go). The handler refuses to run
 	// without them, which halts the chain at the upgrade height. The
 	// handler mints the rest of the removed module's schedule through the
-	// day before the first date itself, so no last MsgMint is needed.
+	// day before the first date itself, so no last MsgMint is needed. With
+	// the first date on the upgrade day, a MsgMint that day before the
+	// upgrade block is paid again by the new module (distro_first_dates.go);
+	// the handler then mints nothing.
 	ForkHeightV4_3 int64 = 0
 )
 
@@ -75,7 +78,7 @@ const (
 //     months_in_halving_period other than 48 (DistroCycleDays) or a denom
 //     other than DistroRewardDenom;
 //  2. checks the chain's distro first date (checkDistroFirstDay): set for a
-//     network in distroNetworks, and after the upgrade day;
+//     network in distroNetworks, and the upgrade day or later;
 //  3. resolves the distro module owner (distroOwner): the network's entry,
 //     which must be set (mainnet's is not yet, so mainnet refuses), or
 //     x/license's owner on a chain not in the table;
@@ -258,7 +261,8 @@ const EventTypeV4_3RemainderMint = "v4_3_distro_remainder_mint"
 // the limit never exceeds it.
 //
 // A remainder of zero or less mints nothing (a chain already minted to, or
-// past, the old limit: testnet is past it). A positive remainder with a
+// past, the old limit: testnet is past it, and so is a chain whose MsgMint
+// ran on the upgrade day when the first date is that day). A positive remainder with a
 // receiving address that is missing, not a valid address or blocked from
 // receiving funds fails the upgrade.
 func (app *ChainApp) mintRemovedDistroRemainder(ctx sdk.Context, old legacydistro.Params, firstDay uint32) error {

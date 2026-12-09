@@ -13,17 +13,27 @@ import (
 )
 
 // One binary runs every TSC network, and each network's distro types start
-// after its v4.3 upgrade lands. The networks upgrade on different days, and
-// differ in a few launch values, so these are looked up by chain ID.
+// on or after the day its v4.3 upgrade lands. The networks upgrade on
+// different days, and differ in a few launch values, so these are looked up
+// by chain ID.
 //
-// After the upgrade day, not on or before it. The removed module minted by
-// signature (MsgMint), for dates up to the day of the block it ran in. The
-// v4.3 handler mints the rest of the removed module's schedule through the
-// day before the first date (mintRemovedDistroRemainder), so the dates from
-// the upgrade day to that day are paid by the old schedule, at the upgrade,
-// and the new module pays every date from the first date. A first date on
-// or before the upgrade day would pay the upgrade day twice (and needs
-// snapshots the chain does not have).
+// The upgrade day or later, not before it. The v4.3 handler mints the rest
+// of the removed module's schedule through the day before the first date
+// (mintRemovedDistroRemainder), so the old schedule pays every date before
+// the first date, at the upgrade, and the new module pays every date from
+// the first date. A first date before the upgrade day would have the new
+// module pay dates the old schedule already paid (and needs snapshots the
+// chain does not have).
+//
+// A first date equal to the upgrade day has one exposure. The removed
+// module minted by signature (MsgMint) for dates up to the day of the block
+// it ran in, so a MsgMint on the upgrade day before the upgrade block can
+// already have minted part or all of that day. The handler then finds the
+// supply above the old limit through the day before, mints nothing (it logs
+// "Minted nothing"), and whatever that MsgMint took for the upgrade day is
+// paid again by the new module, which pays the whole day. That is accepted:
+// the handler does not refuse it. With a later first date, a MsgMint on the
+// upgrade day only takes from the remainder the handler mints.
 
 // distroNetwork is a TSC network that reaches the distro module through the
 // v4.3 upgrade.
@@ -37,9 +47,9 @@ type distroNetwork struct {
 	// local rule (distroFirstDay).
 	chainID string
 	// firstDate is the first date, YYYY-MM-DD UTC, of both distribution
-	// types: a day after the day the network's v4.3 upgrade lands. Empty
-	// means not chosen yet: the v4.3 upgrade then refuses to run on the
-	// network.
+	// types: the UTC day the network's v4.3 upgrade lands, or a later
+	// one. Empty means not chosen yet: the v4.3 upgrade then refuses to run
+	// on the network.
 	firstDate string
 	// oldStartDate is the distribution_start_date, YYYY-MM-DD, the removed
 	// distro module holds on the network. The v4.3 upgrade refuses a chain
@@ -54,8 +64,8 @@ type distroNetwork struct {
 // distroNetworks is the table of the networks' v4.3 values.
 //
 // TO SET AT RELEASE: each firstDate is left empty until the upgrade day is
-// chosen. It must be a UTC day after the day of the block the network's v4.3
-// upgrade runs in. A network whose entry is empty cannot take the upgrade
+// chosen. It must be the UTC day of the block the network's v4.3 upgrade
+// runs in, or a later day. A network whose entry is empty cannot take the upgrade
 // (checkDistroFirstDay). Mainnet's owner is not chosen either (no mainnet
 // admin key exists yet), so mainnet cannot take the upgrade until it is set.
 // TestDistroFirstDates pins the table, so changing a value means editing it
@@ -89,11 +99,12 @@ var distroNetworks = []distroNetwork{
 // distroNetworks.
 //
 // To rehearse the v4.3 upgrade on a chain not in the table (a local chain
-// begun on v4.2), build with it set to a day after the planned upgrade
+// begun on v4.2), build with it set to the planned upgrade day or a later
 // day: `make install DISTRO_LOCAL_FIRST_DATE=YYYY-MM-DD`, which passes
 // -X github.com/TrustedSmartChain/tsc/v4/app.DistroLocalFirstDate=... to the
 // linker. Without it such a chain's first date is its genesis day, which is
-// not after the upgrade day, and the handler refuses. Tests set it
+// before the upgrade day unless the chain began that day, and the handler
+// refuses. Tests set it
 // before building an app.
 var DistroLocalFirstDate = ""
 
@@ -142,17 +153,17 @@ func distroFirstDay(chainID string, genesisTime func() (time.Time, bool), now ti
 
 // checkDistroFirstDay is what the v4.3 upgrade checks before it starts the
 // distro module on a chain: the chain's first date must be known for
-// certain, and must be after the upgrade day (see above).
+// certain, and must be the upgrade day or later (see above).
 //
 //   - A network in distroNetworks must have its entry set, and the app must
 //     have been built with it (it is, unless the chain ID the app resolved
 //     at start-up differs from the block's).
-//   - The first date must be after the UTC day of the upgrade block. A block
-//     at exactly midnight belongs to the day that midnight starts.
+//   - The first date must not be before the UTC day of the upgrade block. A
+//     block at exactly midnight belongs to the day that midnight starts.
 func checkDistroFirstDay(chainID string, appFirstDay uint32, blockTime time.Time) error {
 	if n := distroNetworkOf(chainID); n != nil {
 		if n.firstDate == "" {
-			return fmt.Errorf("the distro first date of %s (chain %s) is not set in this build: set it in distroNetworks (app/distro_first_dates.go) to a day after this upgrade's", n.name, chainID)
+			return fmt.Errorf("the distro first date of %s (chain %s) is not set in this build: set it in distroNetworks (app/distro_first_dates.go) to this upgrade's day or a later one", n.name, chainID)
 		}
 		day, err := distrotypes.DayFromDate(n.firstDate)
 		if err != nil {
@@ -163,9 +174,9 @@ func checkDistroFirstDay(chainID string, appFirstDay uint32, blockTime time.Time
 		}
 	}
 	upgradeDay := distrotypes.DayOf(blockTime)
-	if int64(appFirstDay) <= upgradeDay {
-		return fmt.Errorf("the distro first date is %s, but the upgrade runs on %s, so it must be after that day, %s or later",
-			distrotypes.DateFromDay(appFirstDay), blockTime.UTC().Format("2006-01-02"), blockTime.UTC().AddDate(0, 0, 1).Format("2006-01-02"))
+	if int64(appFirstDay) < upgradeDay {
+		return fmt.Errorf("the distro first date is %s, but the upgrade runs on %s, so it must be that day or later",
+			distrotypes.DateFromDay(appFirstDay), blockTime.UTC().Format("2006-01-02"))
 	}
 	return nil
 }

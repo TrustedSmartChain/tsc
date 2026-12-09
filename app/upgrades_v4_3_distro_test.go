@@ -336,15 +336,15 @@ func TestV4_3RefusesAnotherSchedule(t *testing.T) {
 	}
 }
 
-// A first date on or before the upgrade day is refused: the upgrade mints
-// the old schedule through the day before the first date, so such a date
-// would pay the upgrade day twice.
-func TestV4_3RefusesFirstDateNotAfterUpgradeDay(t *testing.T) {
+// A first date before the upgrade day is refused: the upgrade mints the old
+// schedule through the day before the first date, so the new module would
+// pay dates the old schedule already paid.
+func TestV4_3RefusesFirstDateBeforeUpgradeDay(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
-	env.app.distroFirstDay = dayOf(t, v4_3UpgradeDate)
-	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-06-01, but the upgrade runs on 2025-06-01, so it must be after that day, 2025-06-02 or later")
-	env.app.distroFirstDay = dayOf(t, "2025-05-30")
-	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-05-30, but the upgrade runs on 2025-06-01, so it must be after that day, 2025-06-02 or later")
+	env.app.distroFirstDay = dayOf(t, "2025-05-31")
+	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-05-31, but the upgrade runs on 2025-06-01, so it must be that day or later")
+	env.app.distroFirstDay = dayOf(t, "2025-05-20")
+	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-05-20, but the upgrade runs on 2025-06-01, so it must be that day or later")
 }
 
 // ReplaceEarlierModule keeps refusing limit rules that fail on a type's

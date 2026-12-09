@@ -82,7 +82,7 @@ endif
 # DISTRO_LOCAL_FIRST_DATE, when set (YYYY-MM-DD, UTC), is compiled in as the
 # distro first date of every chain not in the first-date table
 # (app.DistroLocalFirstDate, app/distro_first_dates.go) by build and install.
-# Set it to a day after the planned upgrade day to rehearse the v4.3
+# Set it to the planned upgrade day or a later day to rehearse the v4.3
 # upgrade on a local chain (the upgrade mints the old schedule through the
 # day before it). Unset, such a chain starts on its genesis day.
 # It never applies to mainnet or testnet.

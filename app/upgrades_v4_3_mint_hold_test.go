@@ -378,3 +378,105 @@ func TestV4_3HoldsNanoLicenses(t *testing.T) {
 	require.Equal(t, uint64(120+10+15+110+20_000), total)
 	require.NoError(t, lk.CheckInvariants(ctx))
 }
+
+// A first date on the upgrade day is accepted: the remainder runs through
+// the day before, 2025-05-31 (64 days of the first cycle, 10,500,000 TSC x
+// 64 / 1,461, truncated), emitted_before is the supply after it, and the
+// module takes the upgrade day as its first date with no snapshot seeded.
+// After the next midnight the first block records that date's snapshot and
+// creates and opens its distributions.
+func TestV4_3FirstDateOnUpgradeDay(t *testing.T) {
+	env, ctx, _ := setupV4_3At(t, v4_3UpgradeDate, time.Time{})
+	chainApp := env.app
+	upgradeDay := dayOf(t, v4_3UpgradeDate)
+	require.Equal(t, upgradeDay, chainApp.distroFirstDay)
+	ctx = ctx.WithEventManager(sdk.NewEventManager())
+
+	applyV4_3(t, chainApp, ctx)
+
+	const want = "459958932238193018480492"
+	limit, err := legacydistro.TotalDistributableThrough(removedDistroParams(), upgradeDay-1)
+	require.NoError(t, err)
+	require.Equal(t, want, limit.String())
+	require.Equal(t, want, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String())
+	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
+	require.NoError(t, err)
+	require.Equal(t, want, es.EmittedBefore.String())
+	evs := remainderMintEvents(ctx)
+	require.Len(t, evs, 1)
+	require.Equal(t, "2025-05-31", eventAttr(evs[0], "through_date"))
+	for _, dt := range chainApp.DistroKeeper.TypeDefinitions().List() {
+		require.Equal(t, upgradeDay, dt.StartDay, dt.Id)
+		s, err := chainApp.DistroKeeper.DistributionTypeStates.Get(ctx, dt.Id)
+		require.NoError(t, err)
+		require.Equal(t, upgradeDay, s.StartDay, dt.Id)
+		require.Equal(t, upgradeDay-1, s.LastFinalizedDay, dt.Id)
+	}
+	hasSnapshot := func(c sdk.Context) bool {
+		has, err := chainApp.DistroKeeper.Snapshots.Has(c, upgradeDay)
+		require.NoError(t, err)
+		return has
+	}
+	require.False(t, hasSnapshot(ctx), "no snapshot seeded")
+	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(ctx))
+
+	// Commit the upgrade block, then run blocks on the upgrade day: nothing
+	// is recorded or created while the date has not ended.
+	env.nextBlock(5 * time.Second)
+	env.nextBlock(6 * time.Hour)
+	require.False(t, hasSnapshot(env.ctx))
+	for _, typ := range []string{DistroTypeNetwork, DistroTypeStaking} {
+		has, err := chainApp.DistroKeeper.Distributions.Has(env.ctx, collections.Join(typ, upgradeDay))
+		require.NoError(t, err)
+		require.False(t, has, typ)
+	}
+
+	// The first block after midnight records the snapshot at the height of
+	// the last block of the upgrade day, and opens the date for voting.
+	// (env.ctx is the next block, not yet run.)
+	midnight := mustTime(t, v4_3UpgradeDate).Add(24 * time.Hour)
+	var lastOfDay int64
+	for env.ctx.BlockTime().Before(midnight) {
+		lastOfDay = env.ctx.BlockHeight()
+		env.nextBlock(6 * time.Hour)
+	}
+	require.False(t, hasSnapshot(env.ctx), "before the first block after midnight")
+	env.nextBlock(5 * time.Second)
+	snap, err := chainApp.DistroKeeper.Snapshots.Get(env.ctx, upgradeDay)
+	require.NoError(t, err)
+	require.Equal(t, lastOfDay, snap.Height)
+	for _, typ := range []string{DistroTypeNetwork, DistroTypeStaking} {
+		d, err := chainApp.DistroKeeper.Distributions.Get(env.ctx, collections.Join(typ, upgradeDay))
+		require.NoError(t, err, typ)
+		require.Equal(t, distrotypes.StatusVoting, d.Status, typ)
+		require.Equal(t, uint32(1), d.Round, typ)
+	}
+	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(env.ctx))
+}
+
+// With the first date on the upgrade day and the old MsgMint used that
+// morning, the supply is already at the old limit through the upgrade day:
+// the upgrade mints nothing, succeeds, and emitted_before is that supply.
+// The upgrade day is then paid by both the old mint and the new module, the
+// accepted exposure (distro_first_dates.go).
+func TestV4_3FirstDateOnUpgradeDayAfterAnOldMint(t *testing.T) {
+	env, ctx, _ := setupV4_3At(t, v4_3UpgradeDate, time.Time{})
+	chainApp := env.app
+	limitThroughUpgradeDay := mustInt(t, v4_3OldLimitJune1)
+	raiseSupply(t, chainApp, ctx, limitThroughUpgradeDay.Sub(chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount))
+	require.Equal(t, limitThroughUpgradeDay, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount)
+	recvBefore := chainApp.BankKeeper.GetBalance(ctx, receivingAddress(t), BaseDenom)
+	ctx = ctx.WithEventManager(sdk.NewEventManager())
+
+	applyV4_3(t, chainApp, ctx)
+
+	require.Equal(t, limitThroughUpgradeDay, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount)
+	require.Equal(t, recvBefore, chainApp.BankKeeper.GetBalance(ctx, receivingAddress(t), BaseDenom))
+	require.Empty(t, remainderMintEvents(ctx))
+	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
+	require.NoError(t, err)
+	require.Equal(t, limitThroughUpgradeDay.String(), es.EmittedBefore.String())
+	for _, dt := range chainApp.DistroKeeper.TypeDefinitions().List() {
+		require.Equal(t, dayOf(t, v4_3UpgradeDate), dt.StartDay, dt.Id)
+	}
+}

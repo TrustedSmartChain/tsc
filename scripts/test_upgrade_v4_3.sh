@@ -13,8 +13,9 @@
 #      revoked, a zero-fee status update the old way, and a governance
 #      software-upgrade proposal named v4.3, passed;
 #   3. the old node halts at the plan height with UPGRADE "v4.3" NEEDED;
-#   4. a binary built with a first date on the upgrade day is started first
-#      and must refuse the upgrade (WRONG_DATE_CHECK=false skips this);
+#   4. a binary built with a first date the day before the upgrade day is
+#      started first and must refuse the upgrade (WRONG_DATE_CHECK=false
+#      skips this);
 #   5. the binary built from this working tree takes over, applies the
 #      upgrade and keeps producing blocks;
 #   6. the result is checked against what the handler must leave (see the
@@ -36,14 +37,16 @@
 #
 # The new binary is built from this working tree with
 # `make build DISTRO_LOCAL_FIRST_DATE=<FIRST_DAY_OFFSET (default 2) UTC days
-# after today>` and copied into the run directory, so the first date is not
-# the day after the upgrade day and the remainder the upgrade mints covers
-# more than one day. NEW_BINARY=/path skips the build; its compiled first
-# date is checked either way (through `tscd init`), and the script refuses a
-# binary built for another date. The wrongly dated binary (first date on the
-# upgrade day) is built the same way, or taken from WRONG_BINARY=/path.
+# after today>` and copied into the run directory. The default puts the
+# first date two days after the upgrade day, so the remainder the upgrade
+# mints covers more than the upgrade day's eve; FIRST_DAY_OFFSET=0 puts it
+# on the upgrade day itself, the earliest allowed. NEW_BINARY=/path skips
+# the build; its compiled first date is checked either way (through `tscd
+# init`), and the script refuses a binary built for another date. The
+# wrongly dated binary (first date the day before the upgrade day) is built
+# the same way, or taken from WRONG_BINARY=/path.
 #
-# The clock. The new module's first date must be after the UTC day the
+# The clock. The new module's first date must not be before the UTC day the
 # upgrade block lands on. The script computes the dates when it starts and
 # refuses to run when fewer than MIN_MINUTES_BEFORE_MIDNIGHT (default 20)
 # minutes remain before 00:00 UTC; it checks again after the builds and
@@ -152,7 +155,7 @@ SECS_LEFT=$(( 86400 - NOW % 86400 ))
 UPGRADE_DAY=$NOW_DAY
 UPGRADE_DATE=$(day_to_date $UPGRADE_DAY)
 FIRST_DAY=$(( UPGRADE_DAY + FIRST_DAY_OFFSET ))
-[ "$FIRST_DAY_OFFSET" -ge 1 ] || die "FIRST_DAY_OFFSET must be at least 1"
+[ "$FIRST_DAY_OFFSET" -ge 0 ] || die "FIRST_DAY_OFFSET must be 0 or more"
 FIRST_DATE=$(day_to_date $FIRST_DAY)
 echo "now:             $(date -u +%Y-%m-%dT%H:%M:%SZ) ($(( SECS_LEFT / 60 )) minutes before 00:00 UTC)"
 echo "upgrade day:     $UPGRADE_DATE (day $UPGRADE_DAY)"
@@ -185,20 +188,22 @@ COMPILED_DAY=$(jq -r '.app_state.distro.algorithm_versions[0].effective_day' "$R
   die "the new binary's distro first day is $COMPILED_DAY ($(day_to_date "$COMPILED_DAY" 2>/dev/null || true)), expected $FIRST_DAY ($FIRST_DATE): build it with DISTRO_LOCAL_FIRST_DATE=$FIRST_DATE"
 ok "new binary $NEW_BIN: version $("$NEW_BIN" version 2>&1 | head -1), distro first date $FIRST_DATE"
 
-# The wrongly dated binary: its first date is the upgrade day itself, which
-# the handler must refuse.
+# The wrongly dated binary: its first date is the day before the upgrade
+# day, which the handler must refuse.
+WRONG_DAY_WANT=$(( UPGRADE_DAY - 1 ))
+WRONG_DATE=$(day_to_date $WRONG_DAY_WANT)
 WRONG_BIN="$RUN_DIR/tscd-v4.3-wrong-date"
 if [ "$WRONG_DATE_CHECK" != "false" ]; then
   if [ -n "$WRONG_BINARY" ]; then
     cp "$WRONG_BINARY" "$WRONG_BIN"
   else
-    make -C "$REPO_ROOT" build DISTRO_LOCAL_FIRST_DATE="$UPGRADE_DATE"
+    make -C "$REPO_ROOT" build DISTRO_LOCAL_FIRST_DATE="$WRONG_DATE"
     cp "$REPO_ROOT/build/tscd" "$WRONG_BIN"
   fi
   "$WRONG_BIN" init probe --chain-id "$CHAIN_ID" --home "$RUN_DIR/probe-wrong" > /dev/null 2>&1
   WRONG_DAY=$(jq -r '.app_state.distro.algorithm_versions[0].effective_day' "$RUN_DIR/probe-wrong/config/genesis.json")
-  [ "$WRONG_DAY" = "$UPGRADE_DAY" ] || die "the wrongly dated binary's first day is $WRONG_DAY, expected the upgrade day $UPGRADE_DAY"
-  ok "wrongly dated binary $WRONG_BIN: distro first date $UPGRADE_DATE (the upgrade day)"
+  [ "$WRONG_DAY" = "$WRONG_DAY_WANT" ] || die "the wrongly dated binary's first day is $WRONG_DAY, expected the day before the upgrade day, $WRONG_DAY_WANT"
+  ok "wrongly dated binary $WRONG_BIN: distro first date $WRONG_DATE (the day before the upgrade day)"
 fi
 [ $(( $(date -u +%s) / 86400 )) -eq $UPGRADE_DAY ] || die "the UTC day changed during the build; run again"
 
@@ -443,17 +448,17 @@ kill "$NODE_PID"; wait "$NODE_PID" 2>/dev/null || true; NODE_PID=""
 
 # ---------------------------------------------------------------------------
 if [ "$WRONG_DATE_CHECK" != "false" ]; then
-  step "A binary whose first date is the upgrade day refuses the upgrade"
+  step "A binary whose first date is the day before the upgrade day refuses the upgrade"
   WRONG_LOG="$RUN_DIR/node-v4.3-wrong-date.log"
   start_node "$WRONG_BIN" "$WRONG_LOG"
   echo "pid $NODE_PID, log $WRONG_LOG"
-  WANT="the distro first date is $UPGRADE_DATE, but the upgrade runs on $UPGRADE_DATE, so it must be after that day"
+  WANT="the distro first date is $WRONG_DATE, but the upgrade runs on $UPGRADE_DATE, so it must be that day or later"
   waited=0
   while ! grep -qF "$WANT" "$WRONG_LOG"; do
     [ $waited -ge 120 ] && die "the wrongly dated binary did not refuse the upgrade within 120s (see $WRONG_LOG)"
     sleep 1; waited=$((waited+1))
   done
-  ok "log: v4.3 upgrade: $WANT, $(day_to_date $(( UPGRADE_DAY + 1 ))) or later"
+  ok "log: v4.3 upgrade: $WANT"
   sleep 2
   H=$(curl -s "http://127.0.0.1:$RPC/abci_info" 2>/dev/null | jq -r '.result.response.last_block_height // empty' 2>/dev/null || true)
   [ -z "$H" ] || [ "$H" -lt "$UPGRADE_HEIGHT" ] || die "the wrongly dated binary committed height $H"
@@ -483,7 +488,7 @@ APPLIED=$(Q upgrade applied "$UPGRADE_NAME" | jq -r '.height // .header.height')
 ok "x/upgrade: $UPGRADE_NAME applied at height $APPLIED"
 UPGRADE_BLOCK_DAY=$(rfc3339_day "$(block_time "$UPGRADE_HEIGHT")")
 [ "$UPGRADE_BLOCK_DAY" = "$UPGRADE_DAY" ] || die "the upgrade block is on day $UPGRADE_BLOCK_DAY, not $UPGRADE_DAY"
-ok "the upgrade block ($(block_time "$UPGRADE_HEIGHT")) is on $UPGRADE_DATE, $FIRST_DAY_OFFSET day(s) before the first date"
+ok "the upgrade block ($(block_time "$UPGRADE_HEIGHT")) is on $UPGRADE_DATE, $FIRST_DAY_OFFSET day(s) before the first date $FIRST_DATE"
 
 VERSIONS=$(Q upgrade module-versions)
 for mv in distro:1 network:3 license:4; do
@@ -527,6 +532,22 @@ for d in $(echo "$TYPES" | jq -r '.entries[].distribution_type.start_day'); do
   [ "$d" = "$FIRST_DAY" ] || die "a distribution type starts on day $d, expected $FIRST_DAY"
 done
 ok "distribution types network and staking, both from $FIRST_DATE (day $FIRST_DAY)"
+# The blocks since the upgrade ran on dates before the first date ended: no
+# snapshot or distribution yet, each type's state waiting at the day before
+# its first date, and the limit rules give the first date's limits.
+SNAPS=$(Q distro snapshots | jq -c '.snapshots // []')
+[ "$SNAPS" = "[]" ] || die "snapshots before the first date has ended: $SNAPS"
+DISTS=$(Q distro distributions | jq -c '.distributions // []')
+[ "$DISTS" = "[]" ] || die "distributions before the first date has ended: $DISTS"
+for lf in $(echo "$TYPES" | jq -r '.entries[].state.last_finalized_day'); do
+  [ "$lf" = "$(( FIRST_DAY - 1 ))" ] || die "a type state's last_finalized_day is $lf, expected $(( FIRST_DAY - 1 ))"
+done
+ok "no snapshot or distribution yet; both type states at last_finalized_day $(( FIRST_DAY - 1 ))"
+for typ in network staking; do
+  L=$(Q distro limits "$typ" "$FIRST_DATE" 2>&1) || die "limits $typ $FIRST_DATE: $L"
+  echo "$L" | jq -e '.allocation' > /dev/null || die "limits $typ $FIRST_DATE: $L"
+  ok "limits $typ $FIRST_DATE: allocation $(echo "$L" | jq -r '.allocation')"
+done
 AV=$(Q distro algorithm-versions | jq -c '.algorithm_versions')
 [ "$(echo "$AV" | jq -r '.[0].effective_day')" = "$FIRST_DAY" ] || die "algorithm versions: $AV"
 ok "algorithm versions: $AV"
