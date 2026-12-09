@@ -165,7 +165,7 @@ var distroNetworksPin = map[string]distroNetwork{
 		name: "mainnet", chainID: "tsc_87878-1",
 		firstDate:    "", // TO SET AT RELEASE
 		oldStartDate: "2025-03-29",
-		owner:        "", // TO SET AT RELEASE: no mainnet key exists yet
+		owner:        "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl",
 	},
 	"tsc_8878788-4": {
 		name: "testnet", chainID: "tsc_8878788-4",
@@ -310,6 +310,15 @@ func setDistroNetworkFirstDate(t *testing.T, name, date string) {
 		}
 	}
 	t.Fatalf("no network %s", name)
+}
+
+// addDistroNetwork adds n to distroNetworks for the test.
+func addDistroNetwork(t *testing.T, n distroNetwork) {
+	t.Helper()
+	require.Nil(t, distroNetworkOf(n.chainID), n.chainID)
+	prev := distroNetworks
+	t.Cleanup(func() { distroNetworks = prev })
+	distroNetworks = append(append([]distroNetwork{}, prev...), n)
 }
 
 // The app reads the chain ID and genesis time from the genesis file under

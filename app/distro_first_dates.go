@@ -66,8 +66,8 @@ type distroNetwork struct {
 // TO SET AT RELEASE: each firstDate is left empty until the upgrade day is
 // chosen. It must be the UTC day of the block the network's v4.3 upgrade
 // runs in, or a later day. A network whose entry is empty cannot take the upgrade
-// (checkDistroFirstDay). Mainnet's owner is not chosen either (no mainnet
-// admin key exists yet), so mainnet cannot take the upgrade until it is set.
+// (checkDistroFirstDay). That is why mainnet refuses the upgrade today: its
+// first date is not set.
 // TestDistroFirstDates pins the table, so changing a value means editing it
 // there too.
 //
@@ -81,7 +81,7 @@ var distroNetworks = []distroNetwork{
 		name: "mainnet", chainID: "tsc_87878-1",
 		firstDate:    "", // TO SET AT RELEASE
 		oldStartDate: "2025-03-29",
-		owner:        "", // TO SET AT RELEASE: no mainnet key exists yet
+		owner:        "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl", // the owner of x/license and x/network on mainnet
 	},
 	{
 		name: "testnet", chainID: "tsc_8878788-4",

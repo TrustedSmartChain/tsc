@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -362,6 +364,25 @@ func TestV4_3ReplaceRefusesBadLimitRules(t *testing.T) {
 	require.ErrorContains(t, err, "the limit rules do not cover distribution type \"staking\" on its first date not yet finalized, "+v4_3FirstDate)
 }
 
+// A tsc.node.nano license whose stored holder is not the canonical form of
+// its address (as genesis validation in nodelabs v0.3.1 accepted) is refused
+// by HoldExistingLicense, and the upgrade fails: a hold keyed by that
+// spelling would never read as released.
+func TestV4_3RefusesNonCanonicalNanoHolder(t *testing.T) {
+	env, ctx, _ := setupV4_3(t)
+	lk := env.app.LicenseKeeper
+	ids := seedNano(t, env.app, ctx, distroBigHolder, "2025-05-01", 1)
+	l, found, err := lk.GetLicense(ctx, ids[0])
+	require.NoError(t, err)
+	require.True(t, found)
+	l.Holder = strings.ToUpper(l.Holder)
+	require.NoError(t, lk.Licenses.Set(ctx, l.Id, l))
+
+	err = requireV4_3Refused(t, env.app, ctx, fmt.Sprintf("hold tsc.node.nano license %d", l.Id))
+	require.ErrorIs(t, err, licensetypes.ErrEmptyHolder)
+	require.ErrorContains(t, err, "its stored holder is not a canonical address")
+}
+
 // A license type the vote weights name must exist; without it the upgrade
 // fails rather than leave that type's holders without a vote. For
 // tsc.node.nano the holds, which run first, already refuse.
@@ -388,6 +409,9 @@ func TestV4_3RewritesTheDistroModuleAccount(t *testing.T) {
 			return authtypes.NewModuleAccount(base, distrotypes.ModuleName)
 		}},
 		{"ordinary account", func(base *authtypes.BaseAccount) sdk.AccountI { return base }},
+		{"another module's account", func(base *authtypes.BaseAccount) sdk.AccountI {
+			return authtypes.NewModuleAccount(base, "other", authtypes.Minter, authtypes.Burner)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, ctx, _ := setupV4_3(t)
@@ -422,27 +446,61 @@ func TestV4_3SetupIsOnTheUpgradeDay(t *testing.T) {
 	require.Equal(t, ctx.BlockTime(), ctx.HeaderInfo().Time)
 }
 
-// With no account stored at the distro module address, v4.3 does not write
-// one itself: the remainder mint asks the account keeper for the module
-// account, which makes it with the permissions this app gives it.
+// With no account stored at the distro module address, v4.3 stores the
+// distro module account with Minter and Burner before anything else touches
+// the address, whether or not there is a remainder to mint; claims work
+// afterwards. ensureDistroModuleAccount itself stores it (the remainder mint
+// and ReplaceEarlierModule would also make it, so the direct call is what
+// shows the step does).
 func TestV4_3WithNoDistroModuleAccount(t *testing.T) {
-	env, ctx, _ := setupV4_3(t)
-	chainApp := env.app
-	maddr := authtypes.NewModuleAddress(distrotypes.ModuleName)
-	acc := chainApp.AccountKeeper.GetAccount(ctx, maddr)
-	require.NotNil(t, acc)
-	require.True(t, chainApp.BankKeeper.GetAllBalances(ctx, maddr).IsZero())
-	chainApp.AccountKeeper.RemoveAccount(ctx, acc)
+	requireDistroModuleAccount := func(t *testing.T, chainApp *ChainApp, ctx sdk.Context) {
+		t.Helper()
+		maddr := authtypes.NewModuleAddress(distrotypes.ModuleName)
+		macc, ok := chainApp.AccountKeeper.GetAccount(ctx, maddr).(sdk.ModuleAccountI)
+		require.True(t, ok, "the distro module account is stored")
+		require.Equal(t, distrotypes.ModuleName, macc.GetName())
+		require.Equal(t, maddr, macc.GetAddress())
+		require.True(t, macc.HasPermission(authtypes.Minter))
+		require.True(t, macc.HasPermission(authtypes.Burner))
+	}
+	removeDistroAccount := func(t *testing.T, chainApp *ChainApp, ctx sdk.Context) {
+		t.Helper()
+		maddr := authtypes.NewModuleAddress(distrotypes.ModuleName)
+		acc := chainApp.AccountKeeper.GetAccount(ctx, maddr)
+		require.NotNil(t, acc)
+		require.True(t, chainApp.BankKeeper.GetAllBalances(ctx, maddr).IsZero())
+		chainApp.AccountKeeper.RemoveAccount(ctx, acc)
+		require.Nil(t, chainApp.AccountKeeper.GetAccount(ctx, maddr))
+	}
 
-	applyV4_3(t, chainApp, ctx)
+	t.Run("the step stores it", func(t *testing.T) {
+		env, ctx, _ := setupV4_3(t)
+		removeDistroAccount(t, env.app, ctx)
+		require.NoError(t, env.app.ensureDistroModuleAccount(ctx))
+		requireDistroModuleAccount(t, env.app, ctx)
+	})
+	for _, mint := range []bool{true, false} {
+		t.Run(fmt.Sprintf("remainder to mint %v", mint), func(t *testing.T) {
+			env, ctx, _ := setupV4_3(t)
+			chainApp := env.app
+			if !mint {
+				limit := mustInt(t, v4_3OldLimitJune1)
+				raiseSupply(t, chainApp, ctx, limit.Sub(chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount))
+			}
+			removeDistroAccount(t, chainApp, ctx)
+			ctx = ctx.WithEventManager(sdk.NewEventManager())
 
-	macc, ok := chainApp.AccountKeeper.GetAccount(ctx, maddr).(sdk.ModuleAccountI)
-	require.True(t, ok, "the remainder mint made the module account")
-	require.Equal(t, distrotypes.ModuleName, macc.GetName())
-	require.NotNil(t, macc)
-	require.Equal(t, maddr, macc.GetAddress())
-	require.True(t, macc.HasPermission(authtypes.Minter))
-	require.True(t, macc.HasPermission(authtypes.Burner))
+			applyV4_3(t, chainApp, ctx)
+
+			if mint {
+				require.Len(t, remainderMintEvents(ctx), 1)
+			} else {
+				require.Empty(t, remainderMintEvents(ctx))
+			}
+			requireDistroModuleAccount(t, chainApp, ctx)
+			require.NoError(t, chainApp.DistroKeeper.CheckInvariants(ctx))
+		})
+	}
 }
 
 // The removed module's params may still carry max_supply (field 4), which

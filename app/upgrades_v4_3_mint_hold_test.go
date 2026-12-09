@@ -185,15 +185,32 @@ func TestV4_3RefusesBadReceivingAddress(t *testing.T) {
 	})
 }
 
-// The networks' values: mainnet has no owner yet and refuses; testnet's
-// removed module started on 2025-07-22, its owner is its table entry, and
-// its supply is above its old limit, so nothing is minted.
+// The networks' values: mainnet refuses while its first date is unset, and
+// with one set its owner is its table entry; a network with no owner in the
+// table refuses; testnet's removed module started on 2025-07-22, its owner
+// is its table entry, and its supply is above its old limit, so nothing is
+// minted.
 func TestV4_3NetworkValues(t *testing.T) {
-	t.Run("mainnet owner not set", func(t *testing.T) {
+	t.Run("mainnet first date not set", func(t *testing.T) {
+		env, ctx, _ := setupV4_3(t)
+		requireV4_3Refused(t, env.app, ctx.WithChainID("tsc_87878-1"), "the distro first date of mainnet (chain tsc_87878-1) is not set in this build")
+	})
+	t.Run("mainnet", func(t *testing.T) {
 		env, ctx, _ := setupV4_3(t)
 		setDistroNetworkFirstDate(t, "mainnet", v4_3FirstDate)
 		ctx = ctx.WithChainID("tsc_87878-1")
-		requireV4_3Refused(t, env.app, ctx, "the distro module owner of mainnet (chain tsc_87878-1) is not set in this build")
+		applyV4_3(t, env.app, ctx)
+		params, err := env.app.DistroKeeper.GetParams(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl", params.Owner)
+	})
+	t.Run("owner not set", func(t *testing.T) {
+		env, ctx, _ := setupV4_3(t)
+		addDistroNetwork(t, distroNetwork{
+			name: "ownerless", chainID: "tsc_99999-1",
+			firstDate: v4_3FirstDate, oldStartDate: "2025-03-29",
+		})
+		requireV4_3Refused(t, env.app, ctx.WithChainID("tsc_99999-1"), "the distro module owner of ownerless (chain tsc_99999-1) is not set in this build")
 	})
 	t.Run("mainnet start date", func(t *testing.T) {
 		env, ctx, _ := setupV4_3(t)

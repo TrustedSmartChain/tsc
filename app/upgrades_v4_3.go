@@ -80,11 +80,13 @@ const (
 //  2. checks the chain's distro first date (checkDistroFirstDay): set for a
 //     network in distroNetworks, and the upgrade day or later;
 //  3. resolves the distro module owner (distroOwner): the network's entry,
-//     which must be set (mainnet's is not yet, so mainnet refuses), or
+//     which must be set (a network with no owner refuses), or
 //     x/license's owner on a chain not in the table;
 //  4. makes the stored distro module account a module account with the
 //     Minter and Burner permissions, keeping its account number, sequence
-//     and balance, where it is not one already (mainnet's is);
+//     and balance, where it is not one already (mainnet's is), and stores
+//     that module account where no account is stored
+//     (ensureDistroModuleAccount);
 //  5. mints the rest of the removed module's schedule through the day
 //     before the first date (mintRemovedDistroRemainder): the old limit
 //     less the supply, if positive, to the removed module's receiving
@@ -386,16 +388,21 @@ func (app *ChainApp) holdNanoLicenses(ctx sdk.Context) error {
 // need, and Burner, for a BURN slash destination). An account that already
 // is one is left as it is. Otherwise the stored account is rewritten as that
 // module account with the same account number and sequence; the balance is
-// the bank module's and does not move. With no account stored, nothing is
-// written: the module account is created with these permissions when first
-// needed.
+// the bank module's and does not move. With no account stored, the module
+// account is created with these permissions (and the next account number),
+// so no ordinary account can be planted at the address afterwards: one there
+// would make claims and challenges fail.
 func (app *ChainApp) ensureDistroModuleAccount(ctx sdk.Context) error {
 	addr := authtypes.NewModuleAddress(distrotypes.ModuleName)
+	perms := distrotypes.ModuleAccountPermissions(true)
 	acc := app.AccountKeeper.GetAccount(ctx, addr)
 	if acc == nil {
+		macc := authtypes.NewEmptyModuleAccount(distrotypes.ModuleName, perms...)
+		app.AccountKeeper.SetAccount(ctx, app.AccountKeeper.NewAccount(ctx, macc))
+		ctx.Logger().Info("Created the distro module account with the distro module's permissions",
+			"address", addr.String(), "permissions", perms)
 		return nil
 	}
-	perms := distrotypes.ModuleAccountPermissions(true)
 	if macc, ok := acc.(sdk.ModuleAccountI); ok && macc.GetName() == distrotypes.ModuleName {
 		has := true
 		for _, p := range perms {
