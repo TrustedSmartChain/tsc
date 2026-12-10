@@ -18,7 +18,7 @@ import (
 // TestDistroParamsPin pins TSC's distro params, every field written out
 // here: changing a value means editing this test too.
 func TestDistroParamsPin(t *testing.T) {
-	bond, ok := math.NewIntFromString("50000000000000000000")
+	bond, ok := math.NewIntFromString("100000000000000000000")
 	require.True(t, ok)
 	want := distrotypes.Params{
 		Owner: "",
@@ -41,10 +41,10 @@ func TestDistroParamsPin(t *testing.T) {
 		Voting: distrotypes.VotingParams{
 			Agents: distrotypes.VotingAgentParams{MaxPerOperator: 5, MaxChangesPerDay: 10, MaxVotesPerRound: 5},
 			Groups: distrotypes.VoterGroups{
-				License:     distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.667")},
+				License:     distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyMustNewDecFromStr("0.667")},
 				Validator:   distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.667")},
 				Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyMustNewDecFromStr("0.667")},
-				Trusted:     distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyMustNewDecFromStr("1")},
+				Trusted:     distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("1")},
 			},
 		},
 	}
@@ -57,8 +57,8 @@ func TestDistroParamsPin(t *testing.T) {
 	gotBz, err := got.Marshal()
 	require.NoError(t, err)
 	require.Equal(t, wantBz, gotBz)
-	require.Equal(t, "50000000000000000000aTSC", DistroChallengeBond().String())
-	require.Equal(t, 50, DistroChallengeBondTSC)
+	require.Equal(t, "100000000000000000000aTSC", DistroChallengeBond().String())
+	require.Equal(t, 100, DistroChallengeBondTSC)
 	require.NoError(t, got.Validate())
 	require.False(t, got.ChallengeBondUnset())
 }
@@ -98,8 +98,8 @@ var (
 	distroParamsZeroOnPurpose = map[string]string{
 		"Owner":                             "differs by network; the v4.3 upgrade sets it (distroOwner)",
 		"Challenges.Slashing.Recipient":     "the community pool destination takes no recipient",
-		"Voting.Groups.Stakeholder.Enabled": "voter groups await the owner's decision; the module's default is off",
-		"Voting.Groups.Trusted.Enabled":     "voter groups await the owner's decision; the module's default is off",
+		"Voting.Groups.License.Enabled":     "disabled at launch (the owner's decision of 2026-12-09); the vote weights are set so it can be enabled later",
+		"Voting.Groups.Stakeholder.Enabled": "disabled at launch (the owner's decision of 2026-12-09)",
 	}
 	distroConfigZeroOnPurpose = map[string]string{
 		"Approval.Lockstep": "lockstep is deferred in the module and must be false",

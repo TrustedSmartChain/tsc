@@ -55,12 +55,12 @@ var DistroSupplyCap = math.NewIntWithDecimal(21_000_000, 18)
 // DistroChallengeBondTSC is the distro challenge bond, in whole TSC: what a
 // challenger pays to file a challenge, returned when the challenge is upheld
 // and slashed, in whole or in part, to the community pool when it is
-// rejected. 50 TSC on every network (the owner's decision of 2026-12-09,
-// which he expects may change). The v4.3 upgrade writes it into the distro
+// rejected. 100 TSC on every network (the owner's decision of 2026-12-09,
+// raised the same day from 50 TSC). The v4.3 upgrade writes it into the distro
 // params (DistroParams); once the chain runs, a change is a MsgUpdateParams
 // from the distro authority, and a change here only alters what a new chain
 // or a later upgrade writes.
-const DistroChallengeBondTSC = 50
+const DistroChallengeBondTSC = 100
 
 // DistroChallengeBond is DistroChallengeBondTSC in aTSC, the reward
 // denomination.
@@ -192,16 +192,30 @@ func DistroParams() distrotypes.Params {
 				MaxChangesPerDay: 10,
 				MaxVotesPerRound: 5,
 			},
-			// AWAITING THE OWNER'S DECISION: the voter groups are not
-			// decided. These are the module's defaults as of nodelabs
-			// feature/distro-v2 71ec1a1, written out: the license and
-			// validator groups enabled at 0.667, the stakeholder group
-			// disabled at 0.667 and the trusted group disabled at 1.0.
+			// The voter groups at launch are the validators and the trusted
+			// operators (the owner's decision of 2026-12-09): a date is
+			// approved only when both groups' thresholds are met. The
+			// license and stakeholder groups are disabled; the license vote
+			// weights are still set by the v4.3 upgrade, so the license group
+			// can be enabled later by a params change.
+			//
+			// The upgrade sets no trusted member on any chain. The members
+			// are added by MsgAddTrustedMembers on upgrade day; their
+			// addresses are deliberately kept out of this repository (the
+			// owner's decision, 2026-12-09). Until they are added, the
+			// trusted group, enabled at 100% with no members, approves no
+			// root.
 			Groups: distrotypes.VoterGroups{
-				License:     distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.667")},
-				Validator:   distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.667")},
+				// Disabled at launch; 0.667 kept for a later enable.
+				License: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyMustNewDecFromStr("0.667")},
+				// AWAITING THE OWNER'S NUMBER: the validator threshold.
+				Validator: distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.667")},
+				// Disabled at launch.
 				Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyMustNewDecFromStr("0.667")},
-				Trusted:     distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyMustNewDecFromStr("1.0")},
+				// Decided (the owner, 2026-12-09: "100% of the trusted
+				// operator is the requirement"): 1.0, every trusted member
+				// must vote for the root, whatever the validators do.
+				Trusted: distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("1.0")},
 			},
 		},
 	}

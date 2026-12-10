@@ -374,14 +374,31 @@ verify_upgrade() {
   [ "$DOWNER" = "$LOWNER" ] && [ "$DOWNER" = "$OWNER" ] || die "distro owner $DOWNER, license owner $LOWNER"
   ok "distro owner = license owner = $DOWNER"
 
-  # The challenge bond is 50 TSC (DistroChallengeBondTSC), slashed bonds go to
-  # the community pool, and the upgrade grants no distro action.
+  # The challenge bond is 100 TSC (DistroChallengeBondTSC), slashed bonds go
+  # to the community pool, and the upgrade grants no distro action.
   DP=$(Q distro params | jq -c '.params.challenges')
-  echo "$DP" | jq -e '.bond.denom == "aTSC" and .bond.amount == "50000000000000000000"' > /dev/null \
-    || die "the distro challenge bond is not 50 TSC: $DP"
+  echo "$DP" | jq -e '.bond.denom == "aTSC" and .bond.amount == "100000000000000000000"' > /dev/null \
+    || die "the distro challenge bond is not 100 TSC: $DP"
   echo "$DP" | jq -e '.slashing.destination == "SLASH_DESTINATION_COMMUNITY_POOL" and ((.slashing.recipient // "") == "")' > /dev/null \
     || die "slashed challenge bonds do not go to the community pool: $DP"
   ok "distro challenges: $DP"
+  # The launch voter groups (validators and trusted operators): validator
+  # and trusted enabled, license and stakeholder disabled, at the thresholds
+  # of DistroParams.
+  VOTER_GROUPS=$(Q distro params | jq -c '.params.voting.groups')
+  WANT_GROUPS='{"license":[false,"0.667000000000000000"],"validator":[true,"0.667000000000000000"],"stakeholder":[false,"0.667000000000000000"],"trusted":[true,"1.000000000000000000"]}'
+  GOT_GROUPS=$(echo "$VOTER_GROUPS" | jq -c '{license:[(.license.enabled // false),.license.threshold],validator:[(.validator.enabled // false),.validator.threshold],stakeholder:[(.stakeholder.enabled // false),.stakeholder.threshold],trusted:[(.trusted.enabled // false),.trusted.threshold]}')
+  [ "$GOT_GROUPS" = "$WANT_GROUPS" ] || die "distro voter groups: $GOT_GROUPS, expected $WANT_GROUPS"
+  ok "distro voter groups (enabled, threshold): $GOT_GROUPS"
+  # No trusted member: the upgrade seeds none, on any chain. The members are
+  # added by MsgAddTrustedMembers on upgrade day, and the real addresses are
+  # kept out of the repository.
+  TM=$(Q distro trusted-members | jq -r '.members // [] | join(",")')
+  [ -z "$TM" ] || die "the upgrade seeded distro trusted members: $TM"
+  ok "no distro trusted member after the upgrade"
+  marker="The distro trusted voter group is enabled at 100% with no members"
+  grep -qF "$marker" "$VERIFY_LOG" || die "no \"$marker\" in $VERIFY_LOG"
+  ok "log: $(grep -m1 -F "$marker" "$VERIFY_LOG" | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-300)"
   DG=$(Q distro grants | jq -c '.grants // []')
   [ "$DG" = "[]" ] || die "the upgrade left distro grants: $DG"
   ok "no distro grant"
@@ -427,6 +444,47 @@ verify_upgrade() {
   echo "$AGENT" | grep -q "$OPERATOR" || die "voting agent record: $AGENT"
   ok "voting agent: $AGENT"
 
+  launch_day_trusted_members
+
   wait_for_height $(( $(rpc_height) + 2 )) 30 > /dev/null
   ok "still producing blocks (at $(rpc_height))"
+}
+
+# launch_day_trusted_members runs the launch-day procedure for the trusted
+# voter group on the upgraded chain, as on mainnet: the owner, without a
+# grant of its own, cannot add; the owner grants trusted.add and the grantee
+# (the operator key) adds the members by MsgAddTrustedMembers, paying a fee
+# (a zero-fee add is refused); trusted.add does not allow a removal; the
+# owner grants trusted.remove and the grantee removes one; a revoked
+# trusted.add stops working at once. The members are this rehearsal's
+# throwaway local keys (owner and operator), never real addresses.
+launch_day_trusted_members() {
+  members=$(printf '%s\n' "$OWNER" "$OPERATOR" | sort | paste -sd, -)
+  refused() {
+    label=$1; shift
+    out=$(NEW tx "$@" --keyring-backend $KEYRING --home "$HOME_DIR" --chain-id "$CHAIN_ID" --node "$NODE" -y -o json 2>&1) || true
+    r=$(result "$NEW_BIN" "$out")
+    [ "${r%%|*}" != "0" ] || die "$label went through"
+    # A chain refusal has a positive code; -1 to -3 mean the CLI never got a
+    # transaction to the chain, which proves nothing.
+    [ "${r%%|*}" -gt 0 ] 2>/dev/null || die "$label: no chain result: $r"
+    ok "$label: refused (${r%%|*}: $(echo "${r#*|}" | cut -c1-200))"
+  }
+  trusted() { Q distro trusted-members | jq -r '.members // [] | sort | join(",")'; }
+
+  refused "the owner adds trusted members without trusted.add" distro add-trusted-members "$OWNER" "$OPERATOR" --from owner $FEES
+  tx "$NEW_BIN" "the owner grants the operator trusted.add" distro grant-access "$OPERATOR" trusted.add - --from owner $FEES
+  refused "a zero-fee add" distro add-trusted-members "$OWNER" "$OPERATOR" --from operator --gas 300000
+  tx "$NEW_BIN" "the operator adds the trusted members by message" distro add-trusted-members "$OWNER" "$OPERATOR" --from operator $FEES
+  [ "$(trusted)" = "$members" ] || die "distro trusted members after the add: $(trusted), expected $members"
+  ok "distro trusted members: $(trusted)"
+  refused "the operator removes with trusted.add only" distro remove-trusted-members "$OWNER" --from operator $FEES
+  tx "$NEW_BIN" "the owner grants the operator trusted.remove" distro grant-access "$OPERATOR" trusted.remove - --from owner $FEES
+  tx "$NEW_BIN" "the operator removes the owner key from the trusted members" distro remove-trusted-members "$OWNER" --from operator $FEES
+  [ "$(trusted)" = "$OPERATOR" ] || die "distro trusted members after the removal: $(trusted), expected $OPERATOR"
+  ok "distro trusted members: $(trusted)"
+  tx "$NEW_BIN" "the owner revokes the operator's trusted.add" distro revoke-access "$OPERATOR" trusted.add --from owner $FEES
+  refused "an add after the revocation" distro add-trusted-members "$OWNER" --from operator $FEES
+  [ "$(trusted)" = "$OPERATOR" ] || die "distro trusted members changed: $(trusted)"
+  ok "distro trusted members unchanged after the refused add: $(trusted)"
 }

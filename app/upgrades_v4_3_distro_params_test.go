@@ -62,10 +62,10 @@ func TestV4_3RefusesParamsOtherThanTSCs(t *testing.T) {
 // The community-pool route as wired on TSC, on the upgraded app: the owner
 // grants the challenge actions by MsgGrantAccess after the upgrade (the
 // upgrade grants none), a challenge is filed on the first network date once
-// it opens, paying the 50 TSC bond, and a rejection that slashes all of it
-// raises the community pool by exactly 50 TSC, leaves nothing of it in the
+// it opens, paying the 100 TSC bond, and a rejection that slashes all of it
+// raises the community pool by exactly 100 TSC, leaves nothing of it in the
 // distro module account and changes no supply. An uphold returns exactly
-// 50 TSC to the challenger.
+// 100 TSC to the challenger.
 //
 // The messages go through the distro module's message server on the app's
 // own keepers rather than in signed transactions: a transaction's fee, and
@@ -87,9 +87,9 @@ func TestV4_3ChallengeBondToCommunityPool(t *testing.T) {
 	for _, a := range []sdk.AccAddress{owner, challenger, reviewer} {
 		chainApp.AccountKeeper.SetAccount(ctx, chainApp.AccountKeeper.NewAccountWithAddress(ctx, a))
 	}
-	// 120 TSC from the funded operator: two bonds and some over.
+	// 220 TSC from the funded operator: two bonds and some over.
 	require.NoError(t, chainApp.BankKeeper.SendCoins(ctx, env.operator, challenger,
-		sdk.NewCoins(sdk.NewCoin(BaseDenom, math.NewIntWithDecimal(120, 18)))))
+		sdk.NewCoins(sdk.NewCoin(BaseDenom, math.NewIntWithDecimal(220, 18)))))
 
 	applyV4_3(t, chainApp, ctx)
 	env.ctx = ctx
@@ -99,6 +99,7 @@ func TestV4_3ChallengeBondToCommunityPool(t *testing.T) {
 	require.Equal(t, owner.String(), params.Owner)
 	bond := DistroChallengeBond()
 	require.Equal(t, bond, params.Challenges.Bond)
+	require.Equal(t, "100000000000000000000", bond.Amount.String(), "the bond is 100 TSC")
 	grants, err := chainApp.DistroKeeper.Grants.Export(ctx)
 	require.NoError(t, err)
 	require.Empty(t, grants, "the upgrade grants nothing")
@@ -149,7 +150,7 @@ func TestV4_3ChallengeBondToCommunityPool(t *testing.T) {
 	_, err = ms.RejectChallenge(env.ctx, &distrotypes.MsgRejectChallenge{Signer: reviewer.String(), ChallengeId: id,
 		SlashFraction: math.LegacyOneDec(), Reason: "the tree is correct"})
 	require.NoError(t, err)
-	require.Equal(t, math.LegacyNewDecFromInt(bond.Amount), pool().Sub(poolBefore), "the community pool rises by exactly 50 TSC")
+	require.Equal(t, math.LegacyNewDecFromInt(bond.Amount), pool().Sub(poolBefore), "the community pool rises by exactly 100 TSC")
 	require.Equal(t, heldBefore, balance(maddr), "the module account keeps nothing of the bond")
 	require.Equal(t, supplyBefore, supply(), "no supply is minted or burned")
 	require.Equal(t, challengerBefore.Sub(bond.Amount), balance(challenger))
@@ -162,7 +163,7 @@ func TestV4_3ChallengeBondToCommunityPool(t *testing.T) {
 	id = file()
 	_, err = ms.UpholdChallenge(env.ctx, &distrotypes.MsgUpholdChallenge{Signer: reviewer.String(), ChallengeId: id, Reason: "double counted"})
 	require.NoError(t, err)
-	require.Equal(t, challengerBefore, balance(challenger), "the challenger has exactly the 50 TSC back")
+	require.Equal(t, challengerBefore, balance(challenger), "the challenger has exactly the 100 TSC back")
 	require.Equal(t, heldBefore, balance(maddr))
 	require.Equal(t, poolBefore, pool())
 	require.Equal(t, supplyBefore, supply())

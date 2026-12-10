@@ -186,10 +186,10 @@ func TestV4_3RefusesBadReceivingAddress(t *testing.T) {
 }
 
 // The networks' values: mainnet refuses while its first date is unset, and
-// with one set its owner is its table entry; a network with no owner in the
-// table refuses; testnet's removed module started on 2025-07-22, its owner
-// is its table entry, and its supply is above its old limit, so nothing is
-// minted.
+// with one set its owner is its table entry and it has no trusted member; a
+// network with no owner in the table refuses; testnet's removed module
+// started on 2025-07-22, its owner is its table entry, and its supply is
+// above its old limit, so nothing is minted.
 func TestV4_3NetworkValues(t *testing.T) {
 	t.Run("mainnet first date not set", func(t *testing.T) {
 		env, ctx, _ := setupV4_3(t)
@@ -203,6 +203,9 @@ func TestV4_3NetworkValues(t *testing.T) {
 		params, err := env.app.DistroKeeper.GetParams(ctx)
 		require.NoError(t, err)
 		require.Equal(t, "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl", params.Owner)
+		gs, err := env.app.DistroKeeper.ExportGenesis(ctx)
+		require.NoError(t, err)
+		require.Empty(t, gs.TrustedMembers, "no trusted member on mainnet either: they are added by message on upgrade day")
 	})
 	t.Run("owner not set", func(t *testing.T) {
 		env, ctx, _ := setupV4_3(t)

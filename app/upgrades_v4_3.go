@@ -98,12 +98,18 @@ const (
 //     every key of the distro store is deleted and the module's genesis runs
 //     with distroUpgradeGenesis, which TSC's types and limit rules must
 //     accept, or the upgrade fails. Every distro param is set: DistroParams
-//     (a challenge bond of 50 TSC, DistroChallengeBondTSC; slashed bonds to
-//     the community pool; the voter groups, which await the owner's
-//     decision) with the network's owner. No access grant and no trusted
-//     member is set: grants are given by message after the upgrade. The
-//     handler then reads the params back and refuses the upgrade unless they
-//     are exactly those, with the bond set (checkDistroParamsStored);
+//     (a challenge bond of 100 TSC, DistroChallengeBondTSC; slashed bonds to
+//     the community pool; the validator and trusted voter groups enabled and
+//     the license and stakeholder groups disabled) with the network's owner.
+//     No access grant and no trusted member is set, on any chain: grants are
+//     given by message after the upgrade, and the trusted members are added
+//     by MsgAddTrustedMembers on upgrade day. Their addresses are kept out
+//     of this repository on purpose (the owner's decision, 2026-12-09).
+//     Until they are added, the trusted group, enabled at 100% with no
+//     members, approves no root; the handler logs so. The handler then reads
+//     the params back and refuses the upgrade unless they are exactly those,
+//     with the bond set (checkDistroParamsStored), and refuses unless the
+//     stored trusted members are none (checkDistroTrustedMembersStored);
 //  8. sets the distro entry of the version map to the new module's
 //     consensus version, 1 (the removed module was at 2: the stored version
 //     goes down, and RunMigrations runs nothing for the module);
@@ -119,7 +125,9 @@ const (
 //  10. puts every active tsc.node.nano license on hold, dated by its
 //     start_date (holdNanoLicenses);
 //  11. sets the license vote weights (setDistroLicenseVoteWeights), which the
-//     distro module's license voter group reads.
+//     distro module's license voter group reads; the group is disabled at
+//     launch, and the weights are set so it can be enabled later by a params
+//     change, without another upgrade.
 //
 // The store keys are unchanged (distro keeps its key), so there are no
 // store upgrades.
@@ -179,9 +187,14 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	if err := app.checkDistroParamsStored(ctx, owner); err != nil {
 		return nil, err
 	}
+	if err := app.checkDistroTrustedMembersStored(ctx); err != nil {
+		return nil, err
+	}
 	ctx.Logger().Info("Replaced the distro module",
 		"first_date", distrotypes.DateFromDay(app.distroFirstDay), "emitted_before", emittedBefore.String(), "owner", owner,
 		"previous_version", fromVM[distrotypes.ModuleName], "version", distro.ConsensusVersion)
+	ctx.Logger().Info("The distro trusted voter group is enabled at 100% with no members: no root can be approved " +
+		"until the trusted members are added by MsgAddTrustedMembers")
 
 	// The new module's state is in place at its own version, so RunMigrations
 	// must run nothing for it. At version 1 the SDK would run nothing anyway
@@ -431,30 +444,36 @@ func (app *ChainApp) ensureDistroModuleAccount(ctx sdk.Context) error {
 
 // distroUpgradeGenesis is the genesis the v4.3 upgrade starts the distro
 // module from: DistroGenesis for the chain's first date with emittedBefore,
-// owner (distroOwner) as the module owner, and the values of
-// distroProvisional.
-func (app *ChainApp) distroUpgradeGenesis(ctx sdk.Context, emittedBefore math.Int, owner string) (*distrotypes.GenesisState, error) {
+// owner (distroOwner) as the module owner, no trusted member and no access
+// grant. The upgrade grants no distro action: the owner gives grants by
+// MsgGrantAccess after it (the owner's decision of 2026-12-09). The trusted
+// members are added by MsgAddTrustedMembers on upgrade day; their
+// addresses are deliberately kept out of this repository (the owner's
+// decision, 2026-12-09). The params, the voter groups and the challenge
+// bond among them, are DistroParams.
+func (app *ChainApp) distroUpgradeGenesis(_ sdk.Context, emittedBefore math.Int, owner string) (*distrotypes.GenesisState, error) {
 	gs := DistroGenesis(app.distroFirstDay, emittedBefore)
 	gs.Params.Owner = owner
-	if err := app.distroProvisional(ctx, gs); err != nil {
-		return nil, err
-	}
+	gs.TrustedMembers = []string{}
+	gs.Grants = nil
 	return gs, nil
 }
 
-// distroProvisional sets the values of the v4.3 distro genesis that are not
-// params, the same on every network:
-//
-//   - no trusted members;
-//   - no access grants: the upgrade grants no distro action, and the owner
-//     gives grants by MsgGrantAccess after it (the owner's decision of
-//     2026-12-09).
-//
-// The params, the voter groups (awaiting the owner's decision) and the
-// challenge bond among them, are DistroParams.
-func (app *ChainApp) distroProvisional(_ sdk.Context, gs *distrotypes.GenesisState) error {
-	gs.TrustedMembers = []string{}
-	gs.Grants = nil
+// checkDistroTrustedMembersStored reads the trusted voter group's members
+// the v4.3 upgrade stored and refuses the upgrade unless there are none: no
+// trusted address is compiled in, and the members are added by message
+// after the upgrade.
+func (app *ChainApp) checkDistroTrustedMembersStored(ctx sdk.Context) error {
+	var got []string
+	if err := app.DistroKeeper.TrustedMembers.Walk(ctx, nil, func(m string) (bool, error) {
+		got = append(got, m)
+		return false, nil
+	}); err != nil {
+		return fmt.Errorf("read the stored distro trusted members: %w", err)
+	}
+	if len(got) != 0 {
+		return fmt.Errorf("the stored distro trusted members are %v, want none: they are added by message after the upgrade", got)
+	}
 	return nil
 }
 
@@ -498,9 +517,12 @@ const (
 )
 
 // setDistroLicenseVoteWeights sets TSC's license vote weights through the
-// license keeper, which checks that each weighted license type exists and
-// recomputes every holder's weight and the capped total from the license
-// counts. A chain missing one of the types is not the network the weights
+// license keeper. The license voter group is disabled at launch
+// (DistroParams), so no tally reads them yet; they are set anyway so the
+// owner can enable the group later by a params change, without another
+// upgrade to build the weights. The keeper checks that each weighted
+// license type exists and recomputes every holder's weight and the capped
+// total from the license counts. A chain missing one of the types is not the network the weights
 // were written for, and skipping it would leave that type's holders without
 // a vote, so the upgrade fails instead.
 func (app *ChainApp) setDistroLicenseVoteWeights(ctx sdk.Context) error {

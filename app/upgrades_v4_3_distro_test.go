@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"testing"
@@ -43,6 +44,23 @@ func useDistroLocalFirstDate(t *testing.T, date string) {
 	prev := DistroLocalFirstDate
 	t.Cleanup(func() { DistroLocalFirstDate = prev })
 	DistroLocalFirstDate = date
+}
+
+// v4_3Addr is a made-up account address for label, as a tsc1 string.
+func v4_3Addr(label string) string {
+	h := sha256.Sum256([]byte("v4.3 test/" + label))
+	return sdk.AccAddress(h[:20]).String()
+}
+
+// v4_3TrustedMembers is two made-up trusted members, throwaway addresses no
+// test signs with, that tests add by MsgAddTrustedMembers after the upgrade
+// (addTrustedMembersByGrant or addTrustedMembersByAuthority). A function, as the address prefix is set
+// after package variables are.
+func v4_3TrustedMembers() []string {
+	return []string{
+		sdk.AccAddress([]byte("v4.3 trusted member 1")).String(),
+		sdk.AccAddress([]byte("v4.3 trusted member 2")).String(),
+	}
 }
 
 // removedDistroParams is the removed distro module's params as mainnet holds
@@ -195,7 +213,7 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	want := DistroParams()
 	want.Owner = licenseParams.Owner
 	require.Equal(t, want, params)
-	require.Equal(t, "50000000000000000000aTSC", params.Challenges.Bond.String(), "the challenge bond is 50 TSC")
+	require.Equal(t, "100000000000000000000aTSC", params.Challenges.Bond.String(), "the challenge bond is 100 TSC")
 	require.Equal(t, distrotypes.SlashDestination_SLASH_DESTINATION_COMMUNITY_POOL, params.Challenges.Slashing.Destination)
 	// The upgrade grants no distro action: grants are given by message
 	// after it.
@@ -205,7 +223,7 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	exported, err := chainApp.DistroKeeper.ExportGenesis(ctx)
 	require.NoError(t, err)
 	require.Empty(t, exported.Grants)
-	require.Empty(t, exported.TrustedMembers)
+	require.Empty(t, exported.TrustedMembers, "no trusted member: they are added by message after the upgrade")
 	require.Equal(t, 24*time.Hour, params.Approval.VotingPeriod)
 	require.Equal(t, 48*time.Hour, params.Finalization.ChallengePeriod)
 	require.Equal(t, uint32(5), params.Voting.Agents.MaxVotesPerRound)

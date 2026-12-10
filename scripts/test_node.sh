@@ -227,9 +227,16 @@ from_scratch () {
   # holds only tsc_87878-1 and tsc_8878788-4) starts its types on the day of
   # its genesis time, which init writes at the same moment, so the two agree.
   # If you change genesis_time to another UTC day, change the algorithm
-  # version's effective_day with it, or InitChain refuses the genesis. Only
-  # the owner is set here.
+  # version's effective_day with it, or InitChain refuses the genesis. The
+  # owner and the trusted voter group are set here: the trusted group is
+  # enabled (with the validators, the launch groups), and with no members
+  # no date could be approved. KEY3, a throwaway local test key, is the one
+  # member. Real trusted addresses never go in this repository: on mainnet
+  # and testnet the members are added by MsgAddTrustedMembers after the
+  # upgrade. The owner can grant trusted.add and trusted.remove to change the
+  # members by message.
   update_test_genesis `printf '.app_state["distro"]["params"]["owner"]="%s"' $KEY3_ADDR`
+  update_test_genesis `printf '.app_state["distro"]["trusted_members"]=["%s"]' $KEY3_ADDR`
   # The catalog. All four seeds below move together and are guarded as a unit:
   # x/license validates grant scopes at genesis against the license type
   # registry, so seeding a grant scoped to "tsc.node.trust" while license_types
