@@ -27,9 +27,13 @@ import (
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 
 	"github.com/cosmos/cosmos-sdk/client/flags"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/query"
+	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
+
+	"github.com/TrustedSmartChain/tsc/v4/app/hooks"
 
 	distrokeeper "github.com/nodelabs-sdk/nodelabs/x/distro/keeper"
 	"github.com/nodelabs-sdk/nodelabs/x/distro/testutil/votetest"
@@ -266,23 +270,122 @@ func sizeCounts(t *testing.T, shape string, scale float64) []int {
 	return nil
 }
 
-// seedSizeDelegators makes mainnet's delegators, scaled: 1,272 x scale, 98%
-// of them license holders (the first ones), each delegating 1 TSC to the
-// env's validator. The env has one validator, so each delegator has one
-// delegation (mainnet: 5.5 on average, at most 15): the stakeholder group's
-// per-voter walk of the voter's delegations is shorter here than on
-// mainnet.
+// sizeDelegationShape is mainnet's spread of delegations per delegator on
+// 2026-12-09 (1,272 delegators, 6,967 delegations: 5.5 on average, at most
+// 15), as scripts/gen_size_genesis_v4_3.py holds it.
+const sizeDelegationShape = "1x286 2x171 3x117 4x99 5x94 6x69 7x56 8x52 9x48 10x40 11x40 12x45 13x91 14x55 15x9"
+
+// sizeDelegationCounts is want delegation counts evenly spaced over
+// mainnet's spread, largest first, as the generator samples them.
+func sizeDelegationCounts(want int) []int {
+	var all []int
+	for _, tok := range strings.Fields(sizeDelegationShape) {
+		c, k, _ := strings.Cut(tok, "x")
+		n, _ := strconv.Atoi(c)
+		times, _ := strconv.Atoi(k)
+		for i := 0; i < times; i++ {
+			all = append(all, n)
+		}
+	}
+	// Sorted largest first, as the shape is written smallest first.
+	for i, j := 0, len(all)-1; i < j; i, j = i+1, j-1 {
+		all[i], all[j] = all[j], all[i]
+	}
+	out := make([]int, want)
+	for i := range out {
+		out[i] = all[(i*len(all)/want)%len(all)]
+	}
+	return out
+}
+
+// ensureSizeValidators creates bonded validators until there are n (each
+// with 1,000 of the bond denom self-bonded, above the chain's 500 minimum
+// self-delegation) and runs a block to bond them.
+func ensureSizeValidators(t *testing.T, env *gaslessEnv, n int) {
+	t.Helper()
+	chainApp := env.app
+	vals, err := chainApp.StakingKeeper.GetBondedValidatorsByPower(env.ctx)
+	require.NoError(t, err)
+	if len(vals) >= n {
+		return
+	}
+	bondDenom, err := chainApp.StakingKeeper.BondDenom(env.ctx)
+	require.NoError(t, err)
+	sms := stakingkeeper.NewMsgServerImpl(chainApp.StakingKeeper)
+	self := sdkmath.NewIntWithDecimal(1000, 18)
+	for i := len(vals); i < n; i++ {
+		op := sizeAddr(fmt.Sprintf("validator/%d", i))
+		coins := sdk.NewCoins(sdk.NewCoin(bondDenom, self))
+		require.NoError(t, chainApp.BankKeeper.MintCoins(env.ctx, distrotypes.ModuleName, coins))
+		require.NoError(t, chainApp.BankKeeper.SendCoinsFromModuleToAccount(env.ctx, distrotypes.ModuleName, op, coins))
+		seed := sha256.Sum256([]byte(fmt.Sprintf("size-test/validator-key/%d", i)))
+		msg, err := stakingtypes.NewMsgCreateValidator(sdk.ValAddress(op).String(), ed25519.GenPrivKeyFromSecret(seed[:]).PubKey(),
+			sdk.NewCoin(bondDenom, self), stakingtypes.NewDescription(fmt.Sprintf("size %d", i), "", "", "", ""),
+			stakingtypes.NewCommissionRates(sdkmath.LegacyNewDecWithPrec(1, 1), sdkmath.LegacyNewDecWithPrec(2, 1), sdkmath.LegacyNewDecWithPrec(1, 2)),
+			hooks.MinSelfDelegation)
+		require.NoError(t, err)
+		_, err = sms.CreateValidator(env.ctx, msg)
+		require.NoError(t, err, "validator %d", i)
+	}
+	env.nextBlock(time.Second)
+	vals, err = chainApp.StakingKeeper.GetBondedValidatorsByPower(env.ctx)
+	require.NoError(t, err)
+	require.Len(t, vals, n, "bonded validators")
+}
+
+// seedSizeDelegators makes the delegators the stakeholder group reads:
+//   - SIZE_VALIDATORS (default 1, the env's own validator): bonded
+//     validators to delegate to; ensureSizeValidators adds the rest;
+//   - SIZE_DELEGATORS: "mainnet" (default) is mainnet's 1,272 x scale, 98%
+//     of them license holders (the first ones); "all" makes every license
+//     holder a delegator;
+//   - SIZE_DELEGATIONS: "mainnet" (default) gives the delegators mainnet's
+//     spread of delegation counts (1 to 15, 5.5 on average); "max" gives
+//     each the most there are validators for. Either is capped at
+//     SIZE_VALIDATORS, so with the default one validator each delegator
+//     has one delegation, as before.
+//
+// Each delegation is 1 of the bond denom, to validators in turn. The state
+// is committed every 1,000 delegations.
 func seedSizeDelegators(t *testing.T, env *gaslessEnv, holders []string, scale float64) {
 	t.Helper()
 	chainApp := env.app
+	nVals := 1
+	if v := os.Getenv("SIZE_VALIDATORS"); v != "" {
+		var err error
+		nVals, err = strconv.Atoi(v)
+		require.NoError(t, err)
+	}
+	ensureSizeValidators(t, env, nVals)
 	n := int(1272*scale + 0.5)
 	inHolders := int(float64(n)*0.98 + 0.5)
+	switch os.Getenv("SIZE_DELEGATORS") {
+	case "", "mainnet":
+	case "all":
+		n, inHolders = len(holders), len(holders)
+	default:
+		t.Fatalf("SIZE_DELEGATORS %q", os.Getenv("SIZE_DELEGATORS"))
+	}
+	var counts []int
+	switch os.Getenv("SIZE_DELEGATIONS") {
+	case "", "mainnet":
+		counts = sizeDelegationCounts(n)
+	case "max":
+		counts = make([]int, n)
+		for i := range counts {
+			counts[i] = nVals
+		}
+	default:
+		t.Fatalf("SIZE_DELEGATIONS %q", os.Getenv("SIZE_DELEGATIONS"))
+	}
 	vals, err := chainApp.StakingKeeper.GetBondedValidatorsByPower(env.ctx)
 	require.NoError(t, err)
 	amt := sdkmath.NewIntWithDecimal(1, 18)
 	// The test env's bond denom, which is not aTSC.
 	bondDenom, err := chainApp.StakingKeeper.BondDenom(env.ctx)
 	require.NoError(t, err)
+	start := time.Now()
+	delegations, maxCount := 0, 0
 	for i := 0; i < n; i++ {
 		var del sdk.AccAddress
 		if i < inHolders && i < len(holders) {
@@ -290,13 +393,36 @@ func seedSizeDelegators(t *testing.T, env *gaslessEnv, holders []string, scale f
 		} else {
 			del = sizeAddr(fmt.Sprintf("delegator/%d", i))
 		}
-		coins := sdk.NewCoins(sdk.NewCoin(bondDenom, amt))
+		c := min(counts[i], len(vals))
+		maxCount = max(maxCount, c)
+		coins := sdk.NewCoins(sdk.NewCoin(bondDenom, amt.MulRaw(int64(c))))
 		require.NoError(t, chainApp.BankKeeper.MintCoins(env.ctx, distrotypes.ModuleName, coins))
 		require.NoError(t, chainApp.BankKeeper.SendCoinsFromModuleToAccount(env.ctx, distrotypes.ModuleName, del, coins))
-		_, err := chainApp.StakingKeeper.Delegate(env.ctx, del, amt, stakingtypes.Unbonded, vals[0], true)
-		require.NoError(t, err)
+		for j := 0; j < c; j++ {
+			v, err := chainApp.StakingKeeper.GetValidator(env.ctx, mustValAddr(t, vals[(i+j)%len(vals)].GetOperator()))
+			require.NoError(t, err)
+			_, err = chainApp.StakingKeeper.Delegate(env.ctx, del, amt, stakingtypes.Unbonded, v, true)
+			require.NoError(t, err)
+			delegations++
+			if delegations%1000 == 0 {
+				env.nextBlock(time.Second)
+			}
+			if delegations%100_000 == 0 {
+				t.Logf("size: %d delegations seeded (%d delegators) in %v, heap %d MiB",
+					delegations, i+1, time.Since(start).Round(time.Second), heapMiB())
+			}
+		}
 	}
-	t.Logf("size: %d delegators (%d of them license holders) delegate to the validator", n, inHolders)
+	env.nextBlock(time.Second)
+	t.Logf("size: %d delegators (%d of them license holders), %d delegations (%.2f a delegator, at most %d) over %d validator(s), seeded in %v, heap %d MiB",
+		n, min(inHolders, len(holders)), delegations, float64(delegations)/float64(n), maxCount, len(vals), time.Since(start).Round(time.Second), heapMiB())
+}
+
+func mustValAddr(t *testing.T, s string) sdk.ValAddress {
+	t.Helper()
+	v, err := sdk.ValAddressFromBech32(s)
+	require.NoError(t, err)
+	return v
 }
 
 func sizeAddr(label string) sdk.AccAddress {
@@ -518,8 +644,15 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 
 	// The voter groups: DistroParams' (the launch groups, validator and
 	// trusted) unless SIZE_GROUPS asks for a what-if: "license" enables the
-	// license group too, "stakeholder" the stakeholder group too, with
-	// mainnet's delegators (scaled) delegating to the validator.
+	// license group too, "stakeholder" the stakeholder group too, and "all"
+	// both (every group on), the last two with the delegators of
+	// seedSizeDelegators. SIZE_VALIDATORS adds bonded validators whatever
+	// the groups, so every group setting can be compared at one size.
+	if v := os.Getenv("SIZE_VALIDATORS"); v != "" {
+		n, err := strconv.Atoi(v)
+		require.NoError(t, err)
+		ensureSizeValidators(t, env, n)
+	}
 	params, err := chainApp.DistroKeeper.GetParams(env.ctx)
 	require.NoError(t, err)
 	groups := os.Getenv("SIZE_GROUPS")
@@ -529,6 +662,10 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 	case "license":
 		params.Voting.Groups.License.Enabled = true
 	case "stakeholder":
+		params.Voting.Groups.Stakeholder.Enabled = true
+		seedSizeDelegators(t, env, holders, scale)
+	case "all":
+		params.Voting.Groups.License.Enabled = true
 		params.Voting.Groups.Stakeholder.Enabled = true
 		seedSizeDelegators(t, env, holders, scale)
 	default:
@@ -652,6 +789,22 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 			continue
 		}
 		outcome = append(outcome, fmt.Sprintf("%s %s, %d votes counted, %d skipped", typ, d.Status, rec.VotesCounted, rec.VotesSkipped))
+		// Each enabled group's threshold and eligible total, and the
+		// root's share of it.
+		g := rec.Groups
+		var root distrotypes.RootTally
+		require.NoError(t, chainApp.DistroKeeper.RootTallies.Walk(env.ctx,
+			collections.NewSuperPrefixedQuadRange3[string, uint32, uint32, []byte](typ, firstDay, d.Round),
+			func(_ collections.Quad[string, uint32, uint32, []byte], r distrotypes.RootTally) (bool, error) {
+				root = r
+				return true, nil
+			}))
+		t.Logf("size %s x%g, groups %s, %s: license %v@%s weight %s of %s; validator %v@%s power %s of %s; stakeholder %v@%s stake %s of %s; trusted %v@%s %d of %d",
+			shape, scale, groups, typ,
+			g.LicenseGroup.Enabled, g.LicenseGroup.Threshold, root.LicenseWeight, rec.EligibleLicenseWeight,
+			g.ValidatorGroup.Enabled, g.ValidatorGroup.Threshold, root.ValidatorPower, rec.EligibleValidatorPower,
+			g.StakeholderGroup.Enabled, g.StakeholderGroup.Threshold, root.Stake, rec.EligibleStake,
+			g.TrustedGroup.Enabled, g.TrustedGroup.Threshold, root.TrustedVotes, rec.TrustedMemberCount)
 		if os.Getenv("SIZE_EXPECT_APPROVED") == "true" {
 			require.Equal(t, distrotypes.StatusApproved, d.Status, typ)
 		}
