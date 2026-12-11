@@ -14,17 +14,22 @@ import (
 // not its network's (distroOldStartDay).
 const DistroOriginDay uint32 = 20176
 
-// DistroCycleDays is the length of one emission cycle, 1,461 days (four
-// years). The removed module's months_in_halving_period held 48.
-const DistroCycleDays uint32 = 1461
+// DistroCycleYears is the length of one emission cycle in calendar years:
+// four, from March 29 (TSC design decision D-3). A cycle has 1,461 days
+// with a leap day and 1,460 without; the first of 1,460 days is 2097-03-29
+// to 2101-03-28, since 2100 is not a leap year. The removed module's
+// months_in_halving_period held 48.
+const DistroCycleYears uint32 = 4
 
-// distroSchedule is TSC's emission schedule: 10,500,000 TSC over each
-// 1,461-day cycle from DistroOriginDay, halving each cycle, in aTSC (18
-// decimals).
+// distroSchedule is TSC's emission schedule: 10,500,000 TSC over the first
+// four-calendar-year cycle from DistroOriginDay, halving each cycle, each
+// cycle's amount divided by its own number of days (D-3), in aTSC (18
+// decimals). Through 2029-03-28 (cycle 1, 1,461 days) the daily amount is
+// the same as a fixed 1,461-day cycle's: 7,186.85831622 TSC at precision 8.
 var distroSchedule = limits.Schedule{
 	OriginDay:        DistroOriginDay,
 	CycleAmount:      math.NewIntWithDecimal(10_500_000, 18),
-	CycleDays:        DistroCycleDays,
+	CycleYears:       DistroCycleYears,
 	DecayNumerator:   1,
 	DecayDenominator: 2,
 }

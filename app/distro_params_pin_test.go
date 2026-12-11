@@ -41,10 +41,13 @@ func TestDistroParamsPin(t *testing.T) {
 		Voting: distrotypes.VotingParams{
 			Agents: distrotypes.VotingAgentParams{MaxPerOperator: 5, MaxChangesPerDay: 10, MaxVotesPerRound: 5},
 			Groups: distrotypes.VoterGroups{
-				License:     distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyMustNewDecFromStr("0.667")},
-				Validator:   distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.667")},
-				Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyMustNewDecFromStr("0.667")},
-				Trusted:     distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("1")},
+				// TSC design decisions D-10, D-11 and D-12, confirmed by the
+				// owner on 2026-12-11; a disabled group's threshold is 0
+				// (the module's D-156).
+				License:     distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
+				Validator:   distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
+				Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
+				Trusted:     distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.75")},
 			},
 		},
 	}
@@ -70,8 +73,8 @@ func TestDistroConfigPin(t *testing.T) {
 		RewardDenom: "aTSC",
 		Approval:    distrotypes.ApprovalConfig{VotingPeriodTolerance: 10 * time.Minute, Lockstep: false},
 		Extensions: distrotypes.ExtensionsConfig{
-			Challenge: distrotypes.ExtensionRange{Min: 6 * time.Hour, Max: 720 * time.Hour},
-			Resume:    distrotypes.ExtensionRange{Min: 6 * time.Hour, Max: 720 * time.Hour},
+			Challenge: distrotypes.ExtensionRange{Min: 6 * time.Hour, Max: 168 * time.Hour},
+			Resume:    distrotypes.ExtensionRange{Min: 6 * time.Hour, Max: 168 * time.Hour},
 		},
 		Limits: distrotypes.LimitsConfig{
 			MaxEvidenceSummaryBytes:  1024,
@@ -79,11 +82,11 @@ func TestDistroConfigPin(t *testing.T) {
 			MaxReasonBytes:           512,
 			MaxImplementationIdBytes: 32,
 			MaxUriBytes:              256,
-			MaxProofDepth:            40,
-			MaxClaimsPerMsg:          50,
+			MaxProofDepth:            32,
+			MaxClaimsPerMsg:          100,
 			MaxWalletsPerHoldMsg:     100,
 		},
-		Performance: distrotypes.PerformanceConfig{MaxFinalizationsPerBlock: 100, MaxPrunePerBlock: 500},
+		Performance: distrotypes.PerformanceConfig{MaxFinalizationsPerBlock: 1, MaxPrunePerBlock: 500},
 	}
 	require.Equal(t, want, DistroConfig())
 	require.NoError(t, DistroConfig().Validate())
@@ -96,10 +99,12 @@ func TestDistroConfigPin(t *testing.T) {
 // with its reason.
 var (
 	distroParamsZeroOnPurpose = map[string]string{
-		"Owner":                             "differs by network; the v4.3 upgrade sets it (distroOwner)",
-		"Challenges.Slashing.Recipient":     "the community pool destination takes no recipient",
-		"Voting.Groups.License.Enabled":     "disabled at launch (the owner's decision of 2026-12-09); the vote weights are set so it can be enabled later",
-		"Voting.Groups.Stakeholder.Enabled": "disabled at launch (the owner's decision of 2026-12-09)",
+		"Owner":                               "differs by network; the v4.3 upgrade sets it (distroOwner)",
+		"Challenges.Slashing.Recipient":       "the community pool destination takes no recipient",
+		"Voting.Groups.License.Enabled":       "disabled at launch (TSC design decision D-10); the vote weights are set so it can be enabled later",
+		"Voting.Groups.License.Threshold":     "a disabled group's threshold is 0 (the module's D-156)",
+		"Voting.Groups.Stakeholder.Enabled":   "disabled at launch (TSC design decision D-10)",
+		"Voting.Groups.Stakeholder.Threshold": "a disabled group's threshold is 0 (the module's D-156)",
 	}
 	distroConfigZeroOnPurpose = map[string]string{
 		"Approval.Lockstep": "lockstep is deferred in the module and must be false",

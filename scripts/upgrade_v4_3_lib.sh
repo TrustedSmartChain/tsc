@@ -75,13 +75,12 @@ dates_and_binaries() {
       DISTRO_LOCAL_SNAPSHOT_HEIGHTS="$BACKFILL_HEIGHTS" DISTRO_LOCAL_PARAMS="${DISTRO_LOCAL_PARAMS:-}"
     cp "$REPO_ROOT/build/tscd" "$NEW_BIN"
   fi
-  # The first date compiled in: tscd init writes it as algorithm version 1's
-  # effective day for a chain not in the table.
-  "$NEW_BIN" init probe --chain-id "$CHAIN_ID" --home "$RUN_DIR/probe" > /dev/null 2>&1
-  COMPILED_DAY=$(jq -r '.app_state.distro.algorithm_versions[0].effective_day' "$RUN_DIR/probe/config/genesis.json")
-  [ "$COMPILED_DAY" = "$FIRST_DAY" ] || \
-    die "the new binary's distro first day is $COMPILED_DAY ($(day_to_date "$COMPILED_DAY" 2>/dev/null || true)), expected $FIRST_DAY ($FIRST_DATE): build it with DISTRO_LOCAL_FIRST_DATE=$FIRST_DATE"
-  ok "new binary $NEW_BIN: version $("$NEW_BIN" version 2>&1 | head -1), distro first date $FIRST_DATE"
+  # The binary does not show its first date before the upgrade: algorithm
+  # version 1 is in effect from 2025-03-29 on every chain, so `tscd init` no
+  # longer writes it, and -trimpath drops the link flags from the build
+  # settings. The checks after the upgrade read it from the distribution
+  # types' start_day, and fail on a binary built for another date.
+  ok "new binary $NEW_BIN: version $("$NEW_BIN" version 2>&1 | head -1), built for distro first date $FIRST_DATE (checked after the upgrade)"
 
   # The wrongly dated binary: its first date is the day before the upgrade
   # day, with no snapshot height, which the handler must refuse.
@@ -95,10 +94,7 @@ dates_and_binaries() {
       make -C "$REPO_ROOT" build DISTRO_LOCAL_FIRST_DATE="$WRONG_DATE" DISTRO_LOCAL_SNAPSHOT_HEIGHTS= DISTRO_LOCAL_PARAMS=
       cp "$REPO_ROOT/build/tscd" "$WRONG_BIN"
     fi
-    "$WRONG_BIN" init probe --chain-id "$CHAIN_ID" --home "$RUN_DIR/probe-wrong" > /dev/null 2>&1
-    WRONG_DAY=$(jq -r '.app_state.distro.algorithm_versions[0].effective_day' "$RUN_DIR/probe-wrong/config/genesis.json")
-    [ "$WRONG_DAY" = "$WRONG_DAY_WANT" ] || die "the wrongly dated binary's first day is $WRONG_DAY, expected the day before the upgrade day, $WRONG_DAY_WANT"
-    ok "wrongly dated binary $WRONG_BIN: distro first date $WRONG_DATE (the day before the upgrade day)"
+    ok "wrongly dated binary $WRONG_BIN: distro first date $WRONG_DATE (the day before the upgrade day; its refusal names the date)"
   fi
   [ $(( $(date -u +%s) / 86400 )) -eq $UPGRADE_DAY ] || die "the UTC day changed during the build; run again"
 }
@@ -294,11 +290,13 @@ verify_upgrade() {
   ok "the upgrade block ($(block_time "$UPGRADE_HEIGHT")) is on $UPGRADE_DATE; the first date is $FIRST_DATE (offset $FIRST_DAY_OFFSET day(s))"
 
   VERSIONS=$(Q upgrade module-versions)
-  for mv in distro:1 network:3 license:4; do
+  # distro is the nodelabs module's version 1 reported as 3
+  # (distroConsensusVersionOffset), above the removed module's 2.
+  for mv in distro:3 network:3 license:4; do
     got=$(echo "$VERSIONS" | jq -r ".module_versions[] | select(.name==\"${mv%%:*}\") | .version")
     [ "$got" = "${mv#*:}" ] || die "module version of ${mv%%:*} is $got, expected ${mv#*:}"
   done
-  ok "module versions: distro 1, network 3, license 4"
+  ok "module versions: distro 3, network 3, license 4"
 
   OLD_ROUTE=$(curl -s "http://127.0.0.1:$REST/tsc/distro/v1/params")
   echo "$OLD_ROUTE" | jq -e '.code == 12' > /dev/null || die "the old route /tsc/distro/v1/params answered: $OLD_ROUTE"
@@ -369,7 +367,9 @@ verify_upgrade() {
     ok "limits $typ $FIRST_DATE: allocation $(echo "$L" | jq -r '.allocation')"
   done
   AV=$(Q distro algorithm-versions | jq -c '.algorithm_versions')
-  [ "$(echo "$AV" | jq -r '.[0].effective_day')" = "$FIRST_DAY" ] || die "algorithm versions: $AV"
+  # Version 1 is in effect from 2025-03-29 (day 20176), the old schedule's
+  # origin, whatever the first date.
+  [ "$(echo "$AV" | jq -r '.[0].effective_day')" = "20176" ] || die "algorithm versions: $AV"
   ok "algorithm versions: $AV"
 
   VS=$(Q license vote-settings | jq -c '.vote_settings')
@@ -417,7 +417,7 @@ verify_upgrade() {
   # and trusted enabled, license and stakeholder disabled, at the thresholds
   # of DistroParams.
   VOTER_GROUPS=$(Q distro params | jq -c '.params.voting.groups')
-  WANT_GROUPS='{"license":[false,"0.667000000000000000"],"validator":[true,"0.667000000000000000"],"stakeholder":[false,"0.667000000000000000"],"trusted":[true,"1.000000000000000000"]}'
+  WANT_GROUPS='{"license":[false,"0.000000000000000000"],"validator":[true,"0.510000000000000000"],"stakeholder":[false,"0.000000000000000000"],"trusted":[true,"0.750000000000000000"]}'
   GOT_GROUPS=$(echo "$VOTER_GROUPS" | jq -c '{license:[(.license.enabled // false),.license.threshold],validator:[(.validator.enabled // false),.validator.threshold],stakeholder:[(.stakeholder.enabled // false),.stakeholder.threshold],trusted:[(.trusted.enabled // false),.trusted.threshold]}')
   [ "$GOT_GROUPS" = "$WANT_GROUPS" ] || die "distro voter groups: $GOT_GROUPS, expected $WANT_GROUPS"
   ok "distro voter groups (enabled, threshold): $GOT_GROUPS"
@@ -427,7 +427,7 @@ verify_upgrade() {
   TM=$(Q distro trusted-members | jq -r '.members // [] | join(",")')
   [ -z "$TM" ] || die "the upgrade seeded distro trusted members: $TM"
   ok "no distro trusted member after the upgrade"
-  marker="The distro trusted voter group is enabled at 100% with no members"
+  marker="The distro trusted voter group is enabled with no members"
   grep -qF "$marker" "$VERIFY_LOG" || die "no \"$marker\" in $VERIFY_LOG"
   ok "log: $(grep -m1 -F "$marker" "$VERIFY_LOG" | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-300)"
   DG=$(Q distro grants | jq -c '.grants // []')

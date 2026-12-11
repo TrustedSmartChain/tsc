@@ -843,7 +843,9 @@ func NewChainApp(
 
 	/****  Module Options ****/
 
-	distroModule := distro.NewAppModule(appCodec, app.DistroKeeper)
+	// The distro module reports version 3 (distroConsensusVersionOffset), in
+	// the module manager and the basic manager alike.
+	distroModule := distro.NewAppModule(appCodec, app.DistroKeeper).WithConsensusVersionOffset(distroConsensusVersionOffset)
 
 	// NOTE: Any module instantiated in the module manager that is later modified
 	// must be passed by reference here.
@@ -901,7 +903,7 @@ func NewChainApp(
 			// TSC's distro genesis, so `tscd init` writes one this app
 			// accepts, and genesis validation without the types for an app
 			// that does not know its chain.
-			distrotypes.ModuleName: distroModuleBasic{AppModule: distroModule, firstDay: app.distroFirstDay, checkTypes: app.distroChainKnown},
+			distrotypes.ModuleName: distroModuleBasic{AppModule: distroModule, checkTypes: app.distroChainKnown},
 		},
 	)
 	app.BasicModuleManager.RegisterLegacyAminoCodec(legacyAmino)

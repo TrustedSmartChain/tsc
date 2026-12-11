@@ -12,7 +12,6 @@ import (
 	"github.com/cosmos/cosmos-sdk/types/module"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 
-	distro "github.com/nodelabs-sdk/nodelabs/x/distro"
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 	licensetypes "github.com/nodelabs-sdk/nodelabs/x/license/types"
 
@@ -78,7 +77,7 @@ const (
 //     only key it wrote) and refuses a chain they were not written for: a
 //     distribution_start_date other than the network's (distroOldStartDay:
 //     2025-03-29 on mainnet and local chains, 2025-07-22 on testnet), a
-//     months_in_halving_period other than 48 (DistroCycleDays) or a denom
+//     months_in_halving_period other than 48 (DistroCycleYears) or a denom
 //     other than DistroRewardDenom;
 //  2. checks the chain's distro first date (checkDistroFirstDay): for a
 //     network in distroNetworks, set and the upgrade day or later. A chain
@@ -112,22 +111,24 @@ const (
 //     its first tally time set from the voting period in force. Every
 //     distro param is set: DistroParams (a challenge bond of 100 TSC,
 //     DistroChallengeBondTSC; slashed bonds to the community pool; the
-//     validator and trusted voter groups enabled and the license and
-//     stakeholder groups disabled), with step 2's timing overrides on a
+//     validator group enabled at 51% and the trusted group at 75%, the
+//     license and stakeholder groups disabled at 0; algorithm version 1 in
+//     effect from 2025-03-29), with step 2's timing overrides on a
 //     chain not in the table, and the network's owner.
 //     No access grant and no trusted member is set, on any chain: grants are
 //     given by message after the upgrade, and the trusted members are added
 //     by MsgAddTrustedMembers on upgrade day. Their addresses are kept out
 //     of this repository on purpose (the owner's decision, 2026-12-09).
-//     Until they are added, the trusted group, enabled at 100% with no
-//     members, approves no root; the handler logs so. The handler then reads
+//     Until they are added, the trusted group, enabled with no members,
+//     approves no root; the handler logs so. The handler then reads
 //     the params back and refuses the upgrade unless they are exactly those,
 //     overrides included, with the bond set (checkDistroParamsStored), and
 //     refuses unless the
 //     stored trusted members are none (checkDistroTrustedMembersStored);
-//  8. sets the distro entry of the version map to the new module's
-//     consensus version, 1 (the removed module was at 2: the stored version
-//     goes down, and RunMigrations runs nothing for the module);
+//  8. sets the distro entry of the version map to the version the app's
+//     distro module reports, 3 (distroConsensusVersionOffset; the removed
+//     module was at 2, so the stored version goes up), so RunMigrations
+//     runs nothing for the module;
 //  9. runs the module migrations: x/network 2 -> 3 rewrites its settings
 //     without max_gasless_gas, max_gasless_msgs and max_gasless_tx_bytes
 //     (fields 8 to 10), the limits on a zero-fee tx now being the
@@ -213,9 +214,10 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	if err := app.checkDistroTrustedMembersStored(ctx); err != nil {
 		return nil, err
 	}
+	distroVersion := app.ModuleManager.GetVersionMap()[distrotypes.ModuleName]
 	ctx.Logger().Info("Replaced the distro module",
 		"first_date", distrotypes.DateFromDay(app.distroFirstDay), "emitted_before", emittedBefore.String(), "owner", owner,
-		"previous_version", fromVM[distrotypes.ModuleName], "version", distro.ConsensusVersion)
+		"previous_version", fromVM[distrotypes.ModuleName], "version", distroVersion)
 	if len(local.snapshots) > 0 {
 		ctx.Logger().Info("Recorded the snapshots of the distro dates before the upgrade day; this block opens them for voting",
 			"from", distrotypes.DateFromDay(local.snapshots[0].Day), "through", distrotypes.DateFromDay(local.snapshots[len(local.snapshots)-1].Day),
@@ -224,16 +226,19 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	if len(local.params) > 0 {
 		ctx.Logger().Info("Set the distro params with this build's timing overrides", "overrides", local.params.String())
 	}
-	ctx.Logger().Info("The distro trusted voter group is enabled at 100% with no members: no root can be approved " +
-		"until the trusted members are added by MsgAddTrustedMembers")
+	ctx.Logger().Info("The distro trusted voter group is enabled with no members: no root can be approved "+
+		"until the trusted members are added by MsgAddTrustedMembers",
+		"trusted_threshold", gs.Params.Voting.Groups.Trusted.Threshold.String(),
+		"validator_threshold", gs.Params.Voting.Groups.Validator.Threshold.String())
 
-	// The new module's state is in place at its own version, so RunMigrations
-	// must run nothing for it. At version 1 the SDK would run nothing anyway
-	// (it skips a module whose target version is 1 or less, and writes the
-	// target version itself); the line makes the handler right if the module
-	// is at a version above 1 when this binary is built, where RunMigrations
-	// would otherwise look for migrations from the removed module's version 2.
-	fromVM[distrotypes.ModuleName] = distro.ConsensusVersion
+	// The new module's state is in place at the version the app's module
+	// reports, 3 (distroConsensusVersionOffset), so RunMigrations must run
+	// nothing for it. This line is load-bearing: with a target above 1 and
+	// another stored version (the removed module's 2), the SDK's
+	// runModuleMigrations looks for registered migrations from 2 and fails
+	// the upgrade with "no migrations found" when there are none. With from
+	// equal to the target it runs nothing and stores the target.
+	fromVM[distrotypes.ModuleName] = distroVersion
 
 	vm, err := app.ModuleManager.RunMigrations(ctx, app.Configurator(), fromVM)
 	if err != nil {
@@ -274,7 +279,7 @@ func (app *ChainApp) readRemovedDistroParams(ctx sdk.Context) (legacydistro.Para
 
 // removedDistroMonthsInHalvingPeriod is the halving period, in months, of
 // the schedule DistroLimitRules continues: 48 months, which the new rules
-// write as cycles of DistroCycleDays (1,461) days.
+// write as cycles of DistroCycleYears (4) calendar years.
 const removedDistroMonthsInHalvingPeriod = 48
 
 // checkRemovedDistroParams refuses a chain whose removed distro module ran
@@ -293,8 +298,8 @@ func checkRemovedDistroParams(p legacydistro.Params, expectedStartDay uint32) er
 			p.DistributionStartDate, distrotypes.DateFromDay(expectedStartDay))
 	}
 	if p.MonthsInHalvingPeriod != removedDistroMonthsInHalvingPeriod {
-		return fmt.Errorf("the removed distro module's months_in_halving_period is %d; TSC's limit rules halve every %d months (%d days)",
-			p.MonthsInHalvingPeriod, removedDistroMonthsInHalvingPeriod, DistroCycleDays)
+		return fmt.Errorf("the removed distro module's months_in_halving_period is %d; TSC's limit rules halve every %d months (%d calendar years)",
+			p.MonthsInHalvingPeriod, removedDistroMonthsInHalvingPeriod, DistroCycleYears)
 	}
 	if p.Denom != DistroRewardDenom {
 		return fmt.Errorf("the removed distro module's denom is %q; TSC's distro module pays %q", p.Denom, DistroRewardDenom)
@@ -484,7 +489,7 @@ func (app *ChainApp) ensureDistroModuleAccount(ctx sdk.Context) error {
 // decision, 2026-12-09). The params, the voter groups and the challenge
 // bond among them, are DistroParams.
 func (app *ChainApp) distroUpgradeGenesis(_ sdk.Context, emittedBefore math.Int, owner string, local distroUpgradeLocal) (*distrotypes.GenesisState, error) {
-	gs := DistroGenesis(app.distroFirstDay, emittedBefore)
+	gs := DistroGenesis(emittedBefore)
 	gs.Params.Owner = owner
 	local.params.apply(&gs.Params)
 	gs.Snapshots = local.snapshots

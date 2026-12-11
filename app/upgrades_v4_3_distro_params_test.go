@@ -34,7 +34,7 @@ func TestV4_3RefusesParamsOtherThanTSCs(t *testing.T) {
 		}, "the stored distro params are not TSC's"},
 		{"another voting period", func(p *distrotypes.Params) { p.Approval.VotingPeriod = 25 * time.Hour }, "the stored distro params are not TSC's"},
 		{"another threshold", func(p *distrotypes.Params) {
-			p.Voting.Groups.License.Threshold = math.LegacyMustNewDecFromStr("0.75")
+			p.Voting.Groups.Validator.Threshold = math.LegacyMustNewDecFromStr("0.6")
 		}, "the stored distro params are not TSC's"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -38,8 +38,8 @@ func TestDistroNetworkCheck(t *testing.T) {
 		}
 	}
 	for _, day := range days {
-		require.NoError(t, limits.CheckNetwork(DistroTypes(day), DistroLimitRules, DistroGenesis(day, math.ZeroInt())), distrotypes.DateFromDay(day))
-		require.NoError(t, limits.CheckNetwork(DistroTypes(day), DistroLimitRules, DistroGenesis(day, DistroSupplyCap)), distrotypes.DateFromDay(day))
+		require.NoError(t, limits.CheckNetwork(DistroTypes(day), DistroLimitRules, DistroGenesis(math.ZeroInt())), distrotypes.DateFromDay(day))
+		require.NoError(t, limits.CheckNetwork(DistroTypes(day), DistroLimitRules, DistroGenesis(DistroSupplyCap)), distrotypes.DateFromDay(day))
 	}
 	require.NoError(t, DistroLimitRules.Validate())
 	require.NoError(t, DistroConfig().Validate())
@@ -83,11 +83,15 @@ func TestDistroNetworkDefinition(t *testing.T) {
 	require.Equal(t, uint32(5), p.Voting.Agents.MaxVotesPerRound)
 	require.Equal(t, uint32(10), p.Voting.Agents.MaxChangesPerDay)
 
-	gs := DistroGenesis(day, math.NewInt(7))
+	gs := DistroGenesis(math.NewInt(7))
 	require.Equal(t, uint32(18), gs.EmissionSettings.BaseDecimals)
 	require.Equal(t, "21000000000000000000000000", gs.EmissionSettings.SupplyCap.String())
 	require.Equal(t, "7", gs.EmissionSettings.EmittedBefore.String())
-	require.Equal(t, []distrotypes.AlgorithmVersion{{Version: 1, EffectiveDay: day, Precision: 8, FormatVersion: 1}}, gs.AlgorithmVersions)
+	// Algorithm version 1 is in effect from the schedule's first day,
+	// 2025-03-29, not from the first date (the TSC Technical reference,
+	// section 5).
+	require.Equal(t, []distrotypes.AlgorithmVersion{{Version: 1, EffectiveDay: dayOf(t, "2025-03-29"), Precision: 8, FormatVersion: 1}}, gs.AlgorithmVersions)
+	require.Equal(t, DistroOriginDay, gs.AlgorithmVersions[0].EffectiveDay)
 
 	// The module account: Minter and Burner, and blocked from receiving.
 	require.ElementsMatch(t, []string{authtypes.Minter, authtypes.Burner}, GetMaccPerms()[distrotypes.ModuleName])
@@ -102,9 +106,11 @@ func TestDistroNetworkDefinition(t *testing.T) {
 //	cycle 1 (2025-03-29 to 2029-03-28): 10,500,000 / 1,461 = 7,186.85831622
 //	  network 0.80: 5,749.48665297; staking 0.20: 1,437.37166324,
 //	  standard and extended 0.50 of staking: 718.68583162 each;
-//	cycle 2 (from 2029-03-29): half the per-cycle amount, 5,250,000 / 1,461 =
-//	  3,593.42915811; network 2,874.74332648; staking 718.68583162; each half
-//	  359.34291581.
+//	cycle 2 (2029-03-29 to 2033-03-28, 1,461 days): half the per-cycle
+//	  amount, 5,250,000 / 1,461 = 3,593.42915811; network 2,874.74332648;
+//	  staking 718.68583162; each half 359.34291581;
+//	cycle 19 (2097-03-29 to 2101-03-28, 1,460 days, as 2100 is not a leap
+//	  year): 10,500,000 / 2^18 / 1,460, more a day than over 1,461 days.
 func TestDistroDailyLimits(t *testing.T) {
 	useDistroLocalFirstDate(t, "2029-03-28")
 	env := setupGaslessEnv(t)
@@ -144,11 +150,31 @@ func TestDistroDailyLimits(t *testing.T) {
 	c1, err := whole.Allocation(ctx, "all", DistroOriginDay, v1)
 	require.NoError(t, err)
 	require.Equal(t, tsc("7186.85831622").String(), c1.String())
-	c2, err := whole.Allocation(ctx, "all", DistroOriginDay+DistroCycleDays, v1)
+	c2, err := whole.Allocation(ctx, "all", dayOf(t, "2029-03-29"), v1)
 	require.NoError(t, err)
-	half := math.NewIntWithDecimal(5_250_000, 18).QuoRaw(int64(DistroCycleDays))
+	half := math.NewIntWithDecimal(5_250_000, 18).QuoRaw(1461)
 	require.Equal(t, half.QuoRaw(1e10).MulRaw(1e10).String(), c2.String())
 	require.Equal(t, tsc("3593.42915811").String(), c2.String())
+
+	// The four-calendar-year cycles (D-3): every boundary on March 29, and
+	// the first 1,460-day cycle 2097-03-29 to 2101-03-28.
+	for _, b := range []string{"2029-03-29", "2033-03-29", "2097-03-29", "2101-03-29", "2125-03-29"} {
+		_, start, _, err := limits.Cycle(distroSchedule, dayOf(t, b))
+		require.NoError(t, err)
+		require.Equal(t, b, distrotypes.DateFromDay(start))
+		_, prev, _, err := limits.Cycle(distroSchedule, dayOf(t, b)-1)
+		require.NoError(t, err)
+		require.NotEqual(t, b, distrotypes.DateFromDay(prev), "the day before %s is in the cycle before", b)
+	}
+	n, start, days, err := limits.Cycle(distroSchedule, dayOf(t, "2101-03-28"))
+	require.NoError(t, err)
+	require.Equal(t, uint32(18), n)
+	require.Equal(t, "2097-03-29", distrotypes.DateFromDay(start))
+	require.Equal(t, uint32(1460), days)
+	c19, err := whole.Allocation(ctx, "all", dayOf(t, "2100-03-01"), v1)
+	require.NoError(t, err)
+	short := math.NewIntWithDecimal(10_500_000, 18).QuoRaw(1 << 18).QuoRaw(1460)
+	require.Equal(t, short.QuoRaw(1e10).MulRaw(1e10).String(), c19.String())
 }
 
 // distroNetworksPin is the network table as this test expects it, one entry
@@ -163,7 +189,7 @@ func TestDistroDailyLimits(t *testing.T) {
 var distroNetworksPin = map[string]distroNetwork{
 	"tsc_87878-1": {
 		name: "mainnet", chainID: "tsc_87878-1",
-		firstDate:    "", // TO SET AT RELEASE
+		firstDate:    "2027-01-01", // TSC design decision D-9
 		oldStartDate: "2025-03-29",
 		owner:        "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl",
 	},
@@ -200,6 +226,13 @@ func TestDistroFirstDates(t *testing.T) {
 		}
 	}
 	require.Equal(t, distroNetworksPin, got, "distroNetworks and distroNetworksPin must be changed together")
+
+	// Mainnet's first date is 2027-01-01, for both types (D-9).
+	mainnetDay, err := distroFirstDay("tsc_87878-1", func() (time.Time, bool) { return time.Time{}, false }, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Equal(t, "2027-01-01", distrotypes.DateFromDay(mainnetDay))
+	require.NoError(t, checkDistroFirstDay("tsc_87878-1", mainnetDay, time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC)), "an upgrade in December 2026")
+	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", mainnetDay, time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)), "so it must be that day or later")
 
 	// The old start date each chain's upgrade expects: the network's, or
 	// the coded origin for a chain not in the table.
@@ -328,6 +361,8 @@ func TestDistroFirstDayAtStartUp(t *testing.T) {
 	build := func() *ChainApp {
 		return NewChainApp(log.NewNopLogger(), dbm.NewMemDB(), nil, false, opts)
 	}
+	require.Equal(t, dayOf(t, "2027-01-01"), build().distroFirstDay, "mainnet's entry")
+	setDistroNetworkFirstDate(t, "mainnet", "")
 	require.Equal(t, dayOf(t, "2026-11-30"), build().distroFirstDay, "unset mainnet entry: the genesis day")
 	setDistroNetworkFirstDate(t, "mainnet", "2027-01-10")
 	a := build()
@@ -344,7 +379,8 @@ func TestDistroDefaultGenesisValidates(t *testing.T) {
 	gen := chainApp.BasicModuleManager.DefaultGenesis(chainApp.AppCodec())
 	var gs distrotypes.GenesisState
 	require.NoError(t, chainApp.AppCodec().UnmarshalJSON(gen[distrotypes.ModuleName], &gs))
-	require.Equal(t, DistroGenesis(chainApp.distroFirstDay, math.ZeroInt()).AlgorithmVersions, gs.AlgorithmVersions)
+	require.Equal(t, DistroGenesis(math.ZeroInt()).AlgorithmVersions, gs.AlgorithmVersions)
+	require.Equal(t, DistroOriginDay, gs.AlgorithmVersions[0].EffectiveDay)
 	require.Equal(t, uint32(18), gs.EmissionSettings.BaseDecimals)
 	require.NoError(t, chainApp.BasicModuleManager.ValidateGenesis(chainApp.AppCodec(), chainApp.TxConfig(), gen))
 }
@@ -464,7 +500,7 @@ func TestDistroLimitRulesPinned(t *testing.T) {
 	dec := math.LegacyMustNewDecFromStr
 	require.Equal(t, uint32(18), DistroLimitRules.BaseDecimals)
 	require.Equal(t, limits.Schedule{OriginDay: dayOf(t, "2025-03-29"), CycleAmount: math.NewIntWithDecimal(10_500_000, 18),
-		CycleDays: 1461, DecayNumerator: 1, DecayDenominator: 2}, distroSchedule)
+		CycleYears: 4, DecayNumerator: 1, DecayDenominator: 2}, distroSchedule)
 	require.Len(t, DistroLimitRules.Types, 2)
 
 	network := DistroLimitRules.Types["network"]

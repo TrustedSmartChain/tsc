@@ -78,11 +78,14 @@ type distroNetwork struct {
 
 // distroNetworks is the table of the networks' v4.3 values.
 //
-// TO SET AT RELEASE: each firstDate is left empty until the upgrade day is
-// chosen. It must be the UTC day of the block the network's v4.3 upgrade
-// runs in, or a later day. A network whose entry is empty cannot take the upgrade
-// (checkDistroFirstDay). That is why mainnet refuses the upgrade today: its
-// first date is not set.
+// Each firstDate must be the UTC day of the block the network's v4.3
+// upgrade runs in, or a later day. A network whose entry is empty cannot
+// take the upgrade (checkDistroFirstDay). Mainnet's is 2027-01-01, the TSC
+// design's start date for both types (TSC design decision D-9); its v4.3
+// upgrade lands in December 2026, before that date, so it seeds no
+// snapshots, and the handler mints the removed module's schedule through
+// 2026-12-31 (D-14). Testnet's is still to set (TO SET AT RELEASE): until
+// it is, testnet refuses the upgrade.
 // TestDistroFirstDates pins the table, so changing a value means editing it
 // there too.
 //
@@ -94,7 +97,7 @@ type distroNetwork struct {
 var distroNetworks = []distroNetwork{
 	{
 		name: "mainnet", chainID: "tsc_87878-1",
-		firstDate:    "", // TO SET AT RELEASE
+		firstDate:    "2027-01-01", // TSC design decision D-9
 		oldStartDate: "2025-03-29",
 		owner:        "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl", // the owner of x/license and x/network on mainnet
 	},

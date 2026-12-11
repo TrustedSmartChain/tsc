@@ -47,7 +47,8 @@
 # distributions of those dates open for voting after the upgrade.
 # DISTRO_LOCAL_PARAMS (for example approval.voting_period=1h) is passed to
 # the build when set. NEW_BINARY=/path skips the build; its compiled first
-# date is checked either way (through `tscd init`), and the script refuses a
+# date is checked either way (after the upgrade, from the distribution
+# types' start_day), and the script refuses a
 # binary built for another date. The wrongly dated binary (first date the
 # day before the upgrade day, with no snapshot height) is built the same
 # way, or taken from WRONG_BINARY=/path.

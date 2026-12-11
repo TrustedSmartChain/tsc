@@ -230,15 +230,17 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.Equal(t, uint32(10), params.Voting.Agents.MaxChangesPerDay)
 	v1, err := chainApp.DistroKeeper.AlgorithmVersions.Get(ctx, 1)
 	require.NoError(t, err)
-	require.Equal(t, distrotypes.AlgorithmVersion{Version: 1, EffectiveDay: firstDay, Precision: 8, FormatVersion: 1}, v1)
+	require.Equal(t, distrotypes.AlgorithmVersion{Version: 1, EffectiveDay: DistroOriginDay, Precision: 8, FormatVersion: 1}, v1)
 	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(ctx))
 
-	// The version map: distro is the new module's version 1, down from the
-	// removed module's 2; network and license are migrated.
+	// The version map: distro is what the new module reports, 3 (its version
+	// 1 plus distroConsensusVersionOffset), above the removed module's 2;
+	// network and license are migrated.
 	vm, err = chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
-	require.Equal(t, uint64(1), vm[distrotypes.ModuleName])
-	require.Equal(t, uint64(distro.ConsensusVersion), vm[distrotypes.ModuleName])
+	require.Equal(t, uint64(3), vm[distrotypes.ModuleName])
+	require.Equal(t, uint64(distro.ConsensusVersion)+uint64(distroConsensusVersionOffset), vm[distrotypes.ModuleName])
+	require.Equal(t, chainApp.ModuleManager.GetVersionMap()[distrotypes.ModuleName], vm[distrotypes.ModuleName])
 	require.Equal(t, uint64(network.ConsensusVersion), vm[networktypes.ModuleName])
 	require.Equal(t, uint64(license.ConsensusVersion), vm[licensetypes.ModuleName])
 
@@ -551,5 +553,5 @@ func TestV4_3ReadsRemovedParamsWithMaxSupply(t *testing.T) {
 	require.Nil(t, store.Get(removedDistroParamsKey))
 	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
-	require.Equal(t, uint64(distro.ConsensusVersion), vm[distrotypes.ModuleName])
+	require.Equal(t, uint64(3), vm[distrotypes.ModuleName])
 }

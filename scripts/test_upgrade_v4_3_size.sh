@@ -545,7 +545,7 @@ for h in $(jq -r '.sample_weights | keys[]' "$EXPECTED"); do
 done
 ok "$n sampled holders' weights (the largest, every n-th, the nano holders) match"
 GOT_GROUPS=$(Q distro params | jq -c '.params.voting.groups | {license:[(.license.enabled // false),.license.threshold],validator:[(.validator.enabled // false),.validator.threshold],stakeholder:[(.stakeholder.enabled // false),.stakeholder.threshold],trusted:[(.trusted.enabled // false),.trusted.threshold]}')
-[ "$GOT_GROUPS" = '{"license":[false,"0.667000000000000000"],"validator":[true,"0.667000000000000000"],"stakeholder":[false,"0.667000000000000000"],"trusted":[true,"1.000000000000000000"]}' ] || die "distro voter groups: $GOT_GROUPS"
+[ "$GOT_GROUPS" = '{"license":[false,"0.000000000000000000"],"validator":[true,"0.510000000000000000"],"stakeholder":[false,"0.000000000000000000"],"trusted":[true,"0.750000000000000000"]}' ] || die "distro voter groups: $GOT_GROUPS"
 TM=$(Q distro trusted-members | jq -r '.members // [] | join(",")')
 [ -z "$TM" ] || die "the upgrade seeded distro trusted members: $TM"
 Q distro params | jq -e '.params.challenges.bond.denom == "aTSC" and .params.challenges.bond.amount == "100000000000000000000"' > /dev/null \

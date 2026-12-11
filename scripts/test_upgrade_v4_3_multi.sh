@@ -220,8 +220,7 @@ check_upgrade_block() {
 dates_and_binaries
 if [ -n "$ODD_NODE" ]; then
   cp "$ODD_BINARY" "$RUN_DIR/tscd-odd"
-  "$RUN_DIR/tscd-odd" init probe --chain-id "$CHAIN_ID" --home "$RUN_DIR/probe-odd" > /dev/null 2>&1
-  echo "node $ODD_NODE runs $ODD_BINARY (distro first day $(jq -r '.app_state.distro.algorithm_versions[0].effective_day' "$RUN_DIR/probe-odd/config/genesis.json")) instead of the new binary"
+  echo "node $ODD_NODE runs $ODD_BINARY instead of the new binary"
 fi
 
 # ---------------------------------------------------------------------------

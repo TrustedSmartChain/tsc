@@ -70,9 +70,13 @@ func DistroChallengeBond() sdk.Coin {
 
 // DistroConfig is TSC's coded distro config, every value written out here
 // rather than taken from the module's DefaultConfig, so a change to the
-// module's defaults cannot change TSC (TestDistroConfigPin pins it). Every
-// value but the reward denomination is the module's default as of
-// nodelabs feature/distro-v2 71ec1a1.
+// module's defaults cannot change TSC (TestDistroConfigPin pins it). The
+// values are the TSC design's (its Technical reference, section 3): the
+// module's defaults, except the reward denomination, the extension
+// maximums of 7 days, 100 claims per MsgClaim (larger batches for the claim
+// service) and 1 finalization per type per block (one date of each type
+// per block, even in a backlog). max_prune_per_block is still to decide in
+// the design (the module's Q-54) and keeps the module's default, 500.
 func DistroConfig() distrotypes.Config {
 	return distrotypes.Config{
 		RewardDenom: DistroRewardDenom,
@@ -82,9 +86,10 @@ func DistroConfig() distrotypes.Config {
 			Lockstep: false,
 		},
 		Extensions: distrotypes.ExtensionsConfig{
-			Challenge: distrotypes.ExtensionRange{Min: 6 * time.Hour, Max: 30 * distrotypes.Day},
-			// The minimum resume window of 6 hours is TSC's decision.
-			Resume: distrotypes.ExtensionRange{Min: 6 * time.Hour, Max: 30 * distrotypes.Day},
+			// The minimums of 6 hours are TSC's decision (D-5); the
+			// maximums, 7 days, are the TSC design's.
+			Challenge: distrotypes.ExtensionRange{Min: 6 * time.Hour, Max: 7 * distrotypes.Day},
+			Resume:    distrotypes.ExtensionRange{Min: 6 * time.Hour, Max: 7 * distrotypes.Day},
 		},
 		Limits: distrotypes.LimitsConfig{
 			MaxEvidenceSummaryBytes:  1024,
@@ -92,13 +97,18 @@ func DistroConfig() distrotypes.Config {
 			MaxReasonBytes:           512,
 			MaxImplementationIdBytes: 32,
 			MaxUriBytes:              256,
-			MaxProofDepth:            40,
-			MaxClaimsPerMsg:          50,
-			MaxWalletsPerHoldMsg:     100,
+			// Up to 2^32 (about 4.3 billion) leaves per distribution.
+			MaxProofDepth: 32,
+			// Larger claim batches, for the claim service.
+			MaxClaimsPerMsg:      100,
+			MaxWalletsPerHoldMsg: 100,
 		},
 		Performance: distrotypes.PerformanceConfig{
-			MaxFinalizationsPerBlock: 100,
-			MaxPrunePerBlock:         500,
+			// One date of each type per block, even in a backlog.
+			MaxFinalizationsPerBlock: 1,
+			// To decide in the design (the module's Q-54); the module's
+			// default.
+			MaxPrunePerBlock: 500,
 		},
 	}
 }
@@ -147,6 +157,16 @@ func DistroTypes(firstDay uint32) []distrotypes.DistributionType {
 	}
 }
 
+// distroConsensusVersionOffset is added to the distro module's own
+// consensus version (1) in the version it reports, so TSC's distro reports
+// 3. The removed distro module is stored at version 2 on mainnet (its v4.2
+// migration), and the stored number must not go down when the new module
+// replaces it under the same name (the TSC design's Technical reference,
+// section 7, step 4). The module registers its own later migrations with
+// the same offset, so a migration of its versions 1 to 2 runs here as 3 to
+// 4. It must stay 2 in every later release.
+const distroConsensusVersionOffset distro.ConsensusVersionOffset = 2
+
 // distroConfig and distroTypes are what the app builds the distro keeper
 // from: DistroConfig and DistroTypes, which a test may replace (the vote
 // measurement, distro_vote_measure_test.go) for the apps it builds after.
@@ -193,42 +213,47 @@ func DistroParams() distrotypes.Params {
 				MaxVotesPerRound: 5,
 			},
 			// The voter groups at launch are the validators and the trusted
-			// operators (the owner's decision of 2026-12-09): a date is
-			// approved only when both groups' thresholds are met. The
-			// license and stakeholder groups are disabled; the license vote
-			// weights are still set by the v4.3 upgrade, so the license group
-			// can be enabled later by a params change.
+			// operators (TSC design decision D-10): a date is approved only
+			// when both groups' thresholds are met. The thresholds are the
+			// business's, TSC design decisions D-11 and D-12, confirmed by
+			// the owner on 2026-12-11. The license and stakeholder groups
+			// are disabled, so their thresholds are 0 (the module's D-156:
+			// enabling one sets its threshold in the same change). The
+			// license vote weights are still set by the v4.3 upgrade, so
+			// governance can enable the license group later.
 			//
 			// The upgrade sets no trusted member on any chain. The members
 			// are added by MsgAddTrustedMembers on upgrade day; their
 			// addresses are deliberately kept out of this repository (the
 			// owner's decision, 2026-12-09). Until they are added, the
-			// trusted group, enabled at 100% with no members, approves no
-			// root.
+			// trusted group, enabled with no members, approves no root.
 			Groups: distrotypes.VoterGroups{
-				// Disabled at launch; 0.667 kept for a later enable.
-				License: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyMustNewDecFromStr("0.667")},
-				// AWAITING THE OWNER'S NUMBER: the validator threshold.
-				Validator: distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.667")},
-				// Disabled at launch.
-				Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyMustNewDecFromStr("0.667")},
-				// Decided (the owner, 2026-12-09: "100% of the trusted
-				// operator is the requirement"): 1.0, every trusted member
-				// must vote for the root, whatever the validators do.
-				Trusted: distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("1.0")},
+				// Disabled at launch (D-10).
+				License: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
+				// 51% of bonded voting power (D-11). Every bonded validator
+				// counts in the total, voting or not.
+				Validator: distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
+				// Disabled at launch (D-10).
+				Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
+				// 75% of the current trusted members (D-12): with four
+				// members, three must vote for the root.
+				Trusted: distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.75")},
 			},
 		},
 	}
 }
 
-// DistroGenesis is the distro genesis of a chain whose types start on
-// firstDay: TSC's parameters, base_decimals 18 (the decimals
-// DistroLimitRules is written in), supply_cap DistroSupplyCap with
-// emittedBefore, and algorithm version 1, at precision 8 and tree format
-// version 1, in effect from firstDay. It is the default genesis of a new
-// chain (with nothing emitted before) and the genesis the v4.3 upgrade
-// starts the module from.
-func DistroGenesis(firstDay uint32, emittedBefore math.Int) *distrotypes.GenesisState {
+// DistroGenesis is TSC's distro genesis: TSC's parameters, base_decimals
+// 18 (the decimals DistroLimitRules is written in), supply_cap
+// DistroSupplyCap with emittedBefore, and algorithm version 1, at precision
+// 8 and tree format version 1, in effect from DistroOriginDay (2025-03-29),
+// the schedule's first day, on every chain (the TSC design's Technical
+// reference, section 5: genesis accepts a past date, the register message
+// does not). The version covers every first date from the origin on, so
+// the genesis does not depend on the chain's first date. It is the default
+// genesis of a new chain (with nothing emitted before) and the genesis the
+// v4.3 upgrade starts the module from.
+func DistroGenesis(emittedBefore math.Int) *distrotypes.GenesisState {
 	gs := distrotypes.DefaultGenesis()
 	gs.Params = distroGenesisParams()
 	supplyCap := DistroSupplyCap
@@ -238,50 +263,39 @@ func DistroGenesis(firstDay uint32, emittedBefore math.Int) *distrotypes.Genesis
 		EmittedBefore: emittedBefore,
 	}
 	gs.AlgorithmVersions = []distrotypes.AlgorithmVersion{{
-		Version: 1, EffectiveDay: firstDay, Precision: 8, FormatVersion: 1,
+		Version: 1, EffectiveDay: DistroOriginDay, Precision: 8, FormatVersion: 1,
 	}}
 	return gs
 }
 
 // distroModuleBasic is the distro module as the basic manager holds it, with
-// DistroGenesis from the app's first date as its default genesis: the
-// module's own default has no algorithm version and base_decimals 0, which
-// TSC's types refuse, so `tscd init` and anything else that asks the basic
-// manager for a default gets TSC's instead.
+// DistroGenesis as its default genesis: the module's own default has no
+// algorithm version and base_decimals 0, which TSC's types refuse, so `tscd
+// init` and anything else that asks the basic manager for a default gets
+// TSC's instead. It embeds the app's distro module, so it reports the same
+// consensus version (distroConsensusVersionOffset).
 //
-// What `tscd init` writes. The CLI takes the default from the throwaway app
-// it builds before any command runs, which has no genesis file and no chain
-// ID, so the first date is today (UTC, when the command runs): an algorithm
-// version effective today, and no type states. init writes genesis_time
-// at the same moment, so for a chain not in distroNetworks (any local or
-// devnet chain) the real app, which takes the genesis day as its first
-// date, agrees with it. Starting on a later UTC day than init is fine: the
-// first block's time does not enter the first date, and InitChain runs at
-// the genesis time. Two cases do not agree, and InitChain refuses them (the
-// types' first date is not covered by the algorithm version):
-//   - genesis_time edited after init to another UTC day (a launch time set
-//     by hand): edit algorithm_versions[0].effective_day to that day too, or
-//     build with DistroLocalFirstDate;
-//   - a chain ID in distroNetworks with its date set (a genesis for mainnet's
-//     or testnet's chain ID): its first date is the table's, not today.
+// What `tscd init` writes. Algorithm version 1 is in effect from
+// DistroOriginDay, whatever the chain's first date, so the default genesis
+// is the same on every day and for every chain; it has no type states. The
+// real app takes the types' first date from distroFirstDay (for a chain not
+// in distroNetworks, the day of its genesis time), which the version covers.
 //
 // checkTypes is whether ValidateGenesis checks a genesis against the app's
 // coded types (ValidateWithTypes, which InitGenesis also runs). It is off for
-// the throwaway app (ChainApp.distroChainKnown), whose types start on
-// today's fallback date rather than the chain's: `tscd genesis
+// the throwaway app the CLI builds (ChainApp.distroChainKnown), whose types
+// start on today's fallback date rather than the chain's: `tscd genesis
 // validate-genesis` then checks the distro genesis on its own
 // (GenesisState.Validate) and leaves the check against the types to
 // InitChain, which the real app, built for the genesis's chain, always runs.
 type distroModuleBasic struct {
 	*distro.AppModule
-	firstDay   uint32
 	checkTypes bool
 }
 
-// DefaultGenesis returns DistroGenesis for the app's first date, with
-// nothing emitted before.
+// DefaultGenesis returns DistroGenesis with nothing emitted before.
 func (m distroModuleBasic) DefaultGenesis(cdc codec.JSONCodec) json.RawMessage {
-	return cdc.MustMarshalJSON(DistroGenesis(m.firstDay, math.ZeroInt()))
+	return cdc.MustMarshalJSON(DistroGenesis(math.ZeroInt()))
 }
 
 // ValidateGenesis checks the distro genesis against the app's coded types

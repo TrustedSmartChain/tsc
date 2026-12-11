@@ -366,9 +366,12 @@ func TestV4_2StoreLoadDeletesMint(t *testing.T) {
 
 // Under this binary the v4.2 handler leaves the distro store alone. The
 // removed module's v1 -> v2 migration (dropping max_supply, field 4) went
-// with it: distro is the nodelabs module now, at consensus version 1, so
-// RunMigrations runs nothing for it. The old params stay as v4.2 found them,
-// field 4 included, for v4.3 to read (it skips the field).
+// with it: distro is the nodelabs module now, reporting consensus version 3
+// (distroConsensusVersionOffset) and registering no migrations, so with the
+// stored version at what the module reports RunMigrations runs nothing for
+// it. The old params stay as v4.2 found them, field 4 included, for v4.3 to
+// read (it skips the field). This binary never runs the v4.2 handler on a
+// real chain: mainnet passed v4.2 under the v4.2 binary.
 func TestV4_2LeavesTheRemovedDistroParams(t *testing.T) {
 	env, ctx := setupV4_2(t)
 	chainApp := env.app
@@ -382,7 +385,9 @@ func TestV4_2LeavesTheRemovedDistroParams(t *testing.T) {
 
 	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
-	vm[distrotypes.ModuleName] = 1
+	distroVersion := chainApp.ModuleManager.GetVersionMap()[distrotypes.ModuleName]
+	require.Equal(t, uint64(3), distroVersion)
+	vm[distrotypes.ModuleName] = distroVersion
 	require.NoError(t, chainApp.UpgradeKeeper.SetModuleVersionMap(ctx, vm))
 
 	applyV4_2(t, chainApp, ctx)
@@ -390,7 +395,7 @@ func TestV4_2LeavesTheRemovedDistroParams(t *testing.T) {
 	require.Equal(t, v1, store.Get(paramsKey), "the v4.2 handler changed the removed module's params")
 	vm, err = chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
-	require.Equal(t, uint64(1), vm[distrotypes.ModuleName])
+	require.Equal(t, distroVersion, vm[distrotypes.ModuleName])
 }
 
 func hasProtoField(t *testing.T, bz []byte, field protowire.Number) bool {

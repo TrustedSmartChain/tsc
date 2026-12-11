@@ -193,6 +193,9 @@ func TestV4_3RefusesBadReceivingAddress(t *testing.T) {
 func TestV4_3NetworkValues(t *testing.T) {
 	t.Run("mainnet first date not set", func(t *testing.T) {
 		env, ctx, _ := setupV4_3(t)
+		// This build sets mainnet's first date (2027-01-01); clear it to
+		// check the refusal of a build without one.
+		setDistroNetworkFirstDate(t, "mainnet", "")
 		requireV4_3Refused(t, env.app, ctx.WithChainID("tsc_87878-1"), "the distro first date of mainnet (chain tsc_87878-1) is not set in this build")
 	})
 	t.Run("mainnet", func(t *testing.T) {
