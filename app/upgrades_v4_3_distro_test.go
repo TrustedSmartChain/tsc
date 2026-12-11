@@ -365,15 +365,16 @@ func TestV4_3RefusesAnotherSchedule(t *testing.T) {
 	}
 }
 
-// A first date before the upgrade day is refused: the upgrade mints the old
-// schedule through the day before the first date, so the new module would
-// pay dates the old schedule already paid.
+// On a chain not in distroNetworks, a first date before the upgrade day
+// with no snapshot heights built in is refused (with them, see
+// upgrades_v4_3_backfill_test.go; a table network refuses such a date
+// whatever the build, TestV4_3TableNetworksIgnoreLocalValues).
 func TestV4_3RefusesFirstDateBeforeUpgradeDay(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
 	env.app.distroFirstDay = dayOf(t, "2025-05-31")
-	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-05-31, but the upgrade runs on 2025-06-01, so it must be that day or later")
+	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-05-31, but the upgrade runs on 2025-06-01: a first date before the upgrade day needs a snapshot height for each date from 2025-05-31 through 2025-05-31 (1 in all)")
 	env.app.distroFirstDay = dayOf(t, "2025-05-20")
-	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-05-20, but the upgrade runs on 2025-06-01, so it must be that day or later")
+	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-05-20, but the upgrade runs on 2025-06-01: a first date before the upgrade day needs a snapshot height for each date from 2025-05-20 through 2025-05-31 (12 in all)")
 }
 
 // ReplaceEarlierModule keeps refusing limit rules that fail on a type's

@@ -587,10 +587,10 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 	step("owner", err)
 	step("module-account", chainApp.ensureDistroModuleAccount(cctx))
 	step("remainder-mint", chainApp.mintRemovedDistroRemainder(cctx, old, chainApp.distroFirstDay))
-	gs, err := chainApp.distroUpgradeGenesis(cctx, chainApp.BankKeeper.GetSupply(cctx, DistroRewardDenom).Amount, owner)
+	gs, err := chainApp.distroUpgradeGenesis(cctx, chainApp.BankKeeper.GetSupply(cctx, DistroRewardDenom).Amount, owner, distroUpgradeLocal{})
 	step("genesis", err)
 	step("ReplaceEarlierModule", chainApp.DistroKeeper.ReplaceEarlierModule(cctx, gs))
-	step("params-check", chainApp.checkDistroParamsStored(cctx, owner))
+	step("params-check", chainApp.checkDistroParamsStored(cctx, owner, nil))
 	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(cctx)
 	require.NoError(t, err)
 	vm[distrotypes.ModuleName] = 1

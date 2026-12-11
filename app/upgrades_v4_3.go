@@ -51,7 +51,9 @@ const (
 	// A second precondition: the binary must carry the network's distro
 	// first date, the UTC upgrade day or a later day, and its distro owner
 	// (distroNetworks, distro_first_dates.go). The handler refuses to run
-	// without them, which halts the chain at the upgrade height. The
+	// without them, which halts the chain at the upgrade height. (A chain
+	// not in distroNetworks takes these from build-time values instead,
+	// distro_first_dates.go.) The
 	// handler mints the rest of the removed module's schedule through the
 	// day before the first date itself, so no last MsgMint is needed. With
 	// the first date on the upgrade day, a MsgMint that day before the
@@ -78,8 +80,15 @@ const (
 //     2025-03-29 on mainnet and local chains, 2025-07-22 on testnet), a
 //     months_in_halving_period other than 48 (DistroCycleDays) or a denom
 //     other than DistroRewardDenom;
-//  2. checks the chain's distro first date (checkDistroFirstDay): set for a
-//     network in distroNetworks, and the upgrade day or later;
+//  2. checks the chain's distro first date (checkDistroFirstDay): for a
+//     network in distroNetworks, set and the upgrade day or later. A chain
+//     not in the table may have a first date before the upgrade day; it
+//     then needs one snapshot height for each date from the first date
+//     through the day before the upgrade day, from the build-time
+//     DistroLocalSnapshotHeights, which are checked here
+//     (distroUpgradeLocalValues), along with the build-time timing
+//     overrides DistroLocalParams. Build-time values never apply to a
+//     network in the table;
 //  3. resolves the distro module owner (distroOwner): the network's entry,
 //     which must be set (a network with no owner refuses), or
 //     x/license's owner on a chain not in the table;
@@ -97,10 +106,15 @@ const (
 //  7. replaces the removed module with the new one (ReplaceEarlierModule):
 //     every key of the distro store is deleted and the module's genesis runs
 //     with distroUpgradeGenesis, which TSC's types and limit rules must
-//     accept, or the upgrade fails. Every distro param is set: DistroParams
-//     (a challenge bond of 100 TSC, DistroChallengeBondTSC; slashed bonds to
-//     the community pool; the validator and trusted voter groups enabled and
-//     the license and stakeholder groups disabled) with the network's owner.
+//     accept, or the upgrade fails. The genesis carries the snapshots of
+//     step 2, if any: the module then has those dates ended, and this
+//     block's BeginBlock creates every one of them and opens it for voting,
+//     its first tally time set from the voting period in force. Every
+//     distro param is set: DistroParams (a challenge bond of 100 TSC,
+//     DistroChallengeBondTSC; slashed bonds to the community pool; the
+//     validator and trusted voter groups enabled and the license and
+//     stakeholder groups disabled), with step 2's timing overrides on a
+//     chain not in the table, and the network's owner.
 //     No access grant and no trusted member is set, on any chain: grants are
 //     given by message after the upgrade, and the trusted members are added
 //     by MsgAddTrustedMembers on upgrade day. Their addresses are kept out
@@ -108,7 +122,8 @@ const (
 //     Until they are added, the trusted group, enabled at 100% with no
 //     members, approves no root; the handler logs so. The handler then reads
 //     the params back and refuses the upgrade unless they are exactly those,
-//     with the bond set (checkDistroParamsStored), and refuses unless the
+//     overrides included, with the bond set (checkDistroParamsStored), and
+//     refuses unless the
 //     stored trusted members are none (checkDistroTrustedMembersStored);
 //  8. sets the distro entry of the version map to the new module's
 //     consensus version, 1 (the removed module was at 2: the stored version
@@ -164,6 +179,14 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	if err := checkDistroFirstDay(ctx.ChainID(), app.distroFirstDay, ctx.BlockTime()); err != nil {
 		return nil, err
 	}
+	local, err := distroUpgradeLocalValues(ctx.ChainID(), app.distroFirstDay, ctx.BlockTime(), ctx.BlockHeight())
+	if err != nil {
+		return nil, err
+	}
+	if distroNetworkOf(ctx.ChainID()) != nil && (DistroLocalSnapshotHeights != "" || DistroLocalParams != "") {
+		ctx.Logger().Info("Ignoring DistroLocalSnapshotHeights and DistroLocalParams: they apply only to a chain not in distroNetworks",
+			"chain_id", ctx.ChainID())
+	}
 	owner, err := app.distroOwner(ctx)
 	if err != nil {
 		return nil, err
@@ -177,14 +200,14 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	}
 	emittedBefore := app.BankKeeper.GetSupply(ctx, DistroRewardDenom).Amount
 
-	gs, err := app.distroUpgradeGenesis(ctx, emittedBefore, owner)
+	gs, err := app.distroUpgradeGenesis(ctx, emittedBefore, owner, local)
 	if err != nil {
 		return nil, err
 	}
 	if err := app.DistroKeeper.ReplaceEarlierModule(ctx, gs); err != nil {
 		return nil, fmt.Errorf("replace the distro module: %w", err)
 	}
-	if err := app.checkDistroParamsStored(ctx, owner); err != nil {
+	if err := app.checkDistroParamsStored(ctx, owner, local.params); err != nil {
 		return nil, err
 	}
 	if err := app.checkDistroTrustedMembersStored(ctx); err != nil {
@@ -193,6 +216,14 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	ctx.Logger().Info("Replaced the distro module",
 		"first_date", distrotypes.DateFromDay(app.distroFirstDay), "emitted_before", emittedBefore.String(), "owner", owner,
 		"previous_version", fromVM[distrotypes.ModuleName], "version", distro.ConsensusVersion)
+	if len(local.snapshots) > 0 {
+		ctx.Logger().Info("Recorded the snapshots of the distro dates before the upgrade day; this block opens them for voting",
+			"from", distrotypes.DateFromDay(local.snapshots[0].Day), "through", distrotypes.DateFromDay(local.snapshots[len(local.snapshots)-1].Day),
+			"dates", len(local.snapshots), "first_height", local.snapshots[0].Height, "last_height", local.snapshots[len(local.snapshots)-1].Height)
+	}
+	if len(local.params) > 0 {
+		ctx.Logger().Info("Set the distro params with this build's timing overrides", "overrides", local.params.String())
+	}
 	ctx.Logger().Info("The distro trusted voter group is enabled at 100% with no members: no root can be approved " +
 		"until the trusted members are added by MsgAddTrustedMembers")
 
@@ -444,16 +475,19 @@ func (app *ChainApp) ensureDistroModuleAccount(ctx sdk.Context) error {
 
 // distroUpgradeGenesis is the genesis the v4.3 upgrade starts the distro
 // module from: DistroGenesis for the chain's first date with emittedBefore,
-// owner (distroOwner) as the module owner, no trusted member and no access
-// grant. The upgrade grants no distro action: the owner gives grants by
+// owner (distroOwner) as the module owner, local's timing overrides and
+// snapshots (none on a network in distroNetworks), no trusted member and no
+// access grant. The upgrade grants no distro action: the owner gives grants by
 // MsgGrantAccess after it (the owner's decision of 2026-12-09). The trusted
 // members are added by MsgAddTrustedMembers on upgrade day; their
 // addresses are deliberately kept out of this repository (the owner's
 // decision, 2026-12-09). The params, the voter groups and the challenge
 // bond among them, are DistroParams.
-func (app *ChainApp) distroUpgradeGenesis(_ sdk.Context, emittedBefore math.Int, owner string) (*distrotypes.GenesisState, error) {
+func (app *ChainApp) distroUpgradeGenesis(_ sdk.Context, emittedBefore math.Int, owner string, local distroUpgradeLocal) (*distrotypes.GenesisState, error) {
 	gs := DistroGenesis(app.distroFirstDay, emittedBefore)
 	gs.Params.Owner = owner
+	local.params.apply(&gs.Params)
+	gs.Snapshots = local.snapshots
 	gs.TrustedMembers = []string{}
 	gs.Grants = nil
 	return gs, nil
@@ -478,11 +512,12 @@ func (app *ChainApp) checkDistroTrustedMembersStored(ctx sdk.Context) error {
 }
 
 // checkDistroParamsStored reads the distro params the v4.3 upgrade stored and
-// refuses them unless they are exactly DistroParams with owner as the owner
-// and the challenge bond set: a later change that left a param unset or
+// refuses them unless they are exactly DistroParams with owner as the owner,
+// overrides applied (none on a network in distroNetworks) and the challenge
+// bond set: a later change that left a param unset or
 // other than TSC's (a module default moving, a genesis value overwritten)
 // fails the upgrade rather than start the module with it.
-func (app *ChainApp) checkDistroParamsStored(ctx sdk.Context, owner string) error {
+func (app *ChainApp) checkDistroParamsStored(ctx sdk.Context, owner string, overrides distroParamOverrides) error {
 	got, err := app.DistroKeeper.GetParams(ctx)
 	if err != nil {
 		return fmt.Errorf("read the stored distro params: %w", err)
@@ -492,6 +527,7 @@ func (app *ChainApp) checkDistroParamsStored(ctx sdk.Context, owner string) erro
 	}
 	want := DistroParams()
 	want.Owner = owner
+	overrides.apply(&want)
 	gotBz, err := got.Marshal()
 	if err != nil {
 		return fmt.Errorf("encode the stored distro params: %w", err)

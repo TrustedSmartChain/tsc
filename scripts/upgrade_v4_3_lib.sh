@@ -27,6 +27,14 @@ rfc3339_day() {
 # dates_and_binaries works out the upgrade day and the first date, refuses to
 # run too close to midnight, creates RUN_DIR, and prepares the new binary and
 # (unless WRONG_DATE_CHECK=false) the wrongly dated one.
+#
+# A negative FIRST_DAY_OFFSET puts the first date before the upgrade day. The
+# new binary is then built with one snapshot height for each date from the
+# first date through the day before the upgrade day
+# (DISTRO_LOCAL_SNAPSHOT_HEIGHTS), and the upgrade block opens those dates for
+# voting. The chain begins today, so it has no block on those dates: every
+# height is 1, which the module accepts (positive, not decreasing, below the
+# upgrade height). DISTRO_LOCAL_PARAMS, when set, is built in as well.
 dates_and_binaries() {
   step "Dates"
 
@@ -36,11 +44,16 @@ dates_and_binaries() {
   UPGRADE_DAY=$NOW_DAY
   UPGRADE_DATE=$(day_to_date $UPGRADE_DAY)
   FIRST_DAY=$(( UPGRADE_DAY + FIRST_DAY_OFFSET ))
-  [ "$FIRST_DAY_OFFSET" -ge 0 ] || die "FIRST_DAY_OFFSET must be 0 or more"
   FIRST_DATE=$(day_to_date $FIRST_DAY)
+  BACKFILL_HEIGHTS=""
+  if [ "$FIRST_DAY_OFFSET" -lt 0 ]; then
+    BACKFILL_HEIGHTS=$(for _ in $(seq 1 $(( -FIRST_DAY_OFFSET ))); do echo 1; done | paste -sd, -)
+  fi
   echo "now:             $(date -u +%Y-%m-%dT%H:%M:%SZ) ($(( SECS_LEFT / 60 )) minutes before 00:00 UTC)"
   echo "upgrade day:     $UPGRADE_DATE (day $UPGRADE_DAY)"
   echo "distro first day: $FIRST_DATE (day $FIRST_DAY)"
+  [ -z "$BACKFILL_HEIGHTS" ] || echo "snapshot heights: $BACKFILL_HEIGHTS ($FIRST_DATE through $(day_to_date $(( UPGRADE_DAY - 1 ))))"
+  [ -z "${DISTRO_LOCAL_PARAMS:-}" ] || echo "distro params:   $DISTRO_LOCAL_PARAMS"
   [ $SECS_LEFT -ge $(( MIN_MINUTES_BEFORE_MIDNIGHT * 60 )) ] || \
     die "only $(( SECS_LEFT / 60 )) minutes remain before 00:00 UTC; the upgrade must land on $UPGRADE_DATE. Run again after midnight UTC, or lower MIN_MINUTES_BEFORE_MIDNIGHT."
 
@@ -58,7 +71,8 @@ dates_and_binaries() {
   if [ -n "$NEW_BINARY" ]; then
     cp "$NEW_BINARY" "$NEW_BIN"
   else
-    make -C "$REPO_ROOT" build DISTRO_LOCAL_FIRST_DATE="$FIRST_DATE"
+    make -C "$REPO_ROOT" build DISTRO_LOCAL_FIRST_DATE="$FIRST_DATE" \
+      DISTRO_LOCAL_SNAPSHOT_HEIGHTS="$BACKFILL_HEIGHTS" DISTRO_LOCAL_PARAMS="${DISTRO_LOCAL_PARAMS:-}"
     cp "$REPO_ROOT/build/tscd" "$NEW_BIN"
   fi
   # The first date compiled in: tscd init writes it as algorithm version 1's
@@ -70,7 +84,7 @@ dates_and_binaries() {
   ok "new binary $NEW_BIN: version $("$NEW_BIN" version 2>&1 | head -1), distro first date $FIRST_DATE"
 
   # The wrongly dated binary: its first date is the day before the upgrade
-  # day, which the handler must refuse.
+  # day, with no snapshot height, which the handler must refuse.
   WRONG_DAY_WANT=$(( UPGRADE_DAY - 1 ))
   WRONG_DATE=$(day_to_date $WRONG_DAY_WANT)
   WRONG_BIN="$RUN_DIR/tscd-v4.3-wrong-date"
@@ -78,7 +92,7 @@ dates_and_binaries() {
     if [ -n "$WRONG_BINARY" ]; then
       cp "$WRONG_BINARY" "$WRONG_BIN"
     else
-      make -C "$REPO_ROOT" build DISTRO_LOCAL_FIRST_DATE="$WRONG_DATE"
+      make -C "$REPO_ROOT" build DISTRO_LOCAL_FIRST_DATE="$WRONG_DATE" DISTRO_LOCAL_SNAPSHOT_HEIGHTS= DISTRO_LOCAL_PARAMS=
       cp "$REPO_ROOT/build/tscd" "$WRONG_BIN"
     fi
     "$WRONG_BIN" init probe --chain-id "$CHAIN_ID" --home "$RUN_DIR/probe-wrong" > /dev/null 2>&1
@@ -277,7 +291,7 @@ verify_upgrade() {
   ok "x/upgrade: $UPGRADE_NAME applied at height $APPLIED"
   UPGRADE_BLOCK_DAY=$(rfc3339_day "$(block_time "$UPGRADE_HEIGHT")")
   [ "$UPGRADE_BLOCK_DAY" = "$UPGRADE_DAY" ] || die "the upgrade block is on day $UPGRADE_BLOCK_DAY, not $UPGRADE_DAY"
-  ok "the upgrade block ($(block_time "$UPGRADE_HEIGHT")) is on $UPGRADE_DATE, $FIRST_DAY_OFFSET day(s) before the first date $FIRST_DATE"
+  ok "the upgrade block ($(block_time "$UPGRADE_HEIGHT")) is on $UPGRADE_DATE; the first date is $FIRST_DATE (offset $FIRST_DAY_OFFSET day(s))"
 
   VERSIONS=$(Q upgrade module-versions)
   for mv in distro:1 network:3 license:4; do
@@ -321,17 +335,34 @@ verify_upgrade() {
     [ "$d" = "$FIRST_DAY" ] || die "a distribution type starts on day $d, expected $FIRST_DAY"
   done
   ok "distribution types network and staking, both from $FIRST_DATE (day $FIRST_DAY)"
-  # The blocks since the upgrade ran on dates before the first date ended: no
-  # snapshot or distribution yet, each type's state waiting at the day before
-  # its first date, and the limit rules give the first date's limits.
-  SNAPS=$(Q distro snapshots | jq -c '.snapshots // []')
-  [ "$SNAPS" = "[]" ] || die "snapshots before the first date has ended: $SNAPS"
-  DISTS=$(Q distro distributions | jq -c '.distributions // []')
-  [ "$DISTS" = "[]" ] || die "distributions before the first date has ended: $DISTS"
+  SNAPS=$(Q distro snapshots | jq -c '[(.snapshots // [])[] | "\(.day)=\(.height)"]')
+  DISTS=$(Q distro distributions | jq -c '[(.distributions // [])[] | "\(.distribution_type)|\(.day)|\(.status)"] | sort')
+  if [ -n "$BACKFILL_HEIGHTS" ]; then
+    # A first date before the upgrade day: the snapshots built in, one per
+    # date from the first date through the day before the upgrade day, and
+    # each type's distribution of each of those dates open for voting since
+    # the upgrade block (nothing has voted, so none is approved).
+    WANT_SNAPS=$(seq $FIRST_DAY $(( UPGRADE_DAY - 1 )) | jq -Rc '[inputs] as $r | ([.] + $r) | map("\(.)=1")')
+    [ "$SNAPS" = "$WANT_SNAPS" ] || die "snapshots: $SNAPS, expected $WANT_SNAPS"
+    ok "snapshots (day=height): $SNAPS"
+    WANT_DISTS=$(for typ in network staking; do for d in $(seq $FIRST_DAY $(( UPGRADE_DAY - 1 ))); do echo "$typ|$d|DISTRIBUTION_STATUS_VOTING"; done; done | jq -Rc '[inputs] as $r | ([.] + $r) | sort')
+    [ "$DISTS" = "$WANT_DISTS" ] || die "distributions: $DISTS, expected $WANT_DISTS"
+    ok "distributions (type|day|status): $DISTS"
+    ok "first tally times: $(Q distro distributions | jq -c '[(.distributions // [])[] | .next_tally_time] | unique')"
+  else
+    # The blocks since the upgrade ran on dates before the first date ended:
+    # no snapshot or distribution yet.
+    [ "$SNAPS" = "[]" ] || die "snapshots before the first date has ended: $SNAPS"
+    [ "$DISTS" = "[]" ] || die "distributions before the first date has ended: $DISTS"
+    ok "no snapshot or distribution yet"
+  fi
+  # Each type's state waits at the day before its first date (nothing is
+  # finalized), and the limit rules give the first date's limits.
   for lf in $(echo "$TYPES" | jq -r '.entries[].state.last_finalized_day'); do
     [ "$lf" = "$(( FIRST_DAY - 1 ))" ] || die "a type state's last_finalized_day is $lf, expected $(( FIRST_DAY - 1 ))"
   done
-  ok "no snapshot or distribution yet; both type states at last_finalized_day $(( FIRST_DAY - 1 ))"
+  ok "both type states at last_finalized_day $(( FIRST_DAY - 1 ))"
+  ok "distro timing params: $(Q distro params | jq -c '{approval: .params.approval, finalization: .params.finalization}')"
   for typ in network staking; do
     L=$(Q distro limits "$typ" "$FIRST_DATE" 2>&1) || die "limits $typ $FIRST_DATE: $L"
     echo "$L" | jq -e '.allocation' > /dev/null || die "limits $typ $FIRST_DATE: $L"

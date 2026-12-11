@@ -1,0 +1,341 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"cosmossdk.io/collections"
+
+	sdk "github.com/cosmos/cosmos-sdk/types"
+
+	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
+
+	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
+)
+
+// useDistroLocalUpgradeValues sets DistroLocalSnapshotHeights and
+// DistroLocalParams for the test.
+func useDistroLocalUpgradeValues(t *testing.T, heights, params string) {
+	t.Helper()
+	prevH, prevP := DistroLocalSnapshotHeights, DistroLocalParams
+	t.Cleanup(func() { DistroLocalSnapshotHeights, DistroLocalParams = prevH, prevP })
+	DistroLocalSnapshotHeights, DistroLocalParams = heights, params
+}
+
+// v4_3BackfillFirstDate is three days before the upgrade day (2025-06-01):
+// 2025-05-29, 05-30 and 05-31 have ended at the upgrade block.
+const v4_3BackfillFirstDate = "2025-05-29"
+
+// joinHeights writes heights in DistroLocalSnapshotHeights' form.
+func joinHeights(heights ...int64) string {
+	parts := make([]string, len(heights))
+	for i, h := range heights {
+		parts[i] = fmt.Sprint(h)
+	}
+	return strings.Join(parts, ",")
+}
+
+// The heights' form and the dates they must cover.
+func TestDistroBackfillSnapshots(t *testing.T) {
+	first := dayOf(t, "2027-01-06")
+	block := time.Date(2027, 1, 9, 17, 0, 0, 0, time.UTC) // Jan 6, 7 and 8 have ended
+	const height = 1000
+
+	got, err := distroBackfillSnapshots("100,200,200", first, block, height)
+	require.NoError(t, err)
+	require.Equal(t, []distrotypes.Snapshot{
+		{Day: first, Height: 100}, {Day: first + 1, Height: 200}, {Day: first + 2, Height: 200},
+	}, got)
+	got, err = distroBackfillSnapshots("999,999,999", first, block, height)
+	require.NoError(t, err, "the last height below the upgrade height")
+	require.Len(t, got, 3)
+	// A block at exactly midnight is on the day that midnight starts: Jan 9
+	// has ended too.
+	got, err = distroBackfillSnapshots("1,2,3,4", first, time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC), height)
+	require.NoError(t, err)
+	require.Len(t, got, 4)
+	// A first date on or after the upgrade day needs none.
+	for _, f := range []uint32{first + 3, first + 4} {
+		got, err = distroBackfillSnapshots("", f, block, height)
+		require.NoError(t, err)
+		require.Nil(t, got)
+	}
+
+	for _, tc := range []struct {
+		name, heights string
+		first         uint32
+		want          string
+	}{
+		{"none", "", first, "the distro first date is 2027-01-06, but the upgrade runs on 2027-01-09: a first date before the upgrade day needs a snapshot height for each date from 2027-01-06 through 2027-01-08 (3 in all) in DistroLocalSnapshotHeights (DISTRO_LOCAL_SNAPSHOT_HEIGHTS), and this build has none"},
+		{"too few", "100,200", first, "DistroLocalSnapshotHeights has 2 heights, but the 3 dates from the distro first date 2027-01-06 through 2027-01-08, the day before the upgrade day 2027-01-09, need exactly one each"},
+		{"too many", "100,200,300,400", first, "DistroLocalSnapshotHeights has 4 heights, but the 3 dates"},
+		{"given with a first date on the upgrade day", "100", first + 3, "DistroLocalSnapshotHeights is set, but the distro first date 2027-01-09 is not before the upgrade day 2027-01-09"},
+		{"given with a later first date", "100", first + 5, "DistroLocalSnapshotHeights is set, but the distro first date 2027-01-11 is not before the upgrade day 2027-01-09"},
+		{"decreasing", "100,300,200", first, "DistroLocalSnapshotHeights: 2027-01-08 has height 200, below 2027-01-07's 300: heights must not decrease"},
+		{"at the upgrade height", "100,200,1000", first, "DistroLocalSnapshotHeights: 2027-01-08 has height 1000, not below the upgrade height 1000"},
+		{"above the upgrade height", "1001,1001,1001", first, "DistroLocalSnapshotHeights: 2027-01-06 has height 1001, not below the upgrade height 1000"},
+		{"zero", "0,200,300", first, `DistroLocalSnapshotHeights: entry 1, "0", is not a positive whole number`},
+		{"negative", "100,-200,300", first, `entry 2, "-200", is not a positive whole number`},
+		{"plus sign", "100,+200,300", first, `entry 2, "+200", is not a positive whole number`},
+		{"leading zero", "100,0200,300", first, `entry 2, "0200", is not a positive whole number`},
+		{"space", "100, 200,300", first, `entry 2, " 200", is not a positive whole number`},
+		{"empty entry", "100,,300", first, `entry 2, "", is not a positive whole number`},
+		{"trailing comma", "100,200,300,", first, `entry 4, "", is not a positive whole number`},
+		{"not a number", "100,2e2,300", first, `entry 2, "2e2", is not a positive whole number`},
+		{"too large", "100,200,9223372036854775808", first, `entry 3, "9223372036854775808", is not a positive whole number`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := distroBackfillSnapshots(tc.heights, tc.first, block, height)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+// DistroLocalParams' form, and the module's own validation of the result.
+func TestParseDistroLocalParams(t *testing.T) {
+	o, err := parseDistroLocalParams("")
+	require.NoError(t, err)
+	require.Empty(t, o)
+
+	o, err = parseDistroLocalParams("approval.voting_period=1h,approval.min_interval=0s,approval.tally_interval=1m,finalization.challenge_period=30m,finalization.min_interval=2m")
+	require.NoError(t, err)
+	p := DistroParams()
+	o.apply(&p)
+	want := DistroParams()
+	want.Approval.VotingPeriod = time.Hour
+	want.Approval.MinInterval = 0
+	want.Approval.TallyInterval = time.Minute
+	want.Finalization.ChallengePeriod = 30 * time.Minute
+	want.Finalization.MinInterval = 2 * time.Minute
+	require.Equal(t, want, p)
+	require.Equal(t, "approval.voting_period=1h0m0s,approval.min_interval=0s,approval.tally_interval=1m0s,finalization.challenge_period=30m0s,finalization.min_interval=2m0s", o.String())
+
+	// One key leaves the others at DistroParams'.
+	o, err = parseDistroLocalParams("approval.voting_period=1h")
+	require.NoError(t, err)
+	p = DistroParams()
+	o.apply(&p)
+	want = DistroParams()
+	want.Approval.VotingPeriod = time.Hour
+	require.Equal(t, want, p)
+
+	for _, tc := range []struct{ in, want string }{
+		{"approval.voting_period=59m", "approval.voting_period"},                // below the module's 1h
+		{"approval.voting_period=31d", `"31d" is not a duration`},               // Go durations have no days
+		{"approval.voting_period=721h", "approval.voting_period"},               // above 30 days
+		{"approval.tally_interval=30s", "approval.tally_interval"},              // below 1 minute
+		{"approval.min_interval=-1s", "approval.min_interval"},                  // negative
+		{"finalization.challenge_period=721h", "finalization.challenge_period"}, // above 30 days
+		{"finalization.min_interval=169h", "finalization.min_interval"},         // above 7 days
+		{"approval.voting_period=1h,approval.voting_period=2h", "approval.voting_period is given more than once"},
+		{"approval.votingperiod=1h", `has key "approval.votingperiod"; the keys are approval.voting_period, approval.min_interval, approval.tally_interval, finalization.challenge_period, finalization.min_interval`},
+		{"voting.agents.max_per_operator=1h", `has key "voting.agents.max_per_operator"`},
+		{"approval.voting_period", `entry 1, "approval.voting_period", is not key=duration`},
+		{"approval.voting_period=1h,", `entry 2, "", is not key=duration`},
+		{"approval.voting_period=", `"" is not a duration`},
+		{" approval.voting_period=1h", `has key " approval.voting_period"`},
+		{"approval.voting_period=1h ", `"1h " is not a duration`},
+	} {
+		t.Run(tc.in, func(t *testing.T) {
+			_, err := parseDistroLocalParams(tc.in)
+			require.ErrorContains(t, err, tc.want)
+			require.ErrorContains(t, err, "DistroLocalParams")
+		})
+	}
+	// The range errors are the module's own.
+	_, err = parseDistroLocalParams("approval.voting_period=59m")
+	require.ErrorIs(t, err, distrotypes.ErrInvalidParams)
+}
+
+// A chain not in distroNetworks, first date three days before the upgrade
+// day, built with a snapshot height for each of the three dates and a 1-hour
+// voting period: the upgrade records the heights, the upgrade block opens
+// all three dates of each type for voting with their first tally an hour
+// (less the tolerance) after it, the params are DistroParams but for the
+// voting period, and the remainder is minted through the day before the
+// first date, from the removed module's stored start date.
+func TestV4_3BackfillsDatesBeforeTheUpgradeDay(t *testing.T) {
+	env, ctx, _ := setupV4_3At(t, v4_3BackfillFirstDate, time.Time{})
+	chainApp := env.app
+	require.Nil(t, distroNetworkOf(ctx.ChainID()))
+	firstDay := dayOf(t, v4_3BackfillFirstDate)
+	require.Equal(t, firstDay, chainApp.distroFirstDay)
+	upgradeHeight := ctx.BlockHeight()
+	require.GreaterOrEqual(t, upgradeHeight, int64(2), "setup: room for heights below the upgrade height")
+	heights := []int64{1, 1, upgradeHeight - 1}
+	useDistroLocalUpgradeValues(t, joinHeights(heights...), "approval.voting_period=1h")
+
+	old := removedDistroParams()
+	limit, err := legacydistro.TotalDistributableThrough(old, firstDay-1)
+	require.NoError(t, err)
+	supplyBefore := chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount
+	require.True(t, limit.GT(supplyBefore), "setup: a remainder to mint")
+	ctx = ctx.WithEventManager(sdk.NewEventManager())
+
+	applyV4_3(t, chainApp, ctx)
+
+	// The remainder: the old limit through 2025-05-28, from the stored
+	// start date.
+	require.Equal(t, limit, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount)
+	events := remainderMintEvents(ctx)
+	require.Len(t, events, 1)
+	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
+	require.NoError(t, err)
+	require.Equal(t, limit, es.EmittedBefore)
+
+	// The params: DistroParams with the 1-hour voting period.
+	params, err := chainApp.DistroKeeper.GetParams(ctx)
+	require.NoError(t, err)
+	want := DistroParams()
+	want.Owner = params.Owner
+	want.Approval.VotingPeriod = time.Hour
+	require.Equal(t, want, params)
+	require.NotEmpty(t, params.Owner)
+
+	// The snapshots, as given.
+	for i, h := range heights {
+		s, err := chainApp.DistroKeeper.Snapshots.Get(ctx, firstDay+uint32(i))
+		require.NoError(t, err)
+		require.Equal(t, h, s.Height, distrotypes.DateFromDay(firstDay+uint32(i)))
+	}
+	_, err = chainApp.DistroKeeper.Snapshots.Get(ctx, firstDay+3)
+	require.Error(t, err, "no snapshot of the upgrade day")
+
+	// The upgrade block: its BeginBlock creates and opens every date.
+	upgradeTime := ctx.BlockTime()
+	env.nextBlock(5 * time.Second)
+	firstTally := upgradeTime.Add(time.Hour - DistroConfig().Approval.VotingPeriodTolerance)
+	for _, typ := range []string{DistroTypeNetwork, DistroTypeStaking} {
+		for i := range heights {
+			day := firstDay + uint32(i)
+			d, err := chainApp.DistroKeeper.Distributions.Get(env.ctx, collections.Join(typ, day))
+			require.NoError(t, err, "%s %s", typ, distrotypes.DateFromDay(day))
+			require.Equal(t, distrotypes.StatusVoting, d.Status, "%s %s", typ, distrotypes.DateFromDay(day))
+			require.Equal(t, uint32(1), d.Round)
+			require.True(t, firstTally.Equal(d.NextTallyTime), "%s %s: first tally %s, want %s", typ, distrotypes.DateFromDay(day), d.NextTallyTime, firstTally)
+		}
+		_, err := chainApp.DistroKeeper.Distributions.Get(env.ctx, collections.Join(typ, firstDay+3))
+		require.Error(t, err, "no distribution of the upgrade day yet")
+		_, err = chainApp.DistroKeeper.Distributions.Get(env.ctx, collections.Join(typ, firstDay-1))
+		require.Error(t, err, "no distribution before the first date")
+	}
+	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(env.ctx))
+}
+
+// Without the launch voting period's override, the same backfill's first
+// tally is a day (less the tolerance) after the upgrade block: the override
+// is what moves it.
+func TestV4_3BackfillWithLaunchVotingPeriod(t *testing.T) {
+	env, ctx, _ := setupV4_3At(t, v4_3BackfillFirstDate, time.Time{})
+	h := ctx.BlockHeight() - 1
+	useDistroLocalUpgradeValues(t, joinHeights(h, h, h), "")
+	applyV4_3(t, env.app, ctx)
+	upgradeTime := ctx.BlockTime()
+	env.nextBlock(5 * time.Second)
+	d, err := env.app.DistroKeeper.Distributions.Get(env.ctx, collections.Join(DistroTypeNetwork, dayOf(t, v4_3BackfillFirstDate)))
+	require.NoError(t, err)
+	require.Equal(t, distrotypes.StatusVoting, d.Status)
+	require.True(t, upgradeTime.Add(24*time.Hour-DistroConfig().Approval.VotingPeriodTolerance).Equal(d.NextTallyTime), d.NextTallyTime)
+	params, err := env.app.DistroKeeper.GetParams(env.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 24*time.Hour, params.Approval.VotingPeriod)
+}
+
+// On a chain not in distroNetworks the upgrade refuses wrong build-time
+// values before it changes anything.
+func TestV4_3RefusesWrongLocalValues(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		firstDate string
+		heights   func(h int64) string
+		params    string
+		want      string
+	}{
+		{"no heights", v4_3BackfillFirstDate, func(int64) string { return "" }, "",
+			"the distro first date is 2025-05-29, but the upgrade runs on 2025-06-01: a first date before the upgrade day needs a snapshot height for each date from 2025-05-29 through 2025-05-31 (3 in all)"},
+		{"too few heights", v4_3BackfillFirstDate, func(int64) string { return "1,1" }, "",
+			"DistroLocalSnapshotHeights has 2 heights, but the 3 dates from the distro first date 2025-05-29 through 2025-05-31"},
+		{"too many heights", v4_3BackfillFirstDate, func(int64) string { return "1,1,1,1" }, "",
+			"DistroLocalSnapshotHeights has 4 heights"},
+		{"decreasing heights", v4_3BackfillFirstDate, func(h int64) string { return joinHeights(h+5, h+4, h+4) }, "",
+			"heights must not decrease"},
+		{"a height at the upgrade height", v4_3BackfillFirstDate, func(h int64) string { return joinHeights(1, 1, h) }, "",
+			"2025-05-31 has height"},
+		{"a height of zero", v4_3BackfillFirstDate, func(int64) string { return "0,1,1" }, "",
+			`entry 1, "0", is not a positive whole number`},
+		{"heights with a first date after the upgrade day", v4_3FirstDate, func(int64) string { return "1" }, "",
+			"DistroLocalSnapshotHeights is set, but the distro first date 2025-06-02 is not before the upgrade day 2025-06-01"},
+		{"a voting period below the module's minimum", v4_3BackfillFirstDate, func(int64) string { return "1,1,1" }, "approval.voting_period=30m",
+			"approval.voting_period"},
+		{"an unknown param", v4_3FirstDate, func(int64) string { return "" }, "approval.quorum=1h",
+			`has key "approval.quorum"`},
+		{"a param that is not a duration", v4_3FirstDate, func(int64) string { return "" }, "approval.voting_period=one hour",
+			`"one hour" is not a duration`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, ctx, _ := setupV4_3At(t, tc.firstDate, time.Time{})
+			useDistroLocalUpgradeValues(t, tc.heights(ctx.BlockHeight()), tc.params)
+			requireV4_3Refused(t, env.app, ctx, tc.want)
+		})
+	}
+	// The height check names the upgrade height.
+	env, ctx, _ := setupV4_3At(t, v4_3BackfillFirstDate, time.Time{})
+	h := ctx.BlockHeight()
+	useDistroLocalUpgradeValues(t, joinHeights(1, 1, h), "")
+	requireV4_3Refused(t, env.app, ctx, fmt.Sprintf("DistroLocalSnapshotHeights: 2025-05-31 has height %d, not below the upgrade height %d", h, h))
+}
+
+// The networks in distroNetworks take nothing from the build-time values: a
+// first date before the upgrade day is refused even with heights given, and
+// with a valid first date the upgrade writes DistroParams and no snapshot
+// whatever DistroLocalSnapshotHeights and DistroLocalParams hold.
+func TestV4_3TableNetworksIgnoreLocalValues(t *testing.T) {
+	for _, n := range distroNetworks {
+		t.Run(n.name+" values not read", func(t *testing.T) {
+			useDistroLocalUpgradeValues(t, "not heights", "not params")
+			got, err := distroUpgradeLocalValues(n.chainID, dayOf(t, "2027-01-01"), time.Date(2027, 1, 9, 12, 0, 0, 0, time.UTC), 100)
+			require.NoError(t, err)
+			require.Equal(t, distroUpgradeLocal{}, got)
+			// The same values on a chain not in the table are refused.
+			_, err = distroUpgradeLocalValues("tsc_9000-1", dayOf(t, "2027-01-01"), time.Date(2027, 1, 9, 12, 0, 0, 0, time.UTC), 100)
+			require.Error(t, err)
+		})
+		// After testnet's old start date, so either network's removed
+		// params are read.
+		upgradeTime := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+		t.Run(n.name+" first date before the upgrade day", func(t *testing.T) {
+			env, ctx, _ := setupV4_3At(t, "2026-12-08", upgradeTime)
+			setDistroNetworkFirstDate(t, n.name, "2026-12-08")
+			p := removedDistroParams()
+			p.DistributionStartDate = n.oldStartDate
+			setRemovedDistroState(t, env.app, ctx, p)
+			useDistroLocalUpgradeValues(t, "1", "approval.voting_period=1h")
+			requireV4_3Refused(t, env.app, ctx.WithChainID(n.chainID),
+				"the distro first date is 2026-12-08, but the upgrade runs on 2026-12-09, so it must be that day or later")
+		})
+		t.Run(n.name+" params and snapshots unchanged", func(t *testing.T) {
+			env, ctx, _ := setupV4_3At(t, "2026-12-10", upgradeTime)
+			setDistroNetworkFirstDate(t, n.name, "2026-12-10")
+			p := removedDistroParams()
+			p.DistributionStartDate = n.oldStartDate
+			setRemovedDistroState(t, env.app, ctx, p)
+			// Values that would change the params, and heights that would
+			// be refused, on a chain not in the table.
+			useDistroLocalUpgradeValues(t, "1,2,3", "approval.voting_period=1h,finalization.challenge_period=0s")
+			ctx = ctx.WithChainID(n.chainID)
+			applyV4_3(t, env.app, ctx)
+			params, err := env.app.DistroKeeper.GetParams(ctx)
+			require.NoError(t, err)
+			want := DistroParams()
+			want.Owner = n.owner
+			require.Equal(t, want, params)
+			gs, err := env.app.DistroKeeper.ExportGenesis(ctx)
+			require.NoError(t, err)
+			require.Empty(t, gs.Snapshots)
+		})
+	}
+}

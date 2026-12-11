@@ -79,15 +79,33 @@ endif
 ifeq ($(LINK_STATICALLY),true)
 	ldflags += -linkmode=external -extldflags "-Wl,-z,muldefs -static"
 endif
-# DISTRO_LOCAL_FIRST_DATE, when set (YYYY-MM-DD, UTC), is compiled in as the
-# distro first date of every chain not in the first-date table
-# (app.DistroLocalFirstDate, app/distro_first_dates.go) by build and install.
-# Set it to the planned upgrade day or a later day to rehearse the v4.3
-# upgrade on a local chain (the upgrade mints the old schedule through the
-# day before it). Unset, such a chain starts on its genesis day.
-# It never applies to mainnet or testnet.
+# The distro values of a chain not in the first-date table
+# (app/distro_first_dates.go), compiled in by build and install. None of them
+# applies to mainnet or testnet.
+#   DISTRO_LOCAL_FIRST_DATE (YYYY-MM-DD, UTC): the distro first date
+#     (app.DistroLocalFirstDate). Unset, such a chain starts on its genesis
+#     day. For the v4.3 upgrade it is the upgrade day or a later day, or an
+#     earlier day with DISTRO_LOCAL_SNAPSHOT_HEIGHTS. The upgrade mints the
+#     old schedule through the day before it.
+#   DISTRO_LOCAL_SNAPSHOT_HEIGHTS (comma-separated block heights): one
+#     snapshot height for each date from the first date through the day
+#     before the v4.3 upgrade day, in date order
+#     (app.DistroLocalSnapshotHeights); the upgrade block opens those dates
+#     for voting.
+#   DISTRO_LOCAL_PARAMS (comma-separated key=duration): timing params the
+#     v4.3 upgrade writes in place of the launch values, from
+#     approval.voting_period, approval.min_interval, approval.tally_interval,
+#     finalization.challenge_period and finalization.min_interval
+#     (app.DistroLocalParams), e.g. approval.voting_period=1h.
+# The v4.3 upgrade refuses values it cannot use, before it changes any state.
 ifneq ($(strip $(DISTRO_LOCAL_FIRST_DATE)),)
   ldflags += -X github.com/TrustedSmartChain/tsc/v4/app.DistroLocalFirstDate=$(DISTRO_LOCAL_FIRST_DATE)
+endif
+ifneq ($(strip $(DISTRO_LOCAL_SNAPSHOT_HEIGHTS)),)
+  ldflags += -X github.com/TrustedSmartChain/tsc/v4/app.DistroLocalSnapshotHeights=$(DISTRO_LOCAL_SNAPSHOT_HEIGHTS)
+endif
+ifneq ($(strip $(DISTRO_LOCAL_PARAMS)),)
+  ldflags += -X github.com/TrustedSmartChain/tsc/v4/app.DistroLocalParams=$(DISTRO_LOCAL_PARAMS)
 endif
 ldflags += $(LDFLAGS)
 ldflags := $(strip $(ldflags))

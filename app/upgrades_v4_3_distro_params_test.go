@@ -55,8 +55,8 @@ func TestV4_3RefusesParamsOtherThanTSCs(t *testing.T) {
 	applyV4_3(t, env.app, ctx)
 	stored, err := env.app.DistroKeeper.GetParams(ctx)
 	require.NoError(t, err)
-	require.NoError(t, env.app.checkDistroParamsStored(ctx, stored.Owner))
-	require.ErrorContains(t, env.app.checkDistroParamsStored(ctx, env.operator.String()), "the stored distro params are not TSC's")
+	require.NoError(t, env.app.checkDistroParamsStored(ctx, stored.Owner, nil))
+	require.ErrorContains(t, env.app.checkDistroParamsStored(ctx, env.operator.String(), nil), "the stored distro params are not TSC's")
 }
 
 // The community-pool route as wired on TSC, on the upgraded app: the owner

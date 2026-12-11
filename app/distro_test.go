@@ -272,29 +272,15 @@ func TestDistroFirstDates(t *testing.T) {
 	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", jan9, upgrade), "the app was built with distro first date 2027-01-09")
 	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", jan10, upgrade.Add(48*time.Hour)),
 		"the distro first date is 2027-01-10, but the upgrade runs on 2027-01-11, so it must be that day or later")
-	// A chain not in the table: the same rule, with the app's own date.
-	for _, tc := range []struct {
-		first uint32
-		block time.Time
-		ok    bool
-	}{
-		{jan8, upgrade, false},                     // the day before the upgrade day
-		{jan9, upgrade.Add(48 * time.Hour), false}, // two days before
-		{jan9, upgrade, true},                      // the upgrade day itself
-		{jan10, upgrade, true},                     // the day after
-		{jan11, upgrade, true},                     // two days after
-		{jan14, upgrade, true},                     // five days after
-		// A block at exactly midnight is on the day that midnight starts.
-		{jan9, time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC), false},
-		{jan10, time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC), true},
-		{jan9, time.Date(2027, 1, 9, 23, 59, 59, 999_999_999, time.UTC), true},
-	} {
-		err := checkDistroFirstDay("tsc_9000-1", tc.first, tc.block)
-		if tc.ok {
-			require.NoError(t, err, "%s at %s", distrotypes.DateFromDay(tc.first), tc.block)
-		} else {
-			require.ErrorContains(t, err, "so it must be that day or later", "%s at %s", distrotypes.DateFromDay(tc.first), tc.block)
-		}
+	// A table network: a block at exactly midnight is on the day that
+	// midnight starts.
+	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", jan10, time.Date(2027, 1, 11, 0, 0, 0, 0, time.UTC)), "so it must be that day or later")
+	require.NoError(t, checkDistroFirstDay("tsc_87878-1", jan10, time.Date(2027, 1, 10, 23, 59, 59, 999_999_999, time.UTC)))
+	// A chain not in the table passes whatever its date: a date before the
+	// upgrade day is checked against its snapshot heights instead
+	// (distroBackfillSnapshots, TestDistroBackfillSnapshots).
+	for _, first := range []uint32{jan8, jan9, jan10, jan11, jan14} {
+		require.NoError(t, checkDistroFirstDay("tsc_9000-1", first, upgrade), distrotypes.DateFromDay(first))
 	}
 }
 

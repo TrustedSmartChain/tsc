@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	servertypes "github.com/cosmos/cosmos-sdk/server/types"
@@ -12,18 +14,31 @@ import (
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 )
 
-// One binary runs every TSC network, and each network's distro types start
-// on or after the day its v4.3 upgrade lands. The networks upgrade on
+// One binary runs every TSC network. The networks upgrade to v4.3 on
 // different days, and differ in a few launch values, so these are looked up
 // by chain ID.
 //
-// The upgrade day or later, not before it. The v4.3 handler mints the rest
-// of the removed module's schedule through the day before the first date
-// (mintRemovedDistroRemainder), so the old schedule pays every date before
-// the first date, at the upgrade, and the new module pays every date from
-// the first date. A first date before the upgrade day would have the new
-// module pay dates the old schedule already paid (and needs snapshots the
-// chain does not have).
+// On a network in distroNetworks the distro types start on the day the
+// v4.3 upgrade lands or later, never before it. The v4.3 handler mints the
+// rest of the removed module's schedule through the day before the first
+// date (mintRemovedDistroRemainder), so the old schedule pays every date
+// before the first date, at the upgrade, and the new module pays every date
+// from the first date. A first date before the upgrade day would have the
+// new module pay dates the old schedule already paid, and would need
+// snapshot heights for those dates. No build-time value changes a table
+// network's first date, snapshots or params.
+//
+// A chain not in the table (a local chain, or a throwaway test network such
+// as a copy of mainnet's state under a new chain ID) takes everything from
+// build-time values instead: its first date (DistroLocalFirstDate), and,
+// when that date is before the upgrade day, one snapshot height for each
+// date from the first date through the day before the upgrade day
+// (DistroLocalSnapshotHeights). The upgrade then starts the module with
+// those dates already ended, and the upgrade block opens every one of them
+// for voting. Such a chain can also shorten or lengthen the timing params
+// the upgrade writes (DistroLocalParams). The same rule about the remainder
+// mint applies: the new module pays every date from the first date, whether
+// or not the removed module had paid it.
 //
 // A first date equal to the upgrade day has one exposure. The removed
 // module minted by signature (MsgMint) for dates up to the day of the block
@@ -91,6 +106,13 @@ var distroNetworks = []distroNetwork{
 	},
 }
 
+// The build-time values below apply only to a chain not in distroNetworks.
+// Each is a string the linker sets (-X), from the Makefile variable named
+// with it: `make build DISTRO_LOCAL_FIRST_DATE=... DISTRO_LOCAL_SNAPSHOT_HEIGHTS=...
+// DISTRO_LOCAL_PARAMS=...` passes
+// -X github.com/TrustedSmartChain/tsc/v4/app.<name>=... for each one set.
+// Tests set them directly.
+
 // DistroLocalFirstDate, when set (YYYY-MM-DD), is the first date of every
 // chain not in distroNetworks. Empty, such a chain's types start on the UTC
 // day of its genesis time, or, when no genesis file can be read (the
@@ -98,15 +120,38 @@ var distroNetworks = []distroNetwork{
 // from, and tests), on today's UTC day. It never applies to a network in
 // distroNetworks.
 //
-// To rehearse the v4.3 upgrade on a chain not in the table (a local chain
-// begun on v4.2), build with it set to the planned upgrade day or a later
-// day: `make install DISTRO_LOCAL_FIRST_DATE=YYYY-MM-DD`, which passes
-// -X github.com/TrustedSmartChain/tsc/v4/app.DistroLocalFirstDate=... to the
-// linker. Without it such a chain's first date is its genesis day, which is
-// before the upgrade day unless the chain began that day, and the handler
-// refuses. Tests set it
-// before building an app.
+// To take the v4.3 upgrade on a chain not in the table (a chain begun on
+// v4.2), set it to the upgrade day or a later day, or to an earlier day
+// together with DistroLocalSnapshotHeights. Without it such a chain's first
+// date is its genesis day, which is before the upgrade day unless the chain
+// began that day, and the handler refuses unless the heights are given.
 var DistroLocalFirstDate = ""
+
+// DistroLocalSnapshotHeights, Makefile DISTRO_LOCAL_SNAPSHOT_HEIGHTS, is the
+// snapshot heights the v4.3 upgrade records on a chain not in
+// distroNetworks whose first date is before the upgrade day: a
+// comma-separated list of block heights, one for each date from the first
+// date through the day before the upgrade block's UTC day, in date order
+// ("1200,1500,1500"). Each should be the last block before that date's
+// midnight (UTC); dates after the chain's own history may repeat its last
+// height. The upgrade refuses, before it changes anything, a list that is
+// not exactly one positive whole number per such date, that decreases, or
+// that holds a height at or above the upgrade height
+// (distroBackfillSnapshots), and a list given when the first date is not
+// before the upgrade day. Empty means none.
+var DistroLocalSnapshotHeights = ""
+
+// DistroLocalParams, Makefile DISTRO_LOCAL_PARAMS, overrides timing params
+// the v4.3 upgrade writes on a chain not in distroNetworks: a comma-separated
+// list of key=duration, each key at most once, from approval.voting_period,
+// approval.min_interval, approval.tally_interval,
+// finalization.challenge_period and finalization.min_interval (the module's
+// own names), each duration in Go's form ("1h", "30m", "0s"). A key not
+// given keeps DistroParams' value. The params with the overrides must pass
+// the module's own validation (parseDistroLocalParams). The first tally time
+// of every date the upgrade block opens is fixed from the voting period in
+// force then, so an override applies to those dates too. Empty means none.
+var DistroLocalParams = ""
 
 // distroNetworkOf returns the network of chainID, or nil for a chain not in
 // distroNetworks.
@@ -151,34 +196,214 @@ func distroFirstDay(chainID string, genesisTime func() (time.Time, bool), now ti
 	return uint32(day), nil
 }
 
-// checkDistroFirstDay is what the v4.3 upgrade checks before it starts the
-// distro module on a chain: the chain's first date must be known for
-// certain, and must be the upgrade day or later (see above).
+// checkDistroFirstDay is what the v4.3 upgrade checks of a network in
+// distroNetworks before it starts the distro module: the network's first
+// date must be set, the app must have been built with it (it is, unless the
+// chain ID the app resolved at start-up differs from the block's), and it
+// must not be before the UTC day of the upgrade block. A block at exactly
+// midnight belongs to the day that midnight starts.
 //
-//   - A network in distroNetworks must have its entry set, and the app must
-//     have been built with it (it is, unless the chain ID the app resolved
-//     at start-up differs from the block's).
-//   - The first date must not be before the UTC day of the upgrade block. A
-//     block at exactly midnight belongs to the day that midnight starts.
+// A chain not in the table passes: its first date may be before the upgrade
+// day, and distroBackfillSnapshots then requires its snapshot heights.
 func checkDistroFirstDay(chainID string, appFirstDay uint32, blockTime time.Time) error {
-	if n := distroNetworkOf(chainID); n != nil {
-		if n.firstDate == "" {
-			return fmt.Errorf("the distro first date of %s (chain %s) is not set in this build: set it in distroNetworks (app/distro_first_dates.go) to this upgrade's day or a later one", n.name, chainID)
-		}
-		day, err := distrotypes.DayFromDate(n.firstDate)
-		if err != nil {
-			return fmt.Errorf("distro first date of %s (%s): %w", n.name, chainID, err)
-		}
-		if day != appFirstDay {
-			return fmt.Errorf("the app was built with distro first date %s, but %s (chain %s) has %s", distrotypes.DateFromDay(appFirstDay), n.name, chainID, n.firstDate)
-		}
+	n := distroNetworkOf(chainID)
+	if n == nil {
+		return nil
 	}
-	upgradeDay := distrotypes.DayOf(blockTime)
-	if int64(appFirstDay) < upgradeDay {
+	if n.firstDate == "" {
+		return fmt.Errorf("the distro first date of %s (chain %s) is not set in this build: set it in distroNetworks (app/distro_first_dates.go) to this upgrade's day or a later one", n.name, chainID)
+	}
+	day, err := distrotypes.DayFromDate(n.firstDate)
+	if err != nil {
+		return fmt.Errorf("distro first date of %s (%s): %w", n.name, chainID, err)
+	}
+	if day != appFirstDay {
+		return fmt.Errorf("the app was built with distro first date %s, but %s (chain %s) has %s", distrotypes.DateFromDay(appFirstDay), n.name, chainID, n.firstDate)
+	}
+	if int64(appFirstDay) < distrotypes.DayOf(blockTime) {
 		return fmt.Errorf("the distro first date is %s, but the upgrade runs on %s, so it must be that day or later",
 			distrotypes.DateFromDay(appFirstDay), blockTime.UTC().Format("2006-01-02"))
 	}
 	return nil
+}
+
+// distroUpgradeLocal is what a chain's build-time values add to the distro
+// genesis the v4.3 upgrade writes: timing overrides of DistroParams and the
+// snapshots of dates that ended before the upgrade day. Both are empty on a
+// network in distroNetworks.
+type distroUpgradeLocal struct {
+	params    distroParamOverrides
+	snapshots []distrotypes.Snapshot
+}
+
+// distroUpgradeLocalValues reads and checks the build-time values for the
+// v4.3 upgrade on chainID, at the upgrade block's time and height. A
+// network in distroNetworks gets none: the values are not read at all. Any
+// other chain gets DistroLocalParams (parseDistroLocalParams) and the
+// snapshots from DistroLocalSnapshotHeights (distroBackfillSnapshots).
+func distroUpgradeLocalValues(chainID string, firstDay uint32, blockTime time.Time, blockHeight int64) (distroUpgradeLocal, error) {
+	if distroNetworkOf(chainID) != nil {
+		return distroUpgradeLocal{}, nil
+	}
+	params, err := parseDistroLocalParams(DistroLocalParams)
+	if err != nil {
+		return distroUpgradeLocal{}, err
+	}
+	snapshots, err := distroBackfillSnapshots(DistroLocalSnapshotHeights, firstDay, blockTime, blockHeight)
+	if err != nil {
+		return distroUpgradeLocal{}, err
+	}
+	return distroUpgradeLocal{params: params, snapshots: snapshots}, nil
+}
+
+// distroBackfillSnapshots turns heights (DistroLocalSnapshotHeights' form)
+// into one snapshot for each date from firstDay through the day before the
+// UTC day of blockTime. It refuses, naming what is wrong:
+//   - a height that is not a positive whole number written plainly
+//     ("1200", not "+1200", "01200" or " 1200");
+//   - a count other than the number of such dates, including any heights
+//     when firstDay is not before the upgrade day, and none when it is;
+//   - a height below the previous date's;
+//   - a height at or above blockHeight, the upgrade block's.
+//
+// The module checks the run again when the upgrade writes it
+// (ReplaceEarlierModule, ErrInvalidSeededSnapshot); these checks run first,
+// before the handler changes any state, and say which build-time value is
+// wrong.
+func distroBackfillSnapshots(heights string, firstDay uint32, blockTime time.Time, blockHeight int64) ([]distrotypes.Snapshot, error) {
+	upgradeDay := distrotypes.DayOf(blockTime)
+	upgradeDate := blockTime.UTC().Format("2006-01-02")
+	firstDate := distrotypes.DateFromDay(firstDay)
+	var fields []string
+	if heights != "" {
+		fields = strings.Split(heights, ",")
+	}
+	if int64(firstDay) >= upgradeDay {
+		if len(fields) != 0 {
+			return nil, fmt.Errorf("DistroLocalSnapshotHeights is set, but the distro first date %s is not before the upgrade day %s, so no date needs a snapshot height: build without it",
+				firstDate, upgradeDate)
+		}
+		return nil, nil
+	}
+	need := upgradeDay - int64(firstDay)
+	lastDate := distrotypes.DateFromDay(uint32(upgradeDay - 1))
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("the distro first date is %s, but the upgrade runs on %s: a first date before the upgrade day needs a snapshot height for each date from %s through %s (%d in all) in DistroLocalSnapshotHeights (DISTRO_LOCAL_SNAPSHOT_HEIGHTS), and this build has none",
+			firstDate, upgradeDate, firstDate, lastDate, need)
+	}
+	values := make([]int64, len(fields))
+	for i, f := range fields {
+		v, err := strconv.ParseInt(f, 10, 64)
+		if err != nil || v <= 0 || strconv.FormatInt(v, 10) != f {
+			return nil, fmt.Errorf("DistroLocalSnapshotHeights: entry %d, %q, is not a positive whole number", i+1, f)
+		}
+		values[i] = v
+	}
+	if int64(len(values)) != need {
+		return nil, fmt.Errorf("DistroLocalSnapshotHeights has %d heights, but the %d dates from the distro first date %s through %s, the day before the upgrade day %s, need exactly one each",
+			len(values), need, firstDate, lastDate, upgradeDate)
+	}
+	for i := 1; i < len(values); i++ {
+		if day := firstDay + uint32(i); values[i] < values[i-1] {
+			return nil, fmt.Errorf("DistroLocalSnapshotHeights: %s has height %d, below %s's %d: heights must not decrease",
+				distrotypes.DateFromDay(day), values[i], distrotypes.DateFromDay(day-1), values[i-1])
+		}
+	}
+	snapshots := make([]distrotypes.Snapshot, len(values))
+	for i, v := range values {
+		day := firstDay + uint32(i)
+		if v >= blockHeight {
+			return nil, fmt.Errorf("DistroLocalSnapshotHeights: %s has height %d, not below the upgrade height %d",
+				distrotypes.DateFromDay(day), v, blockHeight)
+		}
+		snapshots[i] = distrotypes.Snapshot{Day: day, Height: v}
+	}
+	return snapshots, nil
+}
+
+// distroLocalParamKeys is the params DistroLocalParams may set, by the
+// module's own names.
+var distroLocalParamKeys = []struct {
+	key string
+	set func(*distrotypes.Params, time.Duration)
+}{
+	{"approval.voting_period", func(p *distrotypes.Params, d time.Duration) { p.Approval.VotingPeriod = d }},
+	{"approval.min_interval", func(p *distrotypes.Params, d time.Duration) { p.Approval.MinInterval = d }},
+	{"approval.tally_interval", func(p *distrotypes.Params, d time.Duration) { p.Approval.TallyInterval = d }},
+	{"finalization.challenge_period", func(p *distrotypes.Params, d time.Duration) { p.Finalization.ChallengePeriod = d }},
+	{"finalization.min_interval", func(p *distrotypes.Params, d time.Duration) { p.Finalization.MinInterval = d }},
+}
+
+// distroParamOverride is one key=duration of DistroLocalParams.
+type distroParamOverride struct {
+	key   string
+	value time.Duration
+	set   func(*distrotypes.Params, time.Duration)
+}
+
+// distroParamOverrides is DistroLocalParams, parsed, in the order given.
+type distroParamOverrides []distroParamOverride
+
+// apply sets each override in p.
+func (o distroParamOverrides) apply(p *distrotypes.Params) {
+	for _, x := range o {
+		x.set(p, x.value)
+	}
+}
+
+// String is the overrides as key=duration pairs, for the log.
+func (o distroParamOverrides) String() string {
+	parts := make([]string, len(o))
+	for i, x := range o {
+		parts[i] = x.key + "=" + x.value.String()
+	}
+	return strings.Join(parts, ",")
+}
+
+// parseDistroLocalParams parses s, DistroLocalParams' form, and checks the
+// result: every entry key=duration with a key of distroLocalParamKeys, given
+// once, and a duration time.ParseDuration reads; then DistroParams with the
+// overrides must pass the module's validation (Params.Validate, which holds
+// each duration to its range: approval.voting_period 1h to 30 days, for
+// instance). Empty s is no override.
+func parseDistroLocalParams(s string) (distroParamOverrides, error) {
+	if s == "" {
+		return nil, nil
+	}
+	var out distroParamOverrides
+	seen := map[string]bool{}
+	for i, entry := range strings.Split(s, ",") {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			return nil, fmt.Errorf("DistroLocalParams: entry %d, %q, is not key=duration", i+1, entry)
+		}
+		var set func(*distrotypes.Params, time.Duration)
+		names := make([]string, len(distroLocalParamKeys))
+		for j, k := range distroLocalParamKeys {
+			names[j] = k.key
+			if k.key == key {
+				set = k.set
+			}
+		}
+		if set == nil {
+			return nil, fmt.Errorf("DistroLocalParams: entry %d, %q, has key %q; the keys are %s", i+1, entry, key, strings.Join(names, ", "))
+		}
+		if seen[key] {
+			return nil, fmt.Errorf("DistroLocalParams: %s is given more than once", key)
+		}
+		seen[key] = true
+		d, err := time.ParseDuration(value)
+		if err != nil {
+			return nil, fmt.Errorf("DistroLocalParams: %s: %q is not a duration: %w", key, value, err)
+		}
+		out = append(out, distroParamOverride{key: key, value: d, set: set})
+	}
+	p := DistroParams()
+	out.apply(&p)
+	if err := p.Validate(); err != nil {
+		return nil, fmt.Errorf("DistroLocalParams %q: %w", s, err)
+	}
+	return out, nil
 }
 
 // distroOldStartDay is the removed distro module's distribution start day

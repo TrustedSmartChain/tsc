@@ -13,9 +13,9 @@
 #      revoked, a zero-fee status update the old way, and a governance
 #      software-upgrade proposal named v4.3, passed;
 #   3. the old node halts at the plan height with UPGRADE "v4.3" NEEDED;
-#   4. a binary built with a first date the day before the upgrade day is
-#      started first and must refuse the upgrade (WRONG_DATE_CHECK=false
-#      skips this);
+#   4. a binary built with a first date the day before the upgrade day and
+#      no snapshot height is started first and must refuse the upgrade
+#      (WRONG_DATE_CHECK=false skips this);
 #   5. the binary built from this working tree takes over, applies the
 #      upgrade and keeps producing blocks;
 #   6. the result is checked against what the handler must leave (see the
@@ -40,22 +40,29 @@
 # after today>` and copied into the run directory. The default puts the
 # first date two days after the upgrade day, so the remainder the upgrade
 # mints covers more than the upgrade day's eve; FIRST_DAY_OFFSET=0 puts it
-# on the upgrade day itself, the earliest allowed. NEW_BINARY=/path skips
-# the build; its compiled first date is checked either way (through `tscd
-# init`), and the script refuses a binary built for another date. The
-# wrongly dated binary (first date the day before the upgrade day) is built
-# the same way, or taken from WRONG_BINARY=/path.
+# on the upgrade day itself. A negative FIRST_DAY_OFFSET (-3, say) puts it
+# that many days before the upgrade day: the binary is then also built with
+# a snapshot height of 1 for each of those dates
+# (DISTRO_LOCAL_SNAPSHOT_HEIGHTS), and the checks expect each type's
+# distributions of those dates open for voting after the upgrade.
+# DISTRO_LOCAL_PARAMS (for example approval.voting_period=1h) is passed to
+# the build when set. NEW_BINARY=/path skips the build; its compiled first
+# date is checked either way (through `tscd init`), and the script refuses a
+# binary built for another date. The wrongly dated binary (first date the
+# day before the upgrade day, with no snapshot height) is built the same
+# way, or taken from WRONG_BINARY=/path.
 #
-# The clock. The new module's first date must not be before the UTC day the
-# upgrade block lands on. The script computes the dates when it starts and
+# The clock. The upgrade block must land on the UTC day the dates were
+# worked out for. The script computes the dates when it starts and
 # refuses to run when fewer than MIN_MINUTES_BEFORE_MIDNIGHT (default 20)
 # minutes remain before 00:00 UTC; it checks again after the builds and
 # after the upgrade that the day did not change.
 #
 # The chain ID must not be in the distro first-date table
 # (app/distro_first_dates.go: tsc_87878-1, tsc_8878788-4): such a chain takes
-# its first date from DISTRO_LOCAL_FIRST_DATE, which is what makes this
-# rehearsal possible.
+# its first date, snapshot heights and timing overrides from the build
+# (DISTRO_LOCAL_FIRST_DATE, DISTRO_LOCAL_SNAPSHOT_HEIGHTS,
+# DISTRO_LOCAL_PARAMS), which is what makes this rehearsal possible.
 #
 # Everything goes in a new directory under WORK_DIR (default
 # build/upgrade-test-v4.3 in this repo), named after the start time;
@@ -233,11 +240,11 @@ kill "$NODE_PID"; wait "$NODE_PID" 2>/dev/null || true; NODE_PID=""
 
 # ---------------------------------------------------------------------------
 if [ "$WRONG_DATE_CHECK" != "false" ]; then
-  step "A binary whose first date is the day before the upgrade day refuses the upgrade"
+  step "A binary whose first date is the day before the upgrade day, with no snapshot height, refuses the upgrade"
   WRONG_LOG="$RUN_DIR/node-v4.3-wrong-date.log"
   start_node "$WRONG_BIN" "$WRONG_LOG"
   echo "pid $NODE_PID, log $WRONG_LOG"
-  WANT="the distro first date is $WRONG_DATE, but the upgrade runs on $UPGRADE_DATE, so it must be that day or later"
+  WANT="the distro first date is $WRONG_DATE, but the upgrade runs on $UPGRADE_DATE: a first date before the upgrade day needs a snapshot height"
   waited=0
   while ! grep -qF "$WANT" "$WRONG_LOG"; do
     [ $waited -ge 120 ] && die "the wrongly dated binary did not refuse the upgrade within 120s (see $WRONG_LOG)"

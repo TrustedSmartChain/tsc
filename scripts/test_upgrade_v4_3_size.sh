@@ -124,6 +124,7 @@ OUT="$RUN_DIR/measurements.txt"
 
 case "$SHAPE" in real|one|few) ;; *) die "SHAPE must be real, one or few" ;; esac
 case "$RUNNING" in 1|4) ;; *) die "RUNNING must be 1 or 4" ;; esac
+[ "$FIRST_DAY_OFFSET" -ge 0 ] || die "FIRST_DAY_OFFSET must be 0 or more here: this script does not check dates before the upgrade day"
 if [ "$MIDNIGHT" = "true" ] && [ "$FIRST_DAY_OFFSET" != 0 ]; then
   die "MIDNIGHT=true needs FIRST_DAY_OFFSET=0: the first midnight after the upgrade must end the first date"
 fi
