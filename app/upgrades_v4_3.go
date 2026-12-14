@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 
 	"cosmossdk.io/math"
@@ -53,8 +54,8 @@ const (
 	// without them, which halts the chain at the upgrade height. (A chain
 	// not in distroNetworks takes these from build-time values instead,
 	// distro_first_dates.go.) The
-	// handler mints the rest of the removed module's schedule through the
-	// day before the first date itself, so no last MsgMint is needed. With
+	// handler mints the rest of TSC's schedule through the day before the
+	// first date itself, so no last MsgMint is needed. With
 	// the first date on the upgrade day, a MsgMint that day before the
 	// upgrade block is paid again by the new module (distro_first_dates.go);
 	// the handler then mints nothing.
@@ -80,29 +81,38 @@ const (
 //     months_in_halving_period other than 48 (DistroCycleYears) or a denom
 //     other than DistroRewardDenom;
 //  2. checks the chain's distro first date (checkDistroFirstDay): for a
-//     network in distroNetworks, set and the upgrade day or later. A chain
-//     not in the table may have a first date before the upgrade day; it
+//     network in distroNetworks, set and the upgrade day or later. On every
+//     chain it must be on or after 2026-07-04, the day algorithm version 2
+//     takes effect, the only version the genesis registers
+//     (checkDistroFirstDayCovered). A chain not in the table may have a
+//     first date before the upgrade day; it
 //     then needs one snapshot height for each date from the first date
 //     through the day before the upgrade day, from the build-time
 //     DistroLocalSnapshotHeights, which are checked here
 //     (distroUpgradeLocalValues), along with the build-time timing
 //     overrides DistroLocalParams. Build-time values never apply to a
 //     network in the table;
-//  3. resolves the distro module owner (distroOwner): the network's entry,
+//  3. checks the app was built with the supply check of the block's chain
+//     (checkDistroSupplyConfig: on with base 0 on mainnet, off on testnet,
+//     DistroLocalSupply elsewhere);
+//  4. resolves the distro module owner (distroOwner): the network's entry,
 //     which must be set (a network with no owner refuses), or
 //     x/license's owner on a chain not in the table;
-//  4. makes the stored distro module account a module account with the
+//  5. makes the stored distro module account a module account with the
 //     Minter and Burner permissions, keeping its account number, sequence
 //     and balance, where it is not one already (mainnet's is), and stores
 //     that module account where no account is stored
 //     (ensureDistroModuleAccount);
-//  5. mints the rest of the removed module's schedule through the day
-//     before the first date (mintRemovedDistroRemainder): the old limit
-//     less the supply, if positive, to the removed module's receiving
-//     address;
-//  6. reads the total supply of aTSC, after that mint, which becomes the
+//  6. mints the rest of TSC's schedule through the day before the first
+//     date (mintRemovedDistroRemainder): the schedule's total through that
+//     day, ScheduledEmissionThrough of DistroLimitRules, the total the
+//     supply check and the module's own claim checks use, less the supply,
+//     if positive, to the removed module's receiving address. It refuses to
+//     mint where that total is above what the removed module's own schedule
+//     allowed through the same day;
+//  7. reads the total supply of aTSC, after that mint, which becomes the
 //     module's emitted_before;
-//  7. replaces the removed module with the new one (ReplaceEarlierModule):
+//  8. replaces the removed module with the new one (ReplaceEarlierModule):
 //     every key of the distro store is deleted and the module's genesis runs
 //     with distroUpgradeGenesis, which TSC's types and limit rules must
 //     accept, or the upgrade fails. The genesis carries the snapshots of
@@ -112,9 +122,10 @@ const (
 //     distro param is set: DistroParams (a challenge bond of 100 TSC,
 //     DistroChallengeBondTSC; slashed bonds to the community pool; the
 //     validator group enabled at 51% and the trusted group at 75%, the
-//     license and stakeholder groups disabled at 0; algorithm version 1 in
-//     effect from 2025-03-29), with step 2's timing overrides on a
-//     chain not in the table, and the network's owner.
+//     license and stakeholder groups disabled at 0), with step 2's timing
+//     overrides on a chain not in the table, and the network's owner. The
+//     only algorithm version is version 2, in effect from 2026-07-04, with
+//     tree format version 1 (DistroGenesis); version 1 is not registered.
 //     No access grant and no trusted member is set, on any chain: grants are
 //     given by message after the upgrade, and the trusted members are added
 //     by MsgAddTrustedMembers on upgrade day. Their addresses are kept out
@@ -125,11 +136,11 @@ const (
 //     overrides included, with the bond set (checkDistroParamsStored), and
 //     refuses unless the
 //     stored trusted members are none (checkDistroTrustedMembersStored);
-//  8. sets the distro entry of the version map to the version the app's
+//  9. sets the distro entry of the version map to the version the app's
 //     distro module reports, 3 (distroConsensusVersionOffset; the removed
 //     module was at 2, so the stored version goes up), so RunMigrations
 //     runs nothing for the module;
-//  9. runs the module migrations: x/network 2 -> 3 rewrites its settings
+//  10. runs the module migrations: x/network 2 -> 3 rewrites its settings
 //     without max_gasless_gas, max_gasless_msgs and max_gasless_tx_bytes
 //     (fields 8 to 10), the limits on a zero-fee tx now being the
 //     fee-exemption gate's code (feeexempt.go: mainnet's 700,000 gas and
@@ -138,9 +149,13 @@ const (
 //     quantities); x/license 2 -> 3 adds license vote settings and holder
 //     vote weights (none on a version 2 store) and 3 -> 4 adds license
 //     holds (none on a version 3 store);
-//  10. puts every active tsc.node.nano license on hold, dated by its
-//     start_date (holdNanoLicenses);
-//  11. sets the license vote weights (setDistroLicenseVoteWeights), which the
+//  11. sets the tsc.node.nano license type's hold period to 90 days
+//     (setNanoHoldPeriod, DistroNanoHoldDays), so every Nano license issued
+//     after the upgrade is issued on hold under its start_date plus 90 days;
+//  12. puts every active tsc.node.nano license not yet held on hold, under
+//     its start_date plus 90 days, the day a license issued now would be
+//     held under, which may be in the future (holdNanoLicenses);
+//  13. sets the license vote weights (setDistroLicenseVoteWeights), which the
 //     distro module's license voter group reads; the group is disabled at
 //     launch, and the weights are set so it can be enabled later by a params
 //     change, without another upgrade.
@@ -180,13 +195,19 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	if err := checkDistroFirstDay(ctx.ChainID(), app.distroFirstDay, ctx.BlockTime()); err != nil {
 		return nil, err
 	}
+	if err := checkDistroFirstDayCovered(app.distroFirstDay); err != nil {
+		return nil, err
+	}
 	local, err := distroUpgradeLocalValues(ctx.ChainID(), app.distroFirstDay, ctx.BlockTime(), ctx.BlockHeight())
 	if err != nil {
 		return nil, err
 	}
-	if distroNetworkOf(ctx.ChainID()) != nil && (DistroLocalSnapshotHeights != "" || DistroLocalParams != "") {
-		ctx.Logger().Info("Ignoring DistroLocalSnapshotHeights and DistroLocalParams: they apply only to a chain not in distroNetworks",
+	if distroNetworkOf(ctx.ChainID()) != nil && (DistroLocalSnapshotHeights != "" || DistroLocalParams != "" || DistroLocalSupply != "") {
+		ctx.Logger().Info("Ignoring DistroLocalSnapshotHeights, DistroLocalParams and DistroLocalSupply: they apply only to a chain not in distroNetworks",
 			"chain_id", ctx.ChainID())
+	}
+	if err := app.checkDistroSupplyConfig(ctx.ChainID()); err != nil {
+		return nil, err
 	}
 	owner, err := app.distroOwner(ctx)
 	if err != nil {
@@ -215,9 +236,12 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 		return nil, err
 	}
 	distroVersion := app.ModuleManager.GetVersionMap()[distrotypes.ModuleName]
+	supplyCfg := app.DistroKeeper.GetConfig().Supply
 	ctx.Logger().Info("Replaced the distro module",
 		"first_date", distrotypes.DateFromDay(app.distroFirstDay), "emitted_before", emittedBefore.String(), "owner", owner,
-		"previous_version", fromVM[distrotypes.ModuleName], "version", distroVersion)
+		"previous_version", fromVM[distrotypes.ModuleName], "version", distroVersion,
+		"algorithm_version", DistroAlgorithmVersion, "algorithm_effective_date", DistroAlgorithmVersionEffectiveDate,
+		"supply_check", supplyCfg.Check, "supply_base", supplyCfg.Base.String())
 	if len(local.snapshots) > 0 {
 		ctx.Logger().Info("Recorded the snapshots of the distro dates before the upgrade day; this block opens them for voting",
 			"from", distrotypes.DateFromDay(local.snapshots[0].Day), "through", distrotypes.DateFromDay(local.snapshots[len(local.snapshots)-1].Day),
@@ -245,7 +269,10 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 		return nil, err
 	}
 
-	// x/license is at version 4 now, with holds.
+	// x/license is at version 4 now, with holds and hold periods.
+	if err := app.setNanoHoldPeriod(ctx); err != nil {
+		return nil, err
+	}
 	if err := app.holdNanoLicenses(ctx); err != nil {
 		return nil, err
 	}
@@ -287,7 +314,8 @@ const removedDistroMonthsInHalvingPeriod = 48
 // expectedStartDay (the network's, distroOldStartDay), its halving period 48
 // months and its denom DistroRewardDenom. Anything else means this binary is
 // on a chain it was not written for. The remainder the handler mints is
-// computed from these params.
+// TSC's schedule total less the supply, and it is refused where that total
+// is above the limit these params give (mintRemovedDistroRemainder).
 func checkRemovedDistroParams(p legacydistro.Params, expectedStartDay uint32) error {
 	day, err := distrotypes.DayFromDate(p.DistributionStartDate)
 	if err != nil {
@@ -308,37 +336,58 @@ func checkRemovedDistroParams(p legacydistro.Params, expectedStartDay uint32) er
 }
 
 // EventTypeV4_3RemainderMint is the event the v4.3 upgrade emits when it
-// mints the rest of the removed distro module's schedule.
+// mints the rest of TSC's schedule before the first date.
 const EventTypeV4_3RemainderMint = "v4_3_distro_remainder_mint"
 
-// mintRemovedDistroRemainder mints what the removed distro module's
-// schedule still allowed through the day before firstDay, so the old
-// schedule pays every date before the new module's first: the old limit
-// through firstDay-1 (legacydistro.TotalDistributableThrough, v4.2.0's
-// figure from the stored params) less the supply of the denom now, the
-// basis v4.2.0's MsgMint checked its limit against. The coins move as
-// MsgMint moved them: minted to the distro module account, then sent to the
-// params' receiving_address. The old supply cap needs no check of its own:
-// the limit never exceeds it.
+// mintRemovedDistroRemainder mints what TSC's schedule still allows through
+// the day before firstDay, so every date before the new module's first is
+// paid at the upgrade, and the new module pays every date from the first:
+// the schedule's total through firstDay-1, ScheduledEmissionThrough of
+// DistroLimitRules (every day's amount from 2025-03-29, each truncated to
+// its date's precision), less the supply of the denom now, the basis
+// v4.2.0's MsgMint checked its limit against. It is the same total the
+// distro module checks claims against (its schedule check, and the supply
+// check where it is on), so the supply after the mint and the module's
+// schedule start from one figure (the TSC design's Technical reference,
+// section 5). The coins move as MsgMint moved them: minted to the distro
+// module account, then sent to the params' receiving_address.
 //
-// A remainder of zero or less mints nothing (a chain already minted to, or
-// past, the old limit: testnet is past it, and so is a chain whose MsgMint
-// ran on the upgrade day when the first date is that day). A positive remainder with a
-// receiving address that is missing, not a valid address or blocked from
-// receiving funds fails the upgrade.
+// It mints no more than the removed module's own schedule allowed: its
+// limit through the same day (legacydistro.TotalDistributableThrough,
+// v4.2.0's figure from the stored params, which checkRemovedDistroParams
+// has already checked are the schedule's) is worked out too, and a positive
+// remainder is refused while the schedule's total is above it. On mainnet's
+// params it is never above: each day's amount is truncated to 8 decimal
+// places, so the total runs a little below the old pro-rata figure. The old
+// supply cap needs no check of its own: neither total exceeds it.
+//
+// A remainder of zero or less mints nothing and logs the excess (a chain
+// already minted to, or past, the total: testnet is past it, and so is a
+// chain whose MsgMint ran on the upgrade day when the first date is that
+// day). A positive remainder with a receiving address that is missing, not
+// a valid address or blocked from receiving funds fails the upgrade.
 func (app *ChainApp) mintRemovedDistroRemainder(ctx sdk.Context, old legacydistro.Params, firstDay uint32) error {
 	throughDay := firstDay - 1
 	through := distrotypes.DateFromDay(throughDay)
-	limit, err := legacydistro.TotalDistributableThrough(old, throughDay)
+	limit, err := DistroLimitRules.ScheduledEmissionThrough(ctx, throughDay)
+	if err != nil {
+		return fmt.Errorf("TSC's schedule total through %s: %w", through, err)
+	}
+	oldLimit, err := legacydistro.TotalDistributableThrough(old, throughDay)
 	if err != nil {
 		return fmt.Errorf("the removed distro module's limit through %s: %w", through, err)
 	}
 	supply := app.BankKeeper.GetSupply(ctx, old.Denom).Amount
 	remainder := limit.Sub(supply)
 	if !remainder.IsPositive() {
-		ctx.Logger().Info("Minted nothing for the removed distro module's schedule: the supply is at or above its limit",
-			"through_date", through, "limit", limit.String(), "supply", supply.String())
+		ctx.Logger().Info("Minted nothing for the schedule before the first date: the supply is at or above the schedule's total",
+			"through_date", through, "schedule_total", limit.String(), "supply", supply.String(),
+			"excess", remainder.Neg().String(), "removed_module_limit", oldLimit.String())
 		return nil
+	}
+	if limit.GT(oldLimit) {
+		return fmt.Errorf("cannot mint the remainder of %s%s through %s: TSC's schedule total through that day, %s, is above the removed distro module's own limit, %s, by %s; minting more than the old schedule allowed needs a decision",
+			remainder, old.Denom, through, limit, oldLimit, limit.Sub(oldLimit))
 	}
 	if old.ReceivingAddress == "" {
 		return fmt.Errorf("cannot mint the removed distro module's remainder of %s%s through %s: its receiving_address is not set", remainder, old.Denom, through)
@@ -364,7 +413,42 @@ func (app *ChainApp) mintRemovedDistroRemainder(ctx sdk.Context, old legacydistr
 	))
 	ctx.Logger().Info("Minted the rest of the removed distro module's schedule",
 		"amount", coins.String(), "receiving_address", old.ReceivingAddress, "through_date", through,
-		"limit", limit.String(), "supply_before", supply.String())
+		"schedule_total", limit.String(), "supply_before", supply.String(),
+		"removed_module_limit", oldLimit.String(), "below_removed_module_limit_by", oldLimit.Sub(limit).String())
+	return nil
+}
+
+// checkDistroFirstDayCovered refuses a first date before 2026-07-04
+// (DistroAlgorithmVersionEffectiveDay): the genesis registers algorithm
+// version 2 alone, in effect from that day, so a type starting earlier would
+// have dates no version covers, which the module refuses at genesis. The
+// check runs before the handler changes any state, and says which value to
+// change. Mainnet's first date (2027-01-01) passes; a chain outside the
+// network table whose first date (DistroLocalFirstDate, else its genesis
+// day) is earlier, for example a chain begun on v4.2 before 2026-07-04
+// without DistroLocalFirstDate, is refused.
+func checkDistroFirstDayCovered(firstDay uint32) error {
+	if firstDay < DistroAlgorithmVersionEffectiveDay {
+		return fmt.Errorf("the distro first date is %s, before %s, the day algorithm version %d takes effect, the only version the v4.3 genesis registers: a first date must be on or after %s (for a chain not in distroNetworks, set DistroLocalFirstDate, DISTRO_LOCAL_FIRST_DATE)",
+			distrotypes.DateFromDay(firstDay), DistroAlgorithmVersionEffectiveDate, DistroAlgorithmVersion, DistroAlgorithmVersionEffectiveDate)
+	}
+	return nil
+}
+
+// checkDistroSupplyConfig refuses the upgrade unless the distro keeper was
+// built with the supply check of chainID (distroSupplyFor): the app builds
+// its config from the chain ID it resolved at start-up, and the upgrade
+// block's chain must be that one. The check runs before any state changes.
+func (app *ChainApp) checkDistroSupplyConfig(chainID string) error {
+	want, err := distroSupplyFor(chainID)
+	if err != nil {
+		return err
+	}
+	got := app.DistroKeeper.GetConfig().Supply
+	if got.Check != want.Check || got.Base.IsNil() || !got.Base.Equal(want.Base) {
+		return fmt.Errorf("the app was built with the distro supply check %v and base %s, but chain %s has check %v and base %s",
+			got.Check, got.Base, chainID, want.Check, want.Base)
+	}
 	return nil
 }
 
@@ -385,21 +469,58 @@ func (app *ChainApp) distroOwner(ctx sdk.Context) (string, error) {
 	return lp.Owner, nil
 }
 
+// setNanoHoldPeriod sets the tsc.node.nano license type's hold period to
+// DistroNanoHoldDays (90) through x/license's SetLicenseTypeHoldDays, so
+// every Nano license issued after the upgrade is issued on hold under its
+// start_date plus 90 days, the available_date its rewards carry. It reads
+// the type back and refuses the upgrade unless the period is stored. It runs
+// after x/license's own migrations and before holdNanoLicenses, which dates
+// the existing licenses by it. A chain without the type fails the upgrade.
+func (app *ChainApp) setNanoHoldPeriod(ctx sdk.Context) error {
+	if err := app.LicenseKeeper.SetLicenseTypeHoldDays(ctx, DistroNanoLicenseType, DistroNanoHoldDays); err != nil {
+		return fmt.Errorf("set the %s hold period to %d days: %w", DistroNanoLicenseType, DistroNanoHoldDays, err)
+	}
+	lt, found, err := app.LicenseKeeper.GetLicenseType(ctx, DistroNanoLicenseType)
+	if err != nil {
+		return fmt.Errorf("read the %s license type back: %w", DistroNanoLicenseType, err)
+	}
+	if !found || lt.HoldDays != DistroNanoHoldDays {
+		return fmt.Errorf("the %s license type's hold period reads %d days after it was set to %d", DistroNanoLicenseType, lt.HoldDays, DistroNanoHoldDays)
+	}
+	ctx.Logger().Info("Set the "+DistroNanoLicenseType+" hold period", "hold_days", DistroNanoHoldDays)
+	return nil
+}
+
 // holdNanoLicenses puts every active tsc.node.nano license not yet held on
-// hold, dated by its start_date, through x/license's HoldExistingLicense:
-// licenses of one holder with one start date share one hold, as if issued
-// held that day. Revoked licenses and licenses already held are skipped.
+// hold, through x/license's HoldExistingLicense, under the day
+// HoldDayForStart gives: its start_date plus the type's hold period (90
+// days, setNanoHoldPeriod), as if it were issued now, and the available_date
+// every reward of the license carries. The day may be in the future; the
+// hold then cannot be released before it. Licenses of one holder with one
+// start date share one hold. Revoked licenses and licenses already held are
+// skipped. A hold is released only by MsgReleaseLicenseHold, on or after its
+// day; the chain never ends one.
 //
-// A start_date after the upgrade block's UTC day, or one that is not a
-// valid date from 1970-01-02, is held on the block's day instead, with a log
-// line naming the license, so one license cannot halt the upgrade.
-// x/license has always accepted a future start_date at issue (it checks
-// only the form of the date and that an end date is not before it), so a
-// future date can be on the chain; a malformed one cannot (issue and
-// genesis check the form), and the fallback for it is only a guard.
+// A license whose start_date gives no hold day is still held, so that no
+// Nano license is left unheld, and the upgrade does not stop on a date
+// problem in stored data; each such license is logged, and the totals are
+// in the summary line:
+//   - a start_date that is not a usable date (empty, not a canonical
+//     YYYY-MM-DD, or before 1970-01-01, which x/license's issue checks have
+//     not always refused) is held on the upgrade day: no start + 90 exists,
+//     and a pre-1970 one would be long past;
+//   - a start_date whose day plus 90 is after 9999-12-31 (a start_date from
+//     9999-10-03 on) is held on 9999-12-31, the last day a hold can have,
+//     the nearest day not before start + 90.
 //
-// Any other refusal fails the upgrade. Holding changes no license count and
-// no vote weight.
+// Either way no reward can be claimed against such a hold before someone
+// granted hold.release releases it, and a reward is claimable only when its
+// available_date is the hold's day.
+//
+// Any other refusal fails the upgrade: an unknown license type or one with
+// no hold period, a stored holder that is not canonical, and a hold for the
+// license's (holder, day) that is already released (ErrHoldAlreadyReleased).
+// Holding changes no license count and no vote weight.
 func (app *ChainApp) holdNanoLicenses(ctx sdk.Context) error {
 	licenses, err := app.LicenseKeeper.LicensesOfType(ctx, DistroNanoLicenseType)
 	if err != nil {
@@ -414,7 +535,7 @@ func (app *ChainApp) holdNanoLicenses(ctx sdk.Context) error {
 		day    uint32
 	}
 	holds := map[holdKey]struct{}{}
-	held, revoked, alreadyHeld := 0, 0, 0
+	held, revoked, alreadyHeld, future, onUpgradeDay, onLastDay := 0, 0, 0, 0, 0, 0
 	for _, l := range licenses {
 		switch {
 		case l.Status != licensetypes.StatusActive:
@@ -424,11 +545,27 @@ func (app *ChainApp) holdNanoLicenses(ctx sdk.Context) error {
 			alreadyHeld++
 			continue
 		}
-		day, err := licensetypes.HoldDayFromDate(l.StartDate)
-		if err != nil || day == 0 || day > today {
-			ctx.Logger().Info("Holding a license on the upgrade day: its start_date is not a past or present date",
-				"license_id", l.Id, "start_date", l.StartDate, "hold_date", licensetypes.HoldDate(today))
-			day = today
+		day, err := app.LicenseKeeper.HoldDayForStart(ctx, DistroNanoLicenseType, l.StartDate)
+		if err != nil {
+			if !errors.Is(err, licensetypes.ErrInvalidHoldDate) {
+				return fmt.Errorf("hold %s license %d (start_date %q): %w", DistroNanoLicenseType, l.Id, l.StartDate, err)
+			}
+			if _, startErr := licensetypes.HoldDayFromDate(l.StartDate); startErr == nil {
+				// A usable start_date whose day plus the period is after
+				// MaxHoldDay.
+				day = licensetypes.MaxHoldDay
+				onLastDay++
+				ctx.Logger().Info("Holding a license on the last day a hold can have: its start_date plus the hold period is after it",
+					"license_id", l.Id, "start_date", l.StartDate, "hold_date", licensetypes.HoldDate(day), "reason", err.Error())
+			} else {
+				day = today
+				onUpgradeDay++
+				ctx.Logger().Info("Holding a license on the upgrade day: its start_date is not a usable date",
+					"license_id", l.Id, "start_date", l.StartDate, "hold_date", licensetypes.HoldDate(day), "reason", err.Error())
+			}
+		}
+		if day > today {
+			future++
 		}
 		if err := app.LicenseKeeper.HoldExistingLicense(ctx, l.Id, day); err != nil {
 			return fmt.Errorf("hold %s license %d (start_date %q) on %s: %w", DistroNanoLicenseType, l.Id, l.StartDate, licensetypes.HoldDate(day), err)
@@ -437,7 +574,9 @@ func (app *ChainApp) holdNanoLicenses(ctx sdk.Context) error {
 		holds[holdKey{l.Holder, day}] = struct{}{}
 	}
 	ctx.Logger().Info("Held the existing "+DistroNanoLicenseType+" licenses",
-		"licenses_held", held, "holds", len(holds), "revoked_skipped", revoked, "already_held_skipped", alreadyHeld)
+		"licenses_held", held, "holds", len(holds), "held_after_the_upgrade_day", future,
+		"held_on_the_upgrade_day_for_an_unusable_start_date", onUpgradeDay, "held_on_9999_12_31", onLastDay,
+		"revoked_skipped", revoked, "already_held_skipped", alreadyHeld)
 	return nil
 }
 

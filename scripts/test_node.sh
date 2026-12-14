@@ -221,12 +221,12 @@ from_scratch () {
   update_test_genesis `printf '.app_state["license"]["params"]["owner"]="%s"' $KEY3_ADDR`
   update_test_genesis `printf '.app_state["network"]["params"]["owner"]="%s"' $KEY3_ADDR`
   # x/distro. Its genesis is tscd's default (app/distro_types.go): TSC's
-  # parameters, the 21,000,000 TSC cap and algorithm version 1, effective
-  # from 2025-03-29 on every chain. A chain ID not in
+  # parameters, the 21,000,000 TSC cap and algorithm version 2, effective
+  # from 2026-07-04 on every chain (no version 1). A chain ID not in
   # app/distro_first_dates.go (any local chain, including this script's
   # default tsc_8878788-1; the table holds only tsc_87878-1 and
   # tsc_8878788-4) starts its types on the day of its genesis time, which
-  # algorithm version 1 covers. The owner and the trusted voter group are set
+  # algorithm version 2 covers. The owner and the trusted voter group are set
   # here: the trusted group is enabled at 75% (with the validators at 51%,
   # the launch groups), and with no members no date could be approved. KEY3,
   # a throwaway local test key, is the one member. Real trusted addresses never go in this repository: on mainnet

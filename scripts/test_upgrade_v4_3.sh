@@ -6,8 +6,8 @@
 #      state shaped like mainnet where the v4.3 handler reads it (the removed
 #      x/distro's params, the license and node catalog, an operator with
 #      licenses and an active node, x/network's gasless settings), and a
-#      supply below the old schedule's limit, so the upgrade has a remainder
-#      to mint;
+#      supply below TSC's schedule total through the day before the first
+#      date, so the upgrade has a remainder to mint;
 #   2. on v4.2.0: tsc.node.nano licenses for two more holders with
 #      different start dates (one of them after the upgrade day), one
 #      revoked, a zero-fee status update the old way, and a governance

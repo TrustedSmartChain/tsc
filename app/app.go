@@ -652,12 +652,20 @@ func NewChainApp(
 	if err := DistroLimitRules.Validate(); err != nil {
 		panic(fmt.Sprintf("invalid distro limit rules: %s", err))
 	}
+	// The supply check differs by network (DistroConfigFor): on for
+	// mainnet, off elsewhere unless a chain outside the network table turns
+	// it on at build time. The v4.3 upgrade checks the app was built with
+	// the block's chain's (checkDistroSupplyConfig).
+	distroCfg, err := distroConfig(distroChainID)
+	if err != nil {
+		panic(err)
+	}
 	app.DistroKeeper = distrokeeper.NewKeeper(
 		appCodec,
 		runtime.NewKVStoreService(keys[distrotypes.StoreKey]),
 		logger,
 		authAddr,
-		distroConfig(),
+		distroCfg,
 		distroTypes(app.distroFirstDay),
 		DistroLimitRules,
 		app.NetworkKeeper,

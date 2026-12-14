@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"cosmossdk.io/collections"
+	"cosmossdk.io/math"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -16,6 +17,94 @@ import (
 
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
 )
+
+// useDistroLocalSupply sets DistroLocalSupply for the apps the test builds
+// after it.
+func useDistroLocalSupply(t *testing.T, v string) {
+	t.Helper()
+	prev := DistroLocalSupply
+	t.Cleanup(func() { DistroLocalSupply = prev })
+	DistroLocalSupply = v
+}
+
+// DistroLocalSupply's form: empty or check=false is off with base 0,
+// check=true,base=N is on with base N, and anything else is refused, naming
+// the value. It applies to a chain not in the table only.
+func TestParseDistroLocalSupply(t *testing.T) {
+	for in, want := range map[string]distrotypes.SupplyConfig{
+		"":                       {Check: false, Base: math.ZeroInt()},
+		"check=false":            {Check: false, Base: math.ZeroInt()},
+		"check=true,base=0":      {Check: true, Base: math.ZeroInt()},
+		"base=0,check=true":      {Check: true, Base: math.ZeroInt()},
+		"check=true,base=123456": {Check: true, Base: math.NewInt(123456)},
+		"check=true,base=21000000000000000000000000": {Check: true, Base: DistroSupplyCap},
+	} {
+		got, err := parseDistroLocalSupply(in)
+		require.NoError(t, err, in)
+		require.Equal(t, want.Check, got.Check, in)
+		require.True(t, want.Base.Equal(got.Base), in)
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"check=true", "check=true needs a base"},
+		{"base=0", "check is required"},
+		{"check=false,base=0", "a base is given with check=false"},
+		{"check=yes,base=0", `check is "yes"; it must be true or false`},
+		{"check=TRUE,base=0", `check is "TRUE"`},
+		{"check=true,base=-1", `"-1" is not a plain non-negative whole number of aTSC`},
+		{"check=true,base=+1", `"+1" is not a plain`},
+		{"check=true,base=01", `"01" is not a plain`},
+		{"check=true,base=1e18", `"1e18" is not a plain`},
+		{"check=true,base=", `"" is not a plain`},
+		{"check=true,base= 1", `" 1" is not a plain`},
+		{"check=true,base=1,base=2", "base is given more than once"},
+		{"check=true,check=true,base=1", "check is given more than once"},
+		{"check=true,cap=1", `has key "cap"; the keys are check and base`},
+		{"check=true,base=1,", `entry 3, "", is not key=value`},
+		{"on", `entry 1, "on", is not key=value`},
+	} {
+		_, err := parseDistroLocalSupply(tc.in)
+		require.ErrorContains(t, err, tc.want, tc.in)
+		require.ErrorContains(t, err, "DistroLocalSupply", tc.in)
+	}
+
+	// A chain not in the table reads it; a table network never does.
+	useDistroLocalSupply(t, "check=true,base=7")
+	c, err := DistroConfigFor("tsc_9000-1")
+	require.NoError(t, err)
+	require.True(t, c.Supply.Check)
+	require.Equal(t, "7", c.Supply.Base.String())
+	for _, n := range distroNetworks {
+		c, err := DistroConfigFor(n.chainID)
+		require.NoError(t, err, n.name)
+		require.Equal(t, n.supplyCheck, c.Supply.Check, n.name)
+		require.True(t, c.Supply.Base.IsZero(), n.name)
+	}
+	useDistroLocalSupply(t, "check=maybe")
+	_, err = DistroConfigFor("tsc_9000-1")
+	require.ErrorContains(t, err, "DistroLocalSupply")
+	_, err = DistroConfigFor("tsc_87878-1")
+	require.NoError(t, err, "mainnet does not read it")
+}
+
+// A chain not in the table built with DistroLocalSupply runs the upgrade with
+// that supply check; built without it, the check is off. The upgrade refuses
+// an app whose supply check is not its chain's.
+func TestV4_3LocalSupplyCheck(t *testing.T) {
+	t.Run("on", func(t *testing.T) {
+		useDistroLocalSupply(t, "check=true,base=1000")
+		env, ctx, _ := setupV4_3(t)
+		applyV4_3(t, env.app, ctx)
+		supply := env.app.DistroKeeper.GetConfig().Supply
+		require.True(t, supply.Check)
+		require.Equal(t, "1000", supply.Base.String())
+	})
+	t.Run("a build that differs from the chain's", func(t *testing.T) {
+		useDistroLocalSupply(t, "check=true,base=1000")
+		env, ctx, _ := setupV4_3(t)
+		DistroLocalSupply = "check=true,base=999"
+		requireV4_3Refused(t, env.app, ctx, "the app was built with the distro supply check true and base 1000, but chain chain-test has check true and base 999")
+	})
+}
 
 // useDistroLocalUpgradeValues sets DistroLocalSnapshotHeights and
 // DistroLocalParams for the test.
@@ -26,9 +115,9 @@ func useDistroLocalUpgradeValues(t *testing.T, heights, params string) {
 	DistroLocalSnapshotHeights, DistroLocalParams = heights, params
 }
 
-// v4_3BackfillFirstDate is three days before the upgrade day (2025-06-01):
-// 2025-05-29, 05-30 and 05-31 have ended at the upgrade block.
-const v4_3BackfillFirstDate = "2025-05-29"
+// v4_3BackfillFirstDate is three days before the upgrade day (2026-12-01):
+// 2026-11-28, 11-29 and 11-30 have ended at the upgrade block.
+const v4_3BackfillFirstDate = "2026-11-28"
 
 // joinHeights writes heights in DistroLocalSnapshotHeights' form.
 func joinHeights(heights ...int64) string {
@@ -157,7 +246,7 @@ func TestParseDistroLocalParams(t *testing.T) {
 // all three dates of each type for voting with their first tally an hour
 // (less the tolerance) after it, the params are DistroParams but for the
 // voting period, and the remainder is minted through the day before the
-// first date, from the removed module's stored start date.
+// first date: TSC's schedule total through that day.
 func TestV4_3BackfillsDatesBeforeTheUpgradeDay(t *testing.T) {
 	env, ctx, _ := setupV4_3At(t, v4_3BackfillFirstDate, time.Time{})
 	chainApp := env.app
@@ -169,17 +258,20 @@ func TestV4_3BackfillsDatesBeforeTheUpgradeDay(t *testing.T) {
 	heights := []int64{1, 1, upgradeHeight - 1}
 	useDistroLocalUpgradeValues(t, joinHeights(heights...), "approval.voting_period=1h")
 
-	old := removedDistroParams()
-	limit, err := legacydistro.TotalDistributableThrough(old, firstDay-1)
+	limit, err := DistroLimitRules.ScheduledEmissionThrough(ctx, firstDay-1)
 	require.NoError(t, err)
+	// 609 days, 2025-03-29 to 2026-11-27, at 7,186.85831622 TSC.
+	require.Equal(t, mustInt(t, "7186858316220000000000").MulRaw(609), limit)
+	old, err := legacydistro.TotalDistributableThrough(removedDistroParams(), firstDay-1)
+	require.NoError(t, err)
+	require.True(t, old.GT(limit))
 	supplyBefore := chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount
 	require.True(t, limit.GT(supplyBefore), "setup: a remainder to mint")
 	ctx = ctx.WithEventManager(sdk.NewEventManager())
 
 	applyV4_3(t, chainApp, ctx)
 
-	// The remainder: the old limit through 2025-05-28, from the stored
-	// start date.
+	// The remainder: the schedule's total through 2026-11-27.
 	require.Equal(t, limit, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount)
 	events := remainderMintEvents(ctx)
 	require.Len(t, events, 1)
@@ -256,19 +348,19 @@ func TestV4_3RefusesWrongLocalValues(t *testing.T) {
 		want      string
 	}{
 		{"no heights", v4_3BackfillFirstDate, func(int64) string { return "" }, "",
-			"the distro first date is 2025-05-29, but the upgrade runs on 2025-06-01: a first date before the upgrade day needs a snapshot height for each date from 2025-05-29 through 2025-05-31 (3 in all)"},
+			"the distro first date is 2026-11-28, but the upgrade runs on 2026-12-01: a first date before the upgrade day needs a snapshot height for each date from 2026-11-28 through 2026-11-30 (3 in all)"},
 		{"too few heights", v4_3BackfillFirstDate, func(int64) string { return "1,1" }, "",
-			"DistroLocalSnapshotHeights has 2 heights, but the 3 dates from the distro first date 2025-05-29 through 2025-05-31"},
+			"DistroLocalSnapshotHeights has 2 heights, but the 3 dates from the distro first date 2026-11-28 through 2026-11-30"},
 		{"too many heights", v4_3BackfillFirstDate, func(int64) string { return "1,1,1,1" }, "",
 			"DistroLocalSnapshotHeights has 4 heights"},
 		{"decreasing heights", v4_3BackfillFirstDate, func(h int64) string { return joinHeights(h+5, h+4, h+4) }, "",
 			"heights must not decrease"},
 		{"a height at the upgrade height", v4_3BackfillFirstDate, func(h int64) string { return joinHeights(1, 1, h) }, "",
-			"2025-05-31 has height"},
+			"2026-11-30 has height"},
 		{"a height of zero", v4_3BackfillFirstDate, func(int64) string { return "0,1,1" }, "",
 			`entry 1, "0", is not a positive whole number`},
 		{"heights with a first date after the upgrade day", v4_3FirstDate, func(int64) string { return "1" }, "",
-			"DistroLocalSnapshotHeights is set, but the distro first date 2025-06-02 is not before the upgrade day 2025-06-01"},
+			"DistroLocalSnapshotHeights is set, but the distro first date 2026-12-02 is not before the upgrade day 2026-12-01"},
 		{"a voting period below the module's minimum", v4_3BackfillFirstDate, func(int64) string { return "1,1,1" }, "approval.voting_period=30m",
 			"approval.voting_period"},
 		{"an unknown param", v4_3FirstDate, func(int64) string { return "" }, "approval.quorum=1h",
@@ -286,7 +378,7 @@ func TestV4_3RefusesWrongLocalValues(t *testing.T) {
 	env, ctx, _ := setupV4_3At(t, v4_3BackfillFirstDate, time.Time{})
 	h := ctx.BlockHeight()
 	useDistroLocalUpgradeValues(t, joinHeights(1, 1, h), "")
-	requireV4_3Refused(t, env.app, ctx, fmt.Sprintf("DistroLocalSnapshotHeights: 2025-05-31 has height %d, not below the upgrade height %d", h, h))
+	requireV4_3Refused(t, env.app, ctx, fmt.Sprintf("DistroLocalSnapshotHeights: 2026-11-30 has height %d, not below the upgrade height %d", h, h))
 }
 
 // The networks in distroNetworks take nothing from the build-time values: a
@@ -308,6 +400,7 @@ func TestV4_3TableNetworksIgnoreLocalValues(t *testing.T) {
 		// params are read.
 		upgradeTime := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
 		t.Run(n.name+" first date before the upgrade day", func(t *testing.T) {
+			useDistroChainConfig(t, n.chainID)
 			env, ctx, _ := setupV4_3At(t, "2026-12-08", upgradeTime)
 			setDistroNetworkFirstDate(t, n.name, "2026-12-08")
 			p := removedDistroParams()
@@ -318,6 +411,8 @@ func TestV4_3TableNetworksIgnoreLocalValues(t *testing.T) {
 				"the distro first date is 2026-12-08, but the upgrade runs on 2026-12-09, so it must be that day or later")
 		})
 		t.Run(n.name+" params and snapshots unchanged", func(t *testing.T) {
+			useDistroChainConfig(t, n.chainID)
+			useDistroLocalSupply(t, "check=true,base=5")
 			env, ctx, _ := setupV4_3At(t, "2026-12-10", upgradeTime)
 			setDistroNetworkFirstDate(t, n.name, "2026-12-10")
 			p := removedDistroParams()
@@ -326,6 +421,13 @@ func TestV4_3TableNetworksIgnoreLocalValues(t *testing.T) {
 			// Values that would change the params, and heights that would
 			// be refused, on a chain not in the table.
 			useDistroLocalUpgradeValues(t, "1,2,3", "approval.voting_period=1h,finalization.challenge_period=0s")
+			// The supply at TSC's schedule total through the day before the
+			// first date: nothing to mint, whatever the network's old
+			// schedule (testnet's started later, and its old limit is
+			// lower).
+			total, err := DistroLimitRules.ScheduledEmissionThrough(ctx, dayOf(t, "2026-12-09"))
+			require.NoError(t, err)
+			raiseSupply(t, env.app, ctx, total.Sub(env.app.BankKeeper.GetSupply(ctx, BaseDenom).Amount))
 			ctx = ctx.WithChainID(n.chainID)
 			applyV4_3(t, env.app, ctx)
 			params, err := env.app.DistroKeeper.GetParams(ctx)
@@ -336,6 +438,10 @@ func TestV4_3TableNetworksIgnoreLocalValues(t *testing.T) {
 			gs, err := env.app.DistroKeeper.ExportGenesis(ctx)
 			require.NoError(t, err)
 			require.Empty(t, gs.Snapshots)
+			// The supply check is the table's, not DistroLocalSupply's.
+			supply := env.app.DistroKeeper.GetConfig().Supply
+			require.Equal(t, n.supplyCheck, supply.Check)
+			require.True(t, supply.Base.IsZero())
 		})
 	}
 }

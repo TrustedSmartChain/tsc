@@ -89,12 +89,15 @@ func useMaxVoteConfig(t *testing.T) {
 	require.Len(t, maxRewardDenom, distrotypes.MaxRewardDenomBytes)
 	prev := distroConfig
 	t.Cleanup(func() { distroConfig = prev })
-	distroConfig = func() distrotypes.Config {
-		c := prev()
+	distroConfig = func(chainID string) (distrotypes.Config, error) {
+		c, err := prev(chainID)
+		if err != nil {
+			return c, err
+		}
 		c.RewardDenom = maxRewardDenom
 		c.Limits.MaxProofDepth = 64
 		c.Limits.MaxImplementationIdBytes = distrotypes.MaxImplementationIDBytes
-		return c
+		return c, nil
 	}
 }
 
@@ -137,9 +140,14 @@ func maxAllocation() sdkmath.Int {
 	return sdkmath.NewIntFromBigInt(new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1)))
 }
 
-// maxAmount is (2^256 - 1) / 32: 32 of them add up to less than 2^256.
+// maxAmount is the largest amount each of the 32 reward-type limits of
+// 1/32 allows: the allocation of 2^256 - 1 truncated to the precision of
+// the vote's date (TSC's precision steps, 8 decimal places in cycle 1),
+// divided by 32 and truncated again. 32 of them add up to less than 2^256.
 func maxAmount() sdkmath.Int {
-	return maxAllocation().QuoRaw(32)
+	unit := sdkmath.NewIntWithDecimal(1, 10)
+	trunc := func(x sdkmath.Int) sdkmath.Int { return x.Quo(unit).Mul(unit) }
+	return trunc(trunc(maxAllocation()).QuoRaw(32))
 }
 
 // setMaxVoteState writes the stored state described above.
@@ -157,7 +165,7 @@ func (env *gaslessEnv) setMaxVoteState() {
 	require.NoError(t, k.EmissionSettings.Set(ctx, es))
 
 	maxVersion := func(version, effectiveDay uint32) distrotypes.AlgorithmVersion {
-		return distrotypes.AlgorithmVersion{Version: version, EffectiveDay: effectiveDay, Precision: distrotypes.MaxPrecision, FormatVersion: 1}
+		return distrotypes.AlgorithmVersion{Version: version, EffectiveDay: effectiveDay, FormatVersion: 1}
 	}
 	require.NoError(t, k.AlgorithmVersions.Set(ctx, math.MaxUint32-1, maxVersion(math.MaxUint32-1, day)))
 	require.NoError(t, k.AlgorithmVersions.Set(ctx, math.MaxUint32, maxVersion(math.MaxUint32, day+1000)))

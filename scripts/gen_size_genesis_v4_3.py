@@ -18,8 +18,11 @@ then calls this to add, in place:
   - the 47 active tsc.node.nano licenses over 8 holders as mainnet holds them
     (19, 19, 2, 2, 2, 1, 1, 1; six of the holders also hold trust licenses),
     one revoked, with start dates spread over the months before the upgrade
-    day and three that the v4.3 handler must hold on the upgrade day: one
-    after it, "1970-01-01" (day 0) and "0001-01-01" (before 1970). v4.2.0's
+    day, one after it, "1970-01-01" (day 0) and "0001-01-01" (before 1970).
+    The v4.3 handler holds each under its start date plus 90 days (the
+    tsc.node.nano hold period), the one after the upgrade day and day 0
+    included, and "0001-01-01", which gives no hold day, on the upgrade day.
+    v4.2.0's
     genesis checks a start date's form only, so these import; a date of
     another form does not, and so cannot be on the chain;
   - one activation key per holder and one active node per active license
@@ -73,6 +76,8 @@ from datetime import date, timedelta
 E18 = 10**18
 DENOM = "aTSC"
 TRUST, NANO = "tsc.node.trust", "tsc.node.nano"
+# The tsc.node.nano hold period the v4.3 upgrade sets (DistroNanoHoldDays).
+NANO_HOLD_DAYS = 90
 TRUST_NODE, NANO_NODE = "tsc.trust", "tsc.nano"
 TRUST_WEIGHT, NANO_WEIGHT, CAP = 100, 5, 20_000
 
@@ -276,15 +281,16 @@ def main():
     nano_holders = holders[-6:] if len(holders) >= 8 else holders[:6]
     nano_holders = nano_holders + [addr("%s/nano/%d" % (shape, i)) for i in range(8 - len(nano_holders))]
     U = upgrade_day
+    H = NANO_HOLD_DAYS
     nano_plan = [  # (holder index, start date, count, expected hold day)
-        (0, day_date(U - 2), 18, U - 2), (0, day_date(U - 8), 1, U - 8),
-        (1, day_date(U - 2), 19, U - 2),
-        (2, day_date(U - 146), 2, U - 146),
-        (3, day_date(U - 145), 2, U - 145),
-        (4, day_date(U - 71), 2, U - 71),
-        (5, day_date(U + 5), 1, U),       # after the upgrade day
-        (6, "1970-01-01", 1, U),          # day 0
-        (7, "0001-01-01", 1, U),          # before 1970
+        (0, day_date(U - 2), 18, U - 2 + H), (0, day_date(U - 8), 1, U - 8 + H),
+        (1, day_date(U - 2), 19, U - 2 + H),
+        (2, day_date(U - 146), 2, U - 146 + H),
+        (3, day_date(U - 145), 2, U - 145 + H),
+        (4, day_date(U - 71), 2, U - 71 + H),
+        (5, day_date(U + 5), 1, U + 5 + H),  # after the upgrade day
+        (6, "1970-01-01", 1, H),             # day 0: held 1970-04-01
+        (7, "0001-01-01", 1, U),             # before 1970, no hold day: the upgrade day
     ]
     holds, held_ids = {}, []
     for hi, start, c, hold_day in nano_plan:
@@ -299,7 +305,7 @@ def main():
     for i in range(extra_nano):
         h, d = holders[i % len(holders)], U - 1 - (i * 7919) % 300
         held_ids.append(add_license(h, NANO, day_date(d)))
-        holds[(h, d)] = holds.get((h, d), 0) + 1
+        holds[(h, d + H)] = holds.get((h, d + H), 0) + 1
 
     lic = app["license"]
     by_type = {}

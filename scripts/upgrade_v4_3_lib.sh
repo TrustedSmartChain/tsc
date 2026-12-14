@@ -231,8 +231,9 @@ old_chain_activity() {
   ok "zero-fee status update on v4.2.0 (gas 200000, no fee)"
 
   # Nano licenses for two more holders, with start dates in the past, one
-  # after the upgrade day (held on the upgrade day), and one revoked (not
-  # held). The operator's two start on the upgrade day.
+  # after the upgrade day, and one revoked (not held). The operator's two
+  # start on the upgrade day. The upgrade holds each under its start date
+  # plus 90 days.
   D1=$(day_to_date $(( UPGRADE_DAY - 30 )))
   D2=$(day_to_date $(( UPGRADE_DAY - 10 )))
   DFUT=$(day_to_date $(( UPGRADE_DAY + 5 )))
@@ -278,7 +279,7 @@ verify_upgrade() {
 
   step "Verifying the upgrade"
 
-  for marker in "Minted the rest of the removed distro module's schedule" "Replaced the distro module" "Held the existing tsc.node.nano licenses" "Holding a license on the upgrade day"; do
+  for marker in "Minted the rest of the removed distro module's schedule" "Replaced the distro module" "Set the tsc.node.nano hold period" "Held the existing tsc.node.nano licenses"; do
     grep -qF "$marker" "$VERIFY_LOG" || die "no \"$marker\" in $VERIFY_LOG"
     ok "log: $(grep -m1 -F "$marker" "$VERIFY_LOG" | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-400)"
   done
@@ -304,19 +305,23 @@ verify_upgrade() {
   curl -s "http://127.0.0.1:$REST/nodelabs/distro/params" | jq -e '.params.owner' > /dev/null || die "REST /nodelabs/distro/params does not answer"
   ok "REST /nodelabs/distro/params answers"
 
-  # The remainder mint. The old limit through the day before the first date,
-  # computed here on its own: 10,500,000 TSC per 1,461-day period from
-  # 2025-03-29, pro rata by days elapsed counting the last day, so through day
-  # D it is 10500000e18 * (D - 20176 + 1) / 1461, truncated (inside the first
-  # period, which ends on 2029-03-28, day 21636).
+  # The remainder mint. TSC's schedule total through the day before the
+  # first date, computed here on its own: cycle 1 (2025-03-29, day 20176,
+  # through 2029-03-28, day 21636) pays 7,186.85831622 TSC a day at
+  # precision 8, so through day D it is (D - 20176 + 1) * 7186858316220000000000
+  # aTSC. The removed module's own pro-rata limit, 10500000e18 * (D - 20176 +
+  # 1) / 1461 truncated, is never below it in cycle 1; the upgrade would
+  # refuse otherwise.
   THROUGH_DAY=$(( FIRST_DAY - 1 ))
-  [ $THROUGH_DAY -le 21636 ] || die "the script's formula covers the first period only"
-  LIMIT=$(echo "10500000${E18} * ($THROUGH_DAY - 20176 + 1) / 1461" | bc)
+  [ $THROUGH_DAY -le 21636 ] || die "the script's formula covers the first cycle only"
+  LIMIT=$(echo "($THROUGH_DAY - 20176 + 1) * 7186858316220000000000" | bc)
+  OLD_LIMIT=$(echo "10500000${E18} * ($THROUGH_DAY - 20176 + 1) / 1461" | bc)
+  [ "$(echo "$OLD_LIMIT >= $LIMIT" | bc)" = "1" ] || die "the schedule total $LIMIT is above the old limit $OLD_LIMIT"
   REMAINDER=$(echo "$LIMIT - $SUPPLY_BEFORE" | bc)
   [ "$(echo "$REMAINDER > 0" | bc)" = "1" ] || die "setup: no remainder (supply $SUPPLY_BEFORE, limit $LIMIT)"
   SUPPLY_AT_UPGRADE=$(supply "$NEW_BIN" --height "$UPGRADE_HEIGHT")
-  [ "$SUPPLY_AT_UPGRADE" = "$LIMIT" ] || die "the supply at the upgrade height is $SUPPLY_AT_UPGRADE, expected the old limit through $(day_to_date $THROUGH_DAY), $LIMIT"
-  ok "supply at the upgrade height = the old limit through $(day_to_date $THROUGH_DAY): $LIMIT"
+  [ "$SUPPLY_AT_UPGRADE" = "$LIMIT" ] || die "the supply at the upgrade height is $SUPPLY_AT_UPGRADE, expected the schedule total through $(day_to_date $THROUGH_DAY), $LIMIT"
+  ok "supply at the upgrade height = the schedule total through $(day_to_date $THROUGH_DAY): $LIMIT (the old limit, $OLD_LIMIT, is $(echo "$OLD_LIMIT - $LIMIT" | bc) aTSC more)"
   RECEIVER_AFTER=$(balance "$NEW_BIN" "$RECEIVER")
   [ "$(echo "$RECEIVER_AFTER - $RECEIVER_BEFORE" | bc)" = "$REMAINDER" ] || die "the receiving address rose by $(echo "$RECEIVER_AFTER - $RECEIVER_BEFORE" | bc), expected $REMAINDER"
   ok "receiving address $RECEIVER rose by exactly the remainder, $REMAINDER"
@@ -367,9 +372,10 @@ verify_upgrade() {
     ok "limits $typ $FIRST_DATE: allocation $(echo "$L" | jq -r '.allocation')"
   done
   AV=$(Q distro algorithm-versions | jq -c '.algorithm_versions')
-  # Version 1 is in effect from 2025-03-29 (day 20176), the old schedule's
-  # origin, whatever the first date.
-  [ "$(echo "$AV" | jq -r '.[0].effective_day')" = "20176" ] || die "algorithm versions: $AV"
+  # Only version 2, in effect from 2026-07-04 (day 20638), tree format 1,
+  # whatever the first date.
+  echo "$AV" | jq -e 'length == 1 and (.[0].version | tostring) == "2" and (.[0].effective_day | tostring) == "20638" and (.[0].format_version | tostring) == "1"' > /dev/null \
+    || die "algorithm versions: $AV"
   ok "algorithm versions: $AV"
 
   VS=$(Q license vote-settings | jq -c '.vote_settings')
@@ -379,16 +385,24 @@ verify_upgrade() {
   W=$(Q license holder-vote-weight "$OPERATOR" 2>/dev/null | jq -c . || echo "(no query)")
   echo "  operator's vote weight: $W"
 
-  # The nano holds: one per (holder, start date), unreleased; holder2's
-  # license from after the upgrade day is held on the upgrade day; the revoked
-  # license is not held; the trust license is not held.
+  # The tsc.node.nano hold period is 90 days; tsc.node.trust has none.
+  HD=$(Q license license-type tsc.node.nano | jq -r '.license_type.hold_days // 0')
+  [ "$HD" = "90" ] || die "tsc.node.nano hold_days is $HD, expected 90"
+  HDT=$(Q license license-type tsc.node.trust | jq -r '.license_type.hold_days // 0')
+  [ "$HDT" = "0" ] || die "tsc.node.trust hold_days is $HDT, expected none"
+  ok "hold periods: tsc.node.nano 90 days, tsc.node.trust none"
+
+  # The nano holds: one per (holder, start date), each under its start date
+  # plus 90 days, unreleased, the future one too; the revoked license is not
+  # held; the trust license is not held.
   HOLDS=$(Q license unreleased-license-holds | jq -c '[.holds[] | "\(.holder)|\(.hold_day)|\(.count)|\(.released // false)"] | sort')
+  HU=$(( UPGRADE_DAY + 90 )); H1=$(( UPGRADE_DAY - 30 + 90 )); H2=$(( UPGRADE_DAY - 10 + 90 )); HF=$(( UPGRADE_DAY + 5 + 90 ))
   WANT_HOLDS=$(jq -nc --arg o "$OPERATOR" --arg h1 "$HOLDER1" --arg h2 "$HOLDER2" \
-    --arg u "$UPGRADE_DAY" --arg d1 "$(( UPGRADE_DAY - 30 ))" --arg d2 "$(( UPGRADE_DAY - 10 ))" \
-    '["\($o)|\($u)|2|false", "\($h1)|\($d1)|2|false", "\($h1)|\($d2)|1|false", "\($h2)|\($d1)|2|false", "\($h2)|\($u)|1|false"] | sort')
+    --arg u "$HU" --arg d1 "$H1" --arg d2 "$H2" --arg f "$HF" \
+    '["\($o)|\($u)|2|false", "\($h1)|\($d1)|2|false", "\($h1)|\($d2)|1|false", "\($h2)|\($d1)|2|false", "\($h2)|\($f)|1|false"] | sort')
   [ "$HOLDS" = "$WANT_HOLDS" ] || die "holds: $HOLDS, expected $WANT_HOLDS"
-  ok "nano holds (holder|hold day|count|released): $HOLDS"
-  for h in "$OPERATOR|$UPGRADE_DATE|2" "$HOLDER1|$D1|2" "$HOLDER1|$D2|1" "$HOLDER2|$D1|2" "$HOLDER2|$UPGRADE_DATE|1"; do
+  ok "nano holds (holder|hold day|count|released), start + 90: $HOLDS"
+  for h in "$OPERATOR|$(day_to_date $HU)|2" "$HOLDER1|$(day_to_date $H1)|2" "$HOLDER1|$(day_to_date $H2)|1" "$HOLDER2|$(day_to_date $H1)|2" "$HOLDER2|$(day_to_date $HF)|1"; do
     IFS='|' read -r hh hd hc <<< "$h"
     got=$(Q license license-hold "$hh" tsc.node.nano "$hd" | jq -r '.hold.count')
     [ "$got" = "$hc" ] || die "license-hold $hh $hd: count $got, expected $hc"

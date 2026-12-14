@@ -87,9 +87,23 @@ func TestDistroConfigPin(t *testing.T) {
 			MaxWalletsPerHoldMsg:     100,
 		},
 		Performance: distrotypes.PerformanceConfig{MaxFinalizationsPerBlock: 1, MaxPrunePerBlock: 500},
+		// Off here: DistroConfigFor sets it by network.
+		Supply: distrotypes.SupplyConfig{Check: false, Base: math.ZeroInt()},
 	}
 	require.Equal(t, want, DistroConfig())
 	require.NoError(t, DistroConfig().Validate())
+
+	// DistroConfigFor is DistroConfig with the chain's supply check: on with
+	// base 0 for mainnet's chain ID, off with base 0 for testnet's and for
+	// every chain not in the table built without DistroLocalSupply.
+	for chainID, check := range map[string]bool{"tsc_87878-1": true, "tsc_8878788-4": false, "tsc_87878-2": false, "chain-test": false, "": false} {
+		c, err := DistroConfigFor(chainID)
+		require.NoError(t, err, chainID)
+		w := want
+		w.Supply = distrotypes.SupplyConfig{Check: check, Base: math.ZeroInt()}
+		require.Equal(t, w, c, chainID)
+		require.True(t, c.Supply.Base.IsZero(), chainID)
+	}
 }
 
 // The fields of the params and the config that TSC leaves at their zero
@@ -108,6 +122,8 @@ var (
 	}
 	distroConfigZeroOnPurpose = map[string]string{
 		"Approval.Lockstep": "lockstep is deferred in the module and must be false",
+		"Supply.Check":      "differs by network; DistroConfigFor sets it (on for mainnet)",
+		"Supply.Base":       "differs by network; DistroConfigFor sets it (0 on mainnet)",
 	}
 )
 

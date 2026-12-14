@@ -3,11 +3,13 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"math"
+	stdmath "math"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"cosmossdk.io/math"
 
 	servertypes "github.com/cosmos/cosmos-sdk/server/types"
 
@@ -15,15 +17,17 @@ import (
 )
 
 // One binary runs every TSC network. The networks upgrade to v4.3 on
-// different days, and differ in a few launch values, so these are looked up
-// by chain ID.
+// different days, and differ in a few launch values (the first date, the old
+// module's start date, the distro owner and the distro supply check), so
+// these are looked up by chain ID.
 //
 // On a network in distroNetworks the distro types start on the day the
 // v4.3 upgrade lands or later, never before it. The v4.3 handler mints the
-// rest of the removed module's schedule through the day before the first
-// date (mintRemovedDistroRemainder), so the old schedule pays every date
-// before the first date, at the upgrade, and the new module pays every date
-// from the first date. A first date before the upgrade day would have the
+// rest of TSC's schedule through the day before the first date
+// (mintRemovedDistroRemainder: the schedule's total through that day less
+// the supply, never above what the removed module's own schedule allowed),
+// so every date before the first date is paid at the upgrade, and the new
+// module pays every date from the first date. A first date before the upgrade day would have the
 // new module pay dates the old schedule already paid, and would need
 // snapshot heights for those dates. No build-time value changes a table
 // network's first date, snapshots or params.
@@ -36,7 +40,8 @@ import (
 // (DistroLocalSnapshotHeights). The upgrade then starts the module with
 // those dates already ended, and the upgrade block opens every one of them
 // for voting. Such a chain can also shorten or lengthen the timing params
-// the upgrade writes (DistroLocalParams). The same rule about the remainder
+// the upgrade writes (DistroLocalParams), and turn on the distro supply
+// check with a base of its own (DistroLocalSupply). The same rule about the remainder
 // mint applies: the new module pays every date from the first date, whether
 // or not the removed module had paid it.
 //
@@ -44,7 +49,7 @@ import (
 // module minted by signature (MsgMint) for dates up to the day of the block
 // it ran in, so a MsgMint on the upgrade day before the upgrade block can
 // already have minted part or all of that day. The handler then finds the
-// supply above the old limit through the day before, mints nothing (it logs
+// supply above the schedule's total through the day before, mints nothing (it logs
 // "Minted nothing"), and whatever that MsgMint took for the upgrade day is
 // paid again by the new module, which pays the whole day. That is accepted:
 // the handler does not refuse it. With a later first date, a MsgMint on the
@@ -74,18 +79,35 @@ type distroNetwork struct {
 	// the network's own admin key. Empty means not chosen: the v4.3
 	// upgrade then refuses to run on the network.
 	owner string
+	// supplyCheck is the distro config's supply.check on the network: when
+	// on, each paying claim must leave the aTSC supply within supplyBase
+	// plus the schedule's total through the day before (the module's D-164).
+	// Turn it on only where nothing but the distro module mints aTSC.
+	supplyCheck bool
+	// supplyBase is the distro config's supply.base on the network, in aTSC,
+	// written as a plain non-negative integer: the supply the schedule's
+	// totals do not include. "0" when they include all of it.
+	supplyBase string
 }
 
 // distroNetworks is the table of the networks' v4.3 values.
 //
-// Each firstDate must be the UTC day of the block the network's v4.3
+// Every firstDate must also be on or after 2026-07-04, the day algorithm
+// version 2 takes effect (checkDistroFirstDayCovered). Each firstDate must be the UTC day of the block the network's v4.3
 // upgrade runs in, or a later day. A network whose entry is empty cannot
 // take the upgrade (checkDistroFirstDay). Mainnet's is 2027-01-01, the TSC
 // design's start date for both types (TSC design decision D-9); its v4.3
 // upgrade lands in December 2026, before that date, so it seeds no
-// snapshots, and the handler mints the removed module's schedule through
-// 2026-12-31 (D-14). Testnet's is still to set (TO SET AT RELEASE): until
+// snapshots, and the handler mints TSC's schedule through 2026-12-31
+// (D-14). Testnet's is still to set (TO SET AT RELEASE): until
 // it is, testnet refuses the upgrade.
+// The supply check is on for mainnet, with base 0 (the TSC design's
+// Technical reference, section 3: x/distro v2 is the only minter of aTSC,
+// and the v4.3 upgrade's last mint brings the supply to the schedule's total
+// through the day before the first date, so the schedule's totals count all
+// of it; the design marks base 0 "to confirm" by the burn check). It is off
+// on testnet, whose old module started on another date, so its supply does
+// not follow the schedule.
 // TestDistroFirstDates pins the table, so changing a value means editing it
 // there too.
 //
@@ -100,19 +122,23 @@ var distroNetworks = []distroNetwork{
 		firstDate:    "2027-01-01", // TSC design decision D-9
 		oldStartDate: "2025-03-29",
 		owner:        "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl", // the owner of x/license and x/network on mainnet
+		supplyCheck:  true,
+		supplyBase:   "0",
 	},
 	{
 		name: "testnet", chainID: "tsc_8878788-4",
 		firstDate:    "", // TO SET AT RELEASE
 		oldStartDate: "2025-07-22",
 		owner:        "tsc1a467v4dw9xrtn6ktur2parfxqnd03999u9h9hn",
+		supplyCheck:  false,
+		supplyBase:   "0",
 	},
 }
 
 // The build-time values below apply only to a chain not in distroNetworks.
 // Each is a string the linker sets (-X), from the Makefile variable named
 // with it: `make build DISTRO_LOCAL_FIRST_DATE=... DISTRO_LOCAL_SNAPSHOT_HEIGHTS=...
-// DISTRO_LOCAL_PARAMS=...` passes
+// DISTRO_LOCAL_PARAMS=... DISTRO_LOCAL_SUPPLY=...` passes
 // -X github.com/TrustedSmartChain/tsc/v4/app.<name>=... for each one set.
 // Tests set them directly.
 
@@ -156,6 +182,17 @@ var DistroLocalSnapshotHeights = ""
 // force then, so an override applies to those dates too. Empty means none.
 var DistroLocalParams = ""
 
+// DistroLocalSupply, Makefile DISTRO_LOCAL_SUPPLY, is the distro supply
+// check of a chain not in distroNetworks: a comma-separated list of
+// key=value from check (true or false) and base (the supply the schedule
+// does not count, in aTSC, a plain non-negative whole number: "0", not "00"
+// or "+0"), each key at most once. "check=true,base=N" turns the check on
+// with base N; "check=false" (with no base) is the same as empty. Empty
+// means off, with base 0: such a chain's supply need not follow TSC's
+// schedule. The config is built when the app starts, so a value that cannot
+// be read stops the node at start-up (parseDistroLocalSupply).
+var DistroLocalSupply = ""
+
 // distroNetworkOf returns the network of chainID, or nil for a chain not in
 // distroNetworks.
 func distroNetworkOf(chainID string) *distroNetwork {
@@ -193,7 +230,7 @@ func distroFirstDay(chainID string, genesisTime func() (time.Time, bool), now ti
 		t = gt
 	}
 	day := distrotypes.DayOf(t)
-	if day < 1 || day > math.MaxUint32 {
+	if day < 1 || day > stdmath.MaxUint32 {
 		return 0, fmt.Errorf("distro first date: %s is outside the days the module can hold", t.UTC())
 	}
 	return uint32(day), nil
@@ -407,6 +444,86 @@ func parseDistroLocalParams(s string) (distroParamOverrides, error) {
 		return nil, fmt.Errorf("DistroLocalParams %q: %w", s, err)
 	}
 	return out, nil
+}
+
+// distroSupplyFor is the distro supply check of chainID: the network's
+// entry (supplyCheck, supplyBase), or, for a chain not in distroNetworks,
+// DistroLocalSupply, off with base 0 when it is empty. A chain with no
+// chain ID (the throwaway app the CLI builds) is not in the table.
+func distroSupplyFor(chainID string) (distrotypes.SupplyConfig, error) {
+	if n := distroNetworkOf(chainID); n != nil {
+		base, err := parseDistroSupplyBase(n.supplyBase)
+		if err != nil {
+			return distrotypes.SupplyConfig{}, fmt.Errorf("the distro supply base of %s (chain %s): %w", n.name, chainID, err)
+		}
+		return distrotypes.SupplyConfig{Check: n.supplyCheck, Base: base}, nil
+	}
+	return parseDistroLocalSupply(DistroLocalSupply)
+}
+
+// parseDistroLocalSupply parses s, DistroLocalSupply's form: empty or
+// "check=false" is off with base 0; "check=true,base=N" (keys in either
+// order) is on with base N. It refuses anything else, naming what is wrong:
+// an entry that is not key=value, a key other than check and base, a key
+// given twice, a check other than true or false, check=true without a base,
+// a base without check=true, and a base that is not a plain non-negative
+// whole number.
+func parseDistroLocalSupply(s string) (distrotypes.SupplyConfig, error) {
+	off := distrotypes.SupplyConfig{Check: false, Base: math.ZeroInt()}
+	if s == "" {
+		return off, nil
+	}
+	var check, base string
+	var haveCheck, haveBase bool
+	for i, entry := range strings.Split(s, ",") {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			return off, fmt.Errorf("DistroLocalSupply: entry %d, %q, is not key=value", i+1, entry)
+		}
+		switch key {
+		case "check":
+			if haveCheck {
+				return off, fmt.Errorf("DistroLocalSupply: check is given more than once")
+			}
+			check, haveCheck = value, true
+		case "base":
+			if haveBase {
+				return off, fmt.Errorf("DistroLocalSupply: base is given more than once")
+			}
+			base, haveBase = value, true
+		default:
+			return off, fmt.Errorf("DistroLocalSupply: entry %d, %q, has key %q; the keys are check and base", i+1, entry, key)
+		}
+	}
+	switch {
+	case !haveCheck:
+		return off, fmt.Errorf("DistroLocalSupply %q: check is required (check=true,base=N turns the supply check on)", s)
+	case check == "false":
+		if haveBase {
+			return off, fmt.Errorf("DistroLocalSupply %q: a base is given with check=false; give a base only with check=true", s)
+		}
+		return off, nil
+	case check != "true":
+		return off, fmt.Errorf("DistroLocalSupply: check is %q; it must be true or false", check)
+	case !haveBase:
+		return off, fmt.Errorf("DistroLocalSupply %q: check=true needs a base, the supply in aTSC the schedule does not count (base=0 if none)", s)
+	}
+	b, err := parseDistroSupplyBase(base)
+	if err != nil {
+		return off, fmt.Errorf("DistroLocalSupply: base: %w", err)
+	}
+	return distrotypes.SupplyConfig{Check: true, Base: b}, nil
+}
+
+// parseDistroSupplyBase reads a supply base in aTSC: a plain non-negative
+// whole number ("0", "1200"; not "", "-1", "+5", "01" or "1e18"), at most
+// 2^256 - 1.
+func parseDistroSupplyBase(s string) (math.Int, error) {
+	v, ok := math.NewIntFromString(s)
+	if !ok || v.IsNegative() || v.String() != s {
+		return math.Int{}, fmt.Errorf("%q is not a plain non-negative whole number of aTSC", s)
+	}
+	return v, nil
 }
 
 // distroOldStartDay is the removed distro module's distribution start day

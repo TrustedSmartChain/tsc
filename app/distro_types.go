@@ -36,14 +36,26 @@ const (
 	DistroRewardStakingExtendedDelegator = "staking.extended.delegator"
 
 	// DistroNanoLicenseType is the x/license license type whose holds the
-	// network.node.nano claim rule reads: a held Nano reward carries its
-	// license's issue date in the "issued" attribute and is claimable once
-	// x/license reports that hold (recipient, this license type, that date)
-	// released. It is the Nano license type's id on mainnet.
+	// network.node.nano claim rule reads. Every Nano license is held, under
+	// its start_date plus DistroNanoHoldDays (the type's hold period, which
+	// the v4.3 upgrade sets), and every Nano reward carries that day in its
+	// DistroNanoAvailableDateField attribute: the reward is claimable once
+	// x/license reports the hold (recipient, this license type, that date)
+	// released. A hold is released only by MsgReleaseLicenseHold, on or after
+	// its day; the chain never ends one by itself. It is the Nano license
+	// type's id on mainnet.
 	DistroNanoLicenseType = "tsc.node.nano"
-	// DistroNanoIssuedField is the date attribute of a network.node.nano
-	// leaf that carries the held license's issue date.
-	DistroNanoIssuedField = "issued"
+	// DistroNanoAvailableDateField is the date attribute every
+	// network.node.nano leaf carries: its license's start_date plus
+	// DistroNanoHoldDays, the earliest day its hold can be released and the
+	// day the hold is stored under (the product owner's decision of
+	// 2026-12-14).
+	DistroNanoAvailableDateField = "available_date"
+	// DistroNanoHoldDays is the hold period of the tsc.node.nano license
+	// type, in days: every Nano license is held under its start_date plus
+	// this, and its rewards carry that day as available_date. The v4.3
+	// upgrade sets it on the type (x/license's SetLicenseTypeHoldDays).
+	DistroNanoHoldDays uint32 = 90
 )
 
 // DistroSupplyCap is TSC's fixed supply, 21,000,000 TSC in aTSC: the distro
@@ -68,15 +80,21 @@ func DistroChallengeBond() sdk.Coin {
 	return sdk.NewCoin(DistroRewardDenom, math.NewIntWithDecimal(DistroChallengeBondTSC, 18))
 }
 
-// DistroConfig is TSC's coded distro config, every value written out here
-// rather than taken from the module's DefaultConfig, so a change to the
-// module's defaults cannot change TSC (TestDistroConfigPin pins it). The
-// values are the TSC design's (its Technical reference, section 3): the
-// module's defaults, except the reward denomination, the extension
-// maximums of 7 days, 100 claims per MsgClaim (larger batches for the claim
-// service) and 1 finalization per type per block (one date of each type
-// per block, even in a backlog). max_prune_per_block is still to decide in
-// the design (the module's Q-54) and keeps the module's default, 500.
+// DistroConfig is TSC's coded distro config with the supply check off, every
+// value written out here rather than taken from the module's DefaultConfig,
+// so a change to the module's defaults cannot change TSC
+// (TestDistroConfigPin pins it). The values are the TSC design's (its
+// Technical reference, section 3): the module's defaults, except the reward
+// denomination, the extension maximums of 7 days, 100 claims per MsgClaim
+// (larger batches for the claim service) and 1 finalization per type per
+// block (one date of each type per block, even in a backlog).
+// max_prune_per_block is still to decide in the design (the module's Q-54)
+// and keeps the module's default, 500.
+//
+// The supply check differs by network, so the app builds its keeper from
+// DistroConfigFor, which sets it for the chain: on with base 0 on mainnet,
+// off elsewhere unless a chain outside the network table turns it on by a
+// build-time value (distroSupplyFor, distro_first_dates.go).
 func DistroConfig() distrotypes.Config {
 	return distrotypes.Config{
 		RewardDenom: DistroRewardDenom,
@@ -110,13 +128,35 @@ func DistroConfig() distrotypes.Config {
 			// default.
 			MaxPrunePerBlock: 500,
 		},
+		// Off here; DistroConfigFor sets it by network.
+		Supply: distrotypes.SupplyConfig{Check: false, Base: math.ZeroInt()},
 	}
+}
+
+// DistroConfigFor is DistroConfig with the supply check of chainID
+// (distroSupplyFor): the config the app builds its distro keeper with. The
+// check is that each paying claim leaves the aTSC supply within supply.base
+// plus the schedule's total through the day before (the module's D-164).
+// It is an error when the chain's build-time supply value cannot be read.
+func DistroConfigFor(chainID string) (distrotypes.Config, error) {
+	c := DistroConfig()
+	supply, err := distroSupplyFor(chainID)
+	if err != nil {
+		return distrotypes.Config{}, err
+	}
+	c.Supply = supply
+	if err := c.Validate(); err != nil {
+		return distrotypes.Config{}, fmt.Errorf("TSC's distro config for chain %q: %w", chainID, err)
+	}
+	return c, nil
 }
 
 // DistroTypes is TSC's distribution types, both from firstDay with no last
 // date:
-//   - network, node rewards: network.node.trust, and network.node.nano under
-//     the license-hold claim rule;
+//   - network, node rewards: network.node.trust, and network.node.nano, whose
+//     every reward carries the date attribute available_date (its license's
+//     start_date plus DistroNanoHoldDays) and is under the license-hold claim
+//     rule on that date;
 //   - staking: staking.validator, staking.delegator and
 //     staking.extended.delegator.
 //
@@ -128,14 +168,14 @@ func DistroTypes(firstDay uint32) []distrotypes.DistributionType {
 	}
 	nano := distrotypes.RewardType{
 		Id:          DistroRewardNodeNano,
-		Description: "Rewards for nano nodes; a reward held with its license carries the license's issue date",
+		Description: "Rewards for nano nodes; each carries its license's available_date, the start date plus 90 days",
 		AttributeFields: []distrotypes.AttributeField{
-			{Name: DistroNanoIssuedField, Kind: distrotypes.AttributeKind_ATTRIBUTE_KIND_DATE},
+			{Name: DistroNanoAvailableDateField, Kind: distrotypes.AttributeKind_ATTRIBUTE_KIND_DATE},
 		},
 		ClaimRule: distrotypes.ClaimRule{
 			Kind:        distrotypes.ClaimRuleKind_CLAIM_RULE_KIND_LICENSE_HOLD,
 			LicenseType: DistroNanoLicenseType,
-			DateField:   DistroNanoIssuedField,
+			DateField:   DistroNanoAvailableDateField,
 		},
 	}
 	return []distrotypes.DistributionType{
@@ -168,10 +208,10 @@ func DistroTypes(firstDay uint32) []distrotypes.DistributionType {
 const distroConsensusVersionOffset distro.ConsensusVersionOffset = 2
 
 // distroConfig and distroTypes are what the app builds the distro keeper
-// from: DistroConfig and DistroTypes, which a test may replace (the vote
+// from: DistroConfigFor and DistroTypes, which a test may replace (the vote
 // measurement, distro_vote_measure_test.go) for the apps it builds after.
 var (
-	distroConfig = DistroConfig
+	distroConfig = DistroConfigFor
 	distroTypes  = DistroTypes
 )
 
@@ -243,16 +283,49 @@ func DistroParams() distrotypes.Params {
 	}
 }
 
+// TSC's algorithm version, as the v4.3 upgrade registers it (the TSC
+// design's Technical reference, section 5, and its Distributor App's
+// Algorithm version 2): version 2, in effect from 2026-07-04, the day Nano
+// nodes were introduced, with the Distro Module's first tree format version.
+// Version 1, from 2025-03-29, was the same algorithm without Nano nodes; it
+// is not registered, since the module only handles dates from the first
+// date on. Genesis accepts a past effective day; the register message does
+// not. The algorithm version records no precision: it is the limit rules'
+// (DistroLimitRules).
+const (
+	DistroAlgorithmVersion              uint32 = 2
+	DistroAlgorithmVersionEffectiveDate        = "2026-07-04"
+	DistroAlgorithmFormatVersion        uint32 = 1
+)
+
+// DistroAlgorithmVersionEffectiveDay is DistroAlgorithmVersionEffectiveDate
+// as a Unix day (20,638). No distribution type may start before it: the
+// module refuses a genesis whose first algorithm version starts after a
+// type's first date, and the v4.3 upgrade refuses such a first date before
+// it changes anything (checkDistroFirstDayCovered).
+var DistroAlgorithmVersionEffectiveDay = mustDistroDay(DistroAlgorithmVersionEffectiveDate)
+
+// mustDistroDay is the Unix day of a fixed date in code; a bad date is a
+// bug that stops the node before it starts.
+func mustDistroDay(date string) uint32 {
+	d, err := distrotypes.DayFromDate(date)
+	if err != nil {
+		panic(fmt.Sprintf("distro date %q: %s", date, err))
+	}
+	return d
+}
+
 // DistroGenesis is TSC's distro genesis: TSC's parameters, base_decimals
 // 18 (the decimals DistroLimitRules is written in), supply_cap
-// DistroSupplyCap with emittedBefore, and algorithm version 1, at precision
-// 8 and tree format version 1, in effect from DistroOriginDay (2025-03-29),
-// the schedule's first day, on every chain (the TSC design's Technical
-// reference, section 5: genesis accepts a past date, the register message
-// does not). The version covers every first date from the origin on, so
-// the genesis does not depend on the chain's first date. It is the default
-// genesis of a new chain (with nothing emitted before) and the genesis the
-// v4.3 upgrade starts the module from.
+// DistroSupplyCap with emittedBefore, and algorithm version 2, with tree
+// format version 1, in effect from 2026-07-04
+// (DistroAlgorithmVersionEffectiveDay), on every chain, and no version 1.
+// The version covers every first date from 2026-07-04 on, so the genesis
+// does not depend on the chain's first date; a chain whose types start
+// before 2026-07-04 cannot take it (the module refuses it, and the v4.3
+// upgrade refuses such a first date itself). It is the default genesis of a
+// new chain (with nothing emitted before) and the genesis the v4.3 upgrade
+// starts the module from.
 func DistroGenesis(emittedBefore math.Int) *distrotypes.GenesisState {
 	gs := distrotypes.DefaultGenesis()
 	gs.Params = distroGenesisParams()
@@ -263,7 +336,9 @@ func DistroGenesis(emittedBefore math.Int) *distrotypes.GenesisState {
 		EmittedBefore: emittedBefore,
 	}
 	gs.AlgorithmVersions = []distrotypes.AlgorithmVersion{{
-		Version: 1, EffectiveDay: DistroOriginDay, Precision: 8, FormatVersion: 1,
+		Version:       DistroAlgorithmVersion,
+		EffectiveDay:  DistroAlgorithmVersionEffectiveDay,
+		FormatVersion: DistroAlgorithmFormatVersion,
 	}}
 	return gs
 }
@@ -275,11 +350,12 @@ func DistroGenesis(emittedBefore math.Int) *distrotypes.GenesisState {
 // TSC's instead. It embeds the app's distro module, so it reports the same
 // consensus version (distroConsensusVersionOffset).
 //
-// What `tscd init` writes. Algorithm version 1 is in effect from
-// DistroOriginDay, whatever the chain's first date, so the default genesis
-// is the same on every day and for every chain; it has no type states. The
+// What `tscd init` writes. Algorithm version 2 is in effect from
+// 2026-07-04, whatever the chain's first date, so the default genesis is
+// the same on every day and for every chain; it has no type states. The
 // real app takes the types' first date from distroFirstDay (for a chain not
-// in distroNetworks, the day of its genesis time), which the version covers.
+// in distroNetworks, the day of its genesis time), which the version covers
+// for every chain begun from 2026-07-04 on.
 //
 // checkTypes is whether ValidateGenesis checks a genesis against the app's
 // coded types (ValidateWithTypes, which InitGenesis also runs). It is off for

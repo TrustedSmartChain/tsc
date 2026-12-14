@@ -30,11 +30,13 @@ import (
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
 )
 
-// The gasless env's blocks start on 2025-06-01 (gaslessTestBlockTime), the
+// The gasless env's blocks start on 2026-12-01 (gaslessTestBlockTime), the
 // day the v4.3 tests upgrade on, so the distro types start the day after.
+// Both are after 2026-07-04, when algorithm version 2, the only one the
+// upgrade registers, takes effect.
 const (
-	v4_3UpgradeDate = "2025-06-01"
-	v4_3FirstDate   = "2025-06-02"
+	v4_3UpgradeDate = "2026-12-01"
+	v4_3FirstDate   = "2026-12-02"
 )
 
 // useDistroLocalFirstDate builds the apps the test makes after it with their
@@ -177,9 +179,10 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.Equal(t, firstDay, chainApp.distroFirstDay)
 
 	supplyBefore := chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount
-	// The old schedule's limit through the day before the first date, the
-	// upgrade day 2025-06-01 (v4.2.0's figure): the upgrade mints the rest.
-	oldLimit, ok := math.NewIntFromString("467145790554414784394250")
+	// TSC's schedule total through the day before the first date, the
+	// upgrade day 2026-12-01: 613 days at 7,186.85831622 TSC. The upgrade
+	// mints the rest.
+	oldLimit, ok := math.NewIntFromString(v4_3ScheduleThroughUpgradeDay)
 	require.True(t, ok)
 	require.True(t, oldLimit.GT(supplyBefore), "setup: a remainder to mint")
 	licenseParams, err := chainApp.LicenseKeeper.GetParams(ctx)
@@ -203,7 +206,7 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.Equal(t, uint32(18), es.BaseDecimals)
 	require.NotNil(t, es.SupplyCap)
 	require.Equal(t, "21000000000000000000000000", es.SupplyCap.String())
-	require.Equal(t, oldLimit.String(), chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String(), "the supply is the old limit")
+	require.Equal(t, oldLimit.String(), chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String(), "the supply is the schedule's total")
 	require.Equal(t, oldLimit.String(), es.EmittedBefore.String(), "emitted_before is the supply after the remainder mint")
 	totals, err := chainApp.DistroKeeper.GetModuleTotals(ctx)
 	require.NoError(t, err)
@@ -228,9 +231,18 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.Equal(t, 48*time.Hour, params.Finalization.ChallengePeriod)
 	require.Equal(t, uint32(5), params.Voting.Agents.MaxVotesPerRound)
 	require.Equal(t, uint32(10), params.Voting.Agents.MaxChangesPerDay)
-	v1, err := chainApp.DistroKeeper.AlgorithmVersions.Get(ctx, 1)
+	// Algorithm version 2 from 2026-07-04, tree format version 1, and no
+	// version 1.
+	v2, err := chainApp.DistroKeeper.AlgorithmVersions.Get(ctx, 2)
 	require.NoError(t, err)
-	require.Equal(t, distrotypes.AlgorithmVersion{Version: 1, EffectiveDay: DistroOriginDay, Precision: 8, FormatVersion: 1}, v1)
+	require.Equal(t, distrotypes.AlgorithmVersion{Version: 2, EffectiveDay: dayOf(t, "2026-07-04"), FormatVersion: 1}, v2)
+	has1, err := chainApp.DistroKeeper.AlgorithmVersions.Has(ctx, 1)
+	require.NoError(t, err)
+	require.False(t, has1, "no algorithm version 1")
+	require.Len(t, exported.AlgorithmVersions, 1)
+	// The supply check is off on a chain not in the table with no build-time
+	// value.
+	require.False(t, chainApp.DistroKeeper.GetConfig().Supply.Check)
 	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(ctx))
 
 	// The version map: distro is what the new module reports, 3 (its version
@@ -311,7 +323,7 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 
 	// A zero-fee vote from the authorized agent is admitted; with a memo it
 	// is refused.
-	vote := votetest.New(env.node.String(), DistroTypeNetwork, v4_3FirstDate, 1, 1, snap.Height, "tsc",
+	vote := votetest.New(env.node.String(), DistroTypeNetwork, v4_3FirstDate, 1, DistroAlgorithmVersion, snap.Height, "tsc",
 		votetest.Total(DistroRewardNodeTrust, 700), votetest.Total(DistroRewardNodeNano, 300))
 	vote.Summary.RewardDenom = DistroRewardDenom
 	votetest.Seal(vote, gaslessTestChainID, 3)
@@ -321,7 +333,7 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	res = env.nextBlock(5*time.Second, env.encode(env.signTx(env.nodePriv, nil, env.gasLimit(vote), nil, vote)))
 	require.Zero(t, res[0].Code, res[0].Log)
 	require.True(t, env.balance(env.node).IsZero(), "the zero-fee vote paid nothing")
-	_, err = chainApp.DistroKeeper.Votes.Get(env.ctx, collections.Join3(DistroTypeNetwork, firstDay, env.operator.String()))
+	_, err = chainApp.DistroKeeper.Votes.Get(env.ctx, collections.Join4(DistroTypeNetwork, firstDay, uint32(1), env.operator.String()))
 	require.NoError(t, err, "the vote is recorded")
 	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(env.ctx))
 }
@@ -373,10 +385,10 @@ func TestV4_3RefusesAnotherSchedule(t *testing.T) {
 // whatever the build, TestV4_3TableNetworksIgnoreLocalValues).
 func TestV4_3RefusesFirstDateBeforeUpgradeDay(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
-	env.app.distroFirstDay = dayOf(t, "2025-05-31")
-	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-05-31, but the upgrade runs on 2025-06-01: a first date before the upgrade day needs a snapshot height for each date from 2025-05-31 through 2025-05-31 (1 in all)")
-	env.app.distroFirstDay = dayOf(t, "2025-05-20")
-	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2025-05-20, but the upgrade runs on 2025-06-01: a first date before the upgrade day needs a snapshot height for each date from 2025-05-20 through 2025-05-31 (12 in all)")
+	env.app.distroFirstDay = dayOf(t, "2026-11-30")
+	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2026-11-30, but the upgrade runs on 2026-12-01: a first date before the upgrade day needs a snapshot height for each date from 2026-11-30 through 2026-11-30 (1 in all)")
+	env.app.distroFirstDay = dayOf(t, "2026-11-19")
+	requireV4_3Refused(t, env.app, ctx, "the distro first date is 2026-11-19, but the upgrade runs on 2026-12-01: a first date before the upgrade day needs a snapshot height for each date from 2026-11-19 through 2026-11-30 (12 in all)")
 }
 
 // ReplaceEarlierModule keeps refusing limit rules that fail on a type's
@@ -401,7 +413,7 @@ func TestV4_3ReplaceRefusesBadLimitRules(t *testing.T) {
 func TestV4_3RefusesNonCanonicalNanoHolder(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
 	lk := env.app.LicenseKeeper
-	ids := seedNano(t, env.app, ctx, distroBigHolder, "2025-05-01", 1)
+	ids := seedNano(t, env.app, ctx, distroBigHolder, "2026-05-01", 1)
 	l, found, err := lk.GetLicense(ctx, ids[0])
 	require.NoError(t, err)
 	require.True(t, found)
@@ -415,11 +427,11 @@ func TestV4_3RefusesNonCanonicalNanoHolder(t *testing.T) {
 
 // A license type the vote weights name must exist; without it the upgrade
 // fails rather than leave that type's holders without a vote. For
-// tsc.node.nano the holds, which run first, already refuse.
+// tsc.node.nano the hold period, which is set first, already refuses.
 func TestV4_3RefusesMissingLicenseType(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
 	require.NoError(t, env.app.LicenseKeeper.LicenseTypes.Remove(ctx, DistroNanoLicenseType))
-	err := requireV4_3Refused(t, env.app, ctx, "hold the tsc.node.nano licenses")
+	err := requireV4_3Refused(t, env.app, ctx, "set the tsc.node.nano hold period to 90 days")
 	require.ErrorIs(t, err, licensetypes.ErrLicenseTypeNotFound)
 	require.ErrorContains(t, err, "license type tsc.node.nano not found")
 }
@@ -514,7 +526,7 @@ func TestV4_3WithNoDistroModuleAccount(t *testing.T) {
 			env, ctx, _ := setupV4_3(t)
 			chainApp := env.app
 			if !mint {
-				limit := mustInt(t, v4_3OldLimitJune1)
+				limit := mustInt(t, v4_3ScheduleThroughUpgradeDay)
 				raiseSupply(t, chainApp, ctx, limit.Sub(chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount))
 			}
 			removeDistroAccount(t, chainApp, ctx)

@@ -53,7 +53,7 @@ import (
 
 const gaslessTestChainID = "chain-test"
 
-var gaslessTestBlockTime = time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
+var gaslessTestBlockTime = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 
 type gaslessEnv struct {
 	t   *testing.T

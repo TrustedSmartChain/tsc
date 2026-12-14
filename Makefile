@@ -85,8 +85,9 @@ endif
 #   DISTRO_LOCAL_FIRST_DATE (YYYY-MM-DD, UTC): the distro first date
 #     (app.DistroLocalFirstDate). Unset, such a chain starts on its genesis
 #     day. For the v4.3 upgrade it is the upgrade day or a later day, or an
-#     earlier day with DISTRO_LOCAL_SNAPSHOT_HEIGHTS. The upgrade mints the
-#     old schedule through the day before it.
+#     earlier day with DISTRO_LOCAL_SNAPSHOT_HEIGHTS, and never before
+#     2026-07-04, when algorithm version 2 takes effect. The upgrade mints
+#     TSC's schedule through the day before it.
 #   DISTRO_LOCAL_SNAPSHOT_HEIGHTS (comma-separated block heights): one
 #     snapshot height for each date from the first date through the day
 #     before the v4.3 upgrade day, in date order
@@ -97,7 +98,14 @@ endif
 #     approval.voting_period, approval.min_interval, approval.tally_interval,
 #     finalization.challenge_period and finalization.min_interval
 #     (app.DistroLocalParams), e.g. approval.voting_period=1h.
+#   DISTRO_LOCAL_SUPPLY (comma-separated key=value): the distro supply check
+#     (app.DistroLocalSupply), off when unset. check=true,base=N turns it on
+#     with base N, the aTSC supply the schedule does not count, a plain
+#     whole number (e.g. check=true,base=0); check=false is the same as
+#     unset. Mainnet's check is on with base 0 and testnet's off, in the
+#     table. The node refuses to start on a value it cannot read.
 # The v4.3 upgrade refuses values it cannot use, before it changes any state.
+# (DISTRO_LOCAL_SUPPLY is read when the node starts, and a bad one stops it.)
 ifneq ($(strip $(DISTRO_LOCAL_FIRST_DATE)),)
   ldflags += -X github.com/TrustedSmartChain/tsc/v4/app.DistroLocalFirstDate=$(DISTRO_LOCAL_FIRST_DATE)
 endif
@@ -106,6 +114,9 @@ ifneq ($(strip $(DISTRO_LOCAL_SNAPSHOT_HEIGHTS)),)
 endif
 ifneq ($(strip $(DISTRO_LOCAL_PARAMS)),)
   ldflags += -X github.com/TrustedSmartChain/tsc/v4/app.DistroLocalParams=$(DISTRO_LOCAL_PARAMS)
+endif
+ifneq ($(strip $(DISTRO_LOCAL_SUPPLY)),)
+  ldflags += -X github.com/TrustedSmartChain/tsc/v4/app.DistroLocalSupply=$(DISTRO_LOCAL_SUPPLY)
 endif
 ldflags += $(LDFLAGS)
 ldflags := $(strip $(ldflags))

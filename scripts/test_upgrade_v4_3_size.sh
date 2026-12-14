@@ -24,8 +24,8 @@
 #      peak resident memory (sampled every 0.2 s), the state size before and
 #      after, the next blocks' execution and intervals, and any consensus
 #      timeout or round above 0 around the upgrade height.
-#   4. Checked at size: the supply at the upgrade height is the old schedule's
-#      limit through the day before the first date (the pre-upgrade supply
+#   4. Checked at size: the supply at the upgrade height is TSC's schedule
+#      total through the day before the first date (the pre-upgrade supply
 #      plus exactly the remainder), and nothing else moved it; every active
 #      nano license is held on its expected day and no other license is; the
 #      capped license vote weight total equals both the generator's figure
@@ -486,9 +486,11 @@ APPLIED=$(Q upgrade applied "$UPGRADE_NAME" | jq -r '.height // .header.height')
 [ "$APPLIED" = "$UPGRADE_HEIGHT" ] || die "applied at $APPLIED, expected $UPGRADE_HEIGHT"
 ok "x/upgrade: $UPGRADE_NAME applied at height $APPLIED"
 
+# TSC's schedule total through the day before the first date: cycle 1
+# (through 2029-03-28, day 21636) pays 7,186.85831622 TSC a day.
 THROUGH_DAY=$(( FIRST_DAY - 1 ))
-[ $THROUGH_DAY -le 21636 ] || die "the script's formula covers the first period only"
-LIMIT=$(echo "10500000${E18} * ($THROUGH_DAY - 20176 + 1) / 1461" | bc)
+[ $THROUGH_DAY -le 21636 ] || die "the script's formula covers the first cycle only"
+LIMIT=$(echo "($THROUGH_DAY - 20176 + 1) * 7186858316220000000000" | bc)
 REMAINDER=$(echo "$LIMIT - $SUPPLY_BEFORE" | bc)
 [ "$(echo "$REMAINDER > 0" | bc)" = "1" ] || die "setup: no remainder (supply $SUPPLY_BEFORE, limit $LIMIT)"
 SUPPLY_AT_UPGRADE=$(supply "$NEW_BIN" --height "$UPGRADE_HEIGHT")
@@ -527,7 +529,7 @@ ok "the $(jq '.held_ids | length' "$EXPECTED") active tsc.node.nano licenses are
 HOLDS=$(jq -sc '[.[] | "\(.holder)|\(.hold_day)|\(.count)"] | sort' "$RUN_DIR/holds.jsonl")
 [ "$HOLDS" = "$(jq -c '.holds | sort' "$EXPECTED")" ] || die "holds $HOLDS, expected $(jq -c '.holds' "$EXPECTED")"
 [ "$(jq -s '[.[] | select(.license_type_id != "tsc.node.nano" or (.released // false))] | length' "$RUN_DIR/holds.jsonl")" = 0 ] || die "a hold is not an unreleased nano hold"
-ok "unreleased holds (holder|day|count) as expected, the future, day-0 and pre-1970 start dates held on the upgrade day: $(jq -c '[.holds[] | split("|")[1:] | join("|")] | group_by(.) | map("\(.[0]) x\(length)")' "$EXPECTED")"
+ok "unreleased holds (holder|day|count) as expected, each under start + 90 days, the pre-1970 start date on the upgrade day: $(jq -c '[.holds[] | split("|")[1:] | join("|")] | group_by(.) | map("\(.[0]) x\(length)")' "$EXPECTED")"
 # The capped total: stored, from the generator, and recounted here from the
 # licenses read back.
 STORED_TOTAL=$(curl -s "$(rest_of 0)/nodelabs/license/total_capped_vote_weight" | jq -r '.total')
