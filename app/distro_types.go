@@ -15,8 +15,9 @@ import (
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 )
 
-// TSC's distro network, in code (the distro module's coded config, types and
-// limit rules; see the module's README, "Installation and wiring"). Changing
+// TSC's distro network, in code (the distro module's coded config, types,
+// the reward types of each algorithm version, tree format versions and limit
+// rules; see the module's README, "Installation and wiring"). Changing
 // any of it takes a software upgrade. The first date of the types comes from
 // distro_first_dates.go.
 
@@ -120,6 +121,10 @@ func DistroConfig() distrotypes.Config {
 			// Larger claim batches, for the claim service.
 			MaxClaimsPerMsg:      100,
 			MaxWalletsPerHoldMsg: 100,
+			// Reward type ids longer than 32 bytes are refused (the
+			// module's FB-4 and its default): every TSC id fits, and a
+			// leaf carries each as its text in one 32-byte word.
+			AllowLongRewardTypeIds: false,
 		},
 		Performance: distrotypes.PerformanceConfig{
 			// One date of each type per block, even in a backlog.
@@ -152,16 +157,33 @@ func DistroConfigFor(chainID string) (distrotypes.Config, error) {
 }
 
 // DistroTypes is TSC's distribution types, both from firstDay with no last
-// date:
-//   - network, node rewards: network.node.trust, and network.node.nano, whose
-//     every reward carries the date attribute available_date (its license's
-//     start_date plus DistroNanoHoldDays) and is under the license-hold claim
-//     rule on that date;
+// date: network, for node rewards, and staking, for validator and delegator
+// rewards. Their reward types are defined per algorithm version
+// (DistroAlgorithmVersions).
+func DistroTypes(firstDay uint32) []distrotypes.DistributionType {
+	return []distrotypes.DistributionType{
+		{Id: DistroTypeNetwork, Description: "Node rewards", StartDay: firstDay},
+		{Id: DistroTypeStaking, Description: "Staking rewards", StartDay: firstDay},
+	}
+}
+
+// DistroAlgorithmVersions is the reward types of each algorithm version TSC
+// defines (the module's FB-6): only DistroAlgorithmVersion (2), the one
+// version the v4.3 upgrade registers. Version 1 is never registered, so it
+// is not defined. Version 2 gives:
+//   - network: network.node.trust, and network.node.nano, whose every reward
+//     carries the date attribute available_date (its license's start_date
+//     plus DistroNanoHoldDays) and is under the license-hold claim rule on
+//     that date;
 //   - staking: staking.validator, staking.delegator and
 //     staking.extended.delegator.
 //
-// Every reward type but network.node.nano has no claim rule.
-func DistroTypes(firstDay uint32) []distrotypes.DistributionType {
+// Every reward type but network.node.nano has no claim rule. A registered
+// version's definitions must never change: a change takes a new version
+// number, defined here beside the old one, which stays while any
+// distribution under it is not closed. TestDistroAlgorithmVersionFingerprints
+// pins each version's fingerprint.
+func DistroAlgorithmVersions() []distrotypes.AlgorithmVersionDefinition {
 	none := distrotypes.ClaimRule{Kind: distrotypes.ClaimRuleKind_CLAIM_RULE_KIND_NONE}
 	rt := func(id, description string) distrotypes.RewardType {
 		return distrotypes.RewardType{Id: id, Description: description, ClaimRule: none}
@@ -178,24 +200,28 @@ func DistroTypes(firstDay uint32) []distrotypes.DistributionType {
 			DateField:   DistroNanoAvailableDateField,
 		},
 	}
-	return []distrotypes.DistributionType{
-		{
-			Id: DistroTypeNetwork, Description: "Node rewards", StartDay: firstDay,
-			RewardTypes: []distrotypes.RewardType{
+	return []distrotypes.AlgorithmVersionDefinition{{
+		Version: DistroAlgorithmVersion,
+		DistributionTypes: []distrotypes.VersionRewardTypes{
+			{DistributionType: DistroTypeNetwork, RewardTypes: []distrotypes.RewardType{
 				rt(DistroRewardNodeTrust, "Rewards for trust nodes"),
 				nano,
-			},
-		},
-		{
-			Id: DistroTypeStaking, Description: "Staking rewards", StartDay: firstDay,
-			RewardTypes: []distrotypes.RewardType{
+			}},
+			{DistributionType: DistroTypeStaking, RewardTypes: []distrotypes.RewardType{
 				rt(DistroRewardStakingValidator, "Rewards for validators"),
 				rt(DistroRewardStakingDelegator, "Rewards for delegators"),
 				rt(DistroRewardStakingExtendedDelegator, "Rewards for extended delegators"),
-			},
+			}},
 		},
-	}
+	}}
 }
+
+// DistroTreeFormats is TSC's SDK Tree Format version for each date (the
+// module's D-173): version 1 for every date, the only version the module
+// supports today. Which version a date uses is in TSC's code and changes
+// only with a software upgrade; an upgrade that schedules a new version
+// should start it far enough ahead for operators to update their apps.
+var DistroTreeFormats = distrotypes.OneTreeFormat(1)
 
 // distroConsensusVersionOffset is added to the distro module's own
 // consensus version (1) in the version it reports, so TSC's distro reports
@@ -207,12 +233,14 @@ func DistroTypes(firstDay uint32) []distrotypes.DistributionType {
 // 4. It must stay 2 in every later release.
 const distroConsensusVersionOffset distro.ConsensusVersionOffset = 2
 
-// distroConfig and distroTypes are what the app builds the distro keeper
-// from: DistroConfigFor and DistroTypes, which a test may replace (the vote
-// measurement, distro_vote_measure_test.go) for the apps it builds after.
+// distroConfig, distroTypes and distroAlgorithmVersions are what the app
+// builds the distro keeper from: DistroConfigFor, DistroTypes and
+// DistroAlgorithmVersions, which a test may replace (the vote measurement,
+// distro_vote_measure_test.go) for the apps it builds after.
 var (
-	distroConfig = DistroConfigFor
-	distroTypes  = DistroTypes
+	distroConfig            = DistroConfigFor
+	distroTypes             = DistroTypes
+	distroAlgorithmVersions = DistroAlgorithmVersions
 )
 
 // distroGenesisParams is the params DistroGenesis writes: DistroParams,
@@ -286,16 +314,16 @@ func DistroParams() distrotypes.Params {
 // TSC's algorithm version, as the v4.3 upgrade registers it (the TSC
 // design's Technical reference, section 5, and its Distributor App's
 // Algorithm version 2): version 2, in effect from 2026-07-04, the day Nano
-// nodes were introduced, with the Distro Module's first tree format version.
+// nodes were introduced. Its reward types are DistroAlgorithmVersions'.
 // Version 1, from 2025-03-29, was the same algorithm without Nano nodes; it
 // is not registered, since the module only handles dates from the first
 // date on. Genesis accepts a past effective day; the register message does
 // not. The algorithm version records no precision: it is the limit rules'
-// (DistroLimitRules).
+// (DistroLimitRules). Nor does it name a tree format version: each date's
+// is in TSC's code (DistroTreeFormats).
 const (
 	DistroAlgorithmVersion              uint32 = 2
 	DistroAlgorithmVersionEffectiveDate        = "2026-07-04"
-	DistroAlgorithmFormatVersion        uint32 = 1
 )
 
 // DistroAlgorithmVersionEffectiveDay is DistroAlgorithmVersionEffectiveDate
@@ -317,8 +345,8 @@ func mustDistroDay(date string) uint32 {
 
 // DistroGenesis is TSC's distro genesis: TSC's parameters, base_decimals
 // 18 (the decimals DistroLimitRules is written in), supply_cap
-// DistroSupplyCap with emittedBefore, and algorithm version 2, with tree
-// format version 1, in effect from 2026-07-04
+// DistroSupplyCap with emittedBefore, and algorithm version 2 in effect
+// from 2026-07-04
 // (DistroAlgorithmVersionEffectiveDay), on every chain, and no version 1.
 // The version covers every first date from 2026-07-04 on, so the genesis
 // does not depend on the chain's first date; a chain whose types start
@@ -336,9 +364,8 @@ func DistroGenesis(emittedBefore math.Int) *distrotypes.GenesisState {
 		EmittedBefore: emittedBefore,
 	}
 	gs.AlgorithmVersions = []distrotypes.AlgorithmVersion{{
-		Version:       DistroAlgorithmVersion,
-		EffectiveDay:  DistroAlgorithmVersionEffectiveDay,
-		FormatVersion: DistroAlgorithmFormatVersion,
+		Version:      DistroAlgorithmVersion,
+		EffectiveDay: DistroAlgorithmVersionEffectiveDay,
 	}}
 	return gs
 }

@@ -629,13 +629,14 @@ func NewChainApp(
 		app.NetworkKeeper,
 	)
 
-	// Create the distro Keeper: TSC's coded config, types and limit rules
+	// Create the distro Keeper: TSC's coded config, types, the reward types
+	// of each algorithm version, limit rules and tree format versions
 	// (distro_types.go, distro_limits.go), its types starting on this chain's
 	// first date (distro_first_dates.go). It reads x/network for voting
 	// agents, x/license for license weights and holds and x/staking for
 	// validator power and stake; slashed challenge bonds may go to the
-	// community pool. NewKeeper refuses invalid config or types, and the
-	// limit rules are validated here.
+	// community pool. NewKeeper refuses invalid config, types, algorithm
+	// versions or tree formats, and the limit rules are validated here.
 	// The error is not lost: a contradicting --chain-id is refused by
 	// mustResolveEVMChainID above, and with no genesis file and no flag (the
 	// throwaway app the CLI builds) there is no chain ID to have.
@@ -667,7 +668,11 @@ func NewChainApp(
 		authAddr,
 		distroCfg,
 		distroTypes(app.distroFirstDay),
+		distroAlgorithmVersions(),
 		DistroLimitRules,
+		// Each date's SDK Tree Format version (the module's D-173): version
+		// 1 for every date.
+		DistroTreeFormats,
 		app.NetworkKeeper,
 		app.LicenseKeeper,
 		app.StakingKeeper,

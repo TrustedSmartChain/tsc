@@ -62,7 +62,8 @@ import (
 //     agent for the same root after the first agent's node is deactivated.
 //
 // None of this is TSC's network: the test builds its own apps with a type
-// added (distroTypes, DistroLimitRules) and a wider config (distroConfig).
+// added (distroTypes, distroAlgorithmVersions, DistroLimitRules) and a
+// wider config (distroConfig).
 
 // maxVoteType is the 32-character distribution type the measurement votes on.
 var maxVoteType = strings.Repeat("t", 32)
@@ -83,7 +84,9 @@ const measureVoteDate = v4_3FirstDate
 
 // useMaxVoteConfig makes the apps the test builds after it pay rewards in
 // maxRewardDenom, with limits.max_proof_depth and
-// limits.max_implementation_id_bytes at their upper bounds.
+// limits.max_implementation_id_bytes at their upper bounds, and with reward
+// type ids longer than 32 bytes allowed (limits.allow_long_reward_type_ids,
+// the module's FB-4), which the measured type's 64-character ids need.
 func useMaxVoteConfig(t *testing.T) {
 	t.Helper()
 	require.Len(t, maxRewardDenom, distrotypes.MaxRewardDenomBytes)
@@ -97,22 +100,26 @@ func useMaxVoteConfig(t *testing.T) {
 		c.RewardDenom = maxRewardDenom
 		c.Limits.MaxProofDepth = 64
 		c.Limits.MaxImplementationIdBytes = distrotypes.MaxImplementationIDBytes
+		c.Limits.AllowLongRewardTypeIds = true
 		return c, nil
 	}
 }
 
-// useMaxVoteType adds maxVoteType, from the app's first date, with
-// MaxRewardTypesPerDistributionType reward types, to the types of the apps
-// the test builds after it, with limit rules of its own: an allocation of
-// 2^256 - 1 with 32 reward-type limits of 1/32, each with a 64-character id
-// naming one reward type.
+// useMaxVoteType adds maxVoteType, from the app's first date, to the types
+// of the apps the test builds after it, with MaxRewardTypesPerDistributionType
+// reward types in every algorithm version their code defines, and with limit
+// rules of its own: an allocation of 2^256 - 1 with 32 reward-type limits of
+// 1/32, each with a 64-character id naming one reward type. It also defines
+// in code versions maxUint32 - 1 and maxUint32, which setMaxVoteState
+// registers, as TSC's version 2 is plus the measured type (the module's
+// FB-6: a vote needs its version defined in code).
 func useMaxVoteType(t *testing.T) {
 	t.Helper()
-	prevTypes := distroTypes
+	prevTypes, prevVersions := distroTypes, distroAlgorithmVersions
 	_, had := DistroLimitRules.Types[maxVoteType]
 	require.False(t, had)
 	t.Cleanup(func() {
-		distroTypes = prevTypes
+		distroTypes, distroAlgorithmVersions = prevTypes, prevVersions
 		delete(DistroLimitRules.Types, maxVoteType)
 	})
 	vday := dayOf(t, measureVoteDate)
@@ -126,12 +133,25 @@ func useMaxVoteType(t *testing.T) {
 	}
 	DistroLimitRules.Types[maxVoteType] = []limits.Rule{largest}
 	distroTypes = func(firstDay uint32) []distrotypes.DistributionType {
-		mt := distrotypes.DistributionType{Id: maxVoteType, StartDay: firstDay}
+		return append(prevTypes(firstDay), distrotypes.DistributionType{Id: maxVoteType, StartDay: firstDay})
+	}
+	distroAlgorithmVersions = func() []distrotypes.AlgorithmVersionDefinition {
+		g := distrotypes.VersionRewardTypes{DistributionType: maxVoteType}
 		for i := range distrotypes.MaxRewardTypesPerDistributionType {
-			mt.RewardTypes = append(mt.RewardTypes, distrotypes.RewardType{Id: maxRewardTypeID(i),
+			g.RewardTypes = append(g.RewardTypes, distrotypes.RewardType{Id: maxRewardTypeID(i),
 				ClaimRule: distrotypes.ClaimRule{Kind: distrotypes.ClaimRuleKind_CLAIM_RULE_KIND_NONE}})
 		}
-		return append(prevTypes(firstDay), mt)
+		vs := prevVersions()
+		for v := range vs {
+			vs[v].DistributionTypes = append(vs[v].DistributionTypes, g)
+		}
+		for _, n := range []uint32{math.MaxUint32 - 1, math.MaxUint32} {
+			last := prevVersions()[0]
+			last.Version = n
+			last.DistributionTypes = append(last.DistributionTypes, g)
+			vs = append(vs, last)
+		}
+		return vs
 	}
 }
 
@@ -165,7 +185,7 @@ func (env *gaslessEnv) setMaxVoteState() {
 	require.NoError(t, k.EmissionSettings.Set(ctx, es))
 
 	maxVersion := func(version, effectiveDay uint32) distrotypes.AlgorithmVersion {
-		return distrotypes.AlgorithmVersion{Version: version, EffectiveDay: effectiveDay, FormatVersion: 1}
+		return distrotypes.AlgorithmVersion{Version: version, EffectiveDay: effectiveDay}
 	}
 	require.NoError(t, k.AlgorithmVersions.Set(ctx, math.MaxUint32-1, maxVersion(math.MaxUint32-1, day)))
 	require.NoError(t, k.AlgorithmVersions.Set(ctx, math.MaxUint32, maxVersion(math.MaxUint32, day+1000)))

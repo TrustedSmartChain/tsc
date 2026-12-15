@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -28,8 +29,8 @@ import (
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
 )
 
-// The module's own network check on TSC's types, limit rules and default
-// genesis, for first dates from 2026-07-04 (the day algorithm version 2
+// The module's own network check on TSC's config, types, algorithm versions,
+// limit rules and default genesis, for first dates from 2026-07-04 (the day algorithm version 2
 // takes effect) on, including every first date set in distroNetworks and
 // dates across precision steps. A first date before 2026-07-04 is refused:
 // no algorithm version covers it.
@@ -41,16 +42,19 @@ func TestDistroNetworkCheck(t *testing.T) {
 			days = append(days, dayOf(t, n.firstDate))
 		}
 	}
+	network := func(day uint32) distrotypes.Definitions {
+		return distrotypes.Definitions{Config: DistroConfig(), DistributionTypes: DistroTypes(day), AlgorithmVersions: DistroAlgorithmVersions()}
+	}
 	for _, day := range days {
-		require.NoError(t, limits.CheckNetwork(DistroTypes(day), DistroLimitRules, DistroGenesis(math.ZeroInt())), distrotypes.DateFromDay(day))
-		require.NoError(t, limits.CheckNetwork(DistroTypes(day), DistroLimitRules, DistroGenesis(DistroSupplyCap)), distrotypes.DateFromDay(day))
+		require.NoError(t, limits.CheckNetwork(network(day), DistroLimitRules, DistroGenesis(math.ZeroInt())), distrotypes.DateFromDay(day))
+		require.NoError(t, limits.CheckNetwork(network(day), DistroLimitRules, DistroGenesis(DistroSupplyCap)), distrotypes.DateFromDay(day))
 	}
 	require.NoError(t, DistroLimitRules.Validate())
 	require.NoError(t, DistroConfig().Validate())
 	require.NoError(t, DistroParams().Validate())
 
 	for _, date := range []string{"2025-03-29", "2026-07-03"} {
-		err := limits.CheckNetwork(DistroTypes(dayOf(t, date)), DistroLimitRules, DistroGenesis(math.ZeroInt()))
+		err := limits.CheckNetwork(network(dayOf(t, date)), DistroLimitRules, DistroGenesis(math.ZeroInt()))
 		require.Error(t, err, date)
 		require.ErrorContains(t, err, "no algorithm version covers distribution type", date)
 		require.ErrorContains(t, checkDistroFirstDayCovered(dayOf(t, date)),
@@ -59,8 +63,9 @@ func TestDistroNetworkCheck(t *testing.T) {
 	require.NoError(t, checkDistroFirstDayCovered(dayOf(t, "2026-07-04")))
 }
 
-// TSC's network as the design gives it: the types and reward types, the
-// claim rules, the denomination and the parameters.
+// TSC's network as the design gives it: the types, the reward types of its
+// one algorithm version, the claim rules, the denomination and the
+// parameters.
 func TestDistroNetworkDefinition(t *testing.T) {
 	require.Equal(t, BaseDenom, DistroRewardDenom)
 	require.Equal(t, "aTSC", DistroConfig().RewardDenom)
@@ -69,11 +74,21 @@ func TestDistroNetworkDefinition(t *testing.T) {
 	day := dayOf(t, "2027-01-01")
 	got := map[string][]string{}
 	rules := map[string]distrotypes.ClaimRule{}
+	var ids []string
 	for _, dt := range DistroTypes(day) {
 		require.Equal(t, day, dt.StartDay, dt.Id)
 		require.Zero(t, dt.EndDay, dt.Id)
-		for _, rt := range dt.RewardTypes {
-			got[dt.Id] = append(got[dt.Id], rt.Id)
+		ids = append(ids, dt.Id)
+	}
+	require.Equal(t, []string{"network", "staking"}, ids)
+	// One algorithm version in code, version 2, the one the genesis
+	// registers; no version 1.
+	vs := DistroAlgorithmVersions()
+	require.Len(t, vs, 1)
+	require.Equal(t, uint32(2), vs[0].Version)
+	for _, g := range vs[0].DistributionTypes {
+		for _, rt := range g.RewardTypes {
+			got[g.DistributionType] = append(got[g.DistributionType], rt.Id)
 			rules[rt.Id] = rt.ClaimRule
 		}
 	}
@@ -86,8 +101,8 @@ func TestDistroNetworkDefinition(t *testing.T) {
 	}, rules["network.node.nano"])
 	// Every Nano reward carries available_date, a date: its license's start
 	// date plus 90 days.
-	for _, dt := range DistroTypes(day) {
-		for _, rt := range dt.RewardTypes {
+	for _, g := range vs[0].DistributionTypes {
+		for _, rt := range g.RewardTypes {
 			if rt.Id == "network.node.nano" {
 				require.Equal(t, []distrotypes.AttributeField{{Name: "available_date", Kind: distrotypes.AttributeKind_ATTRIBUTE_KIND_DATE}}, rt.AttributeFields)
 			} else {
@@ -112,14 +127,43 @@ func TestDistroNetworkDefinition(t *testing.T) {
 	require.Equal(t, "21000000000000000000000000", gs.EmissionSettings.SupplyCap.String())
 	require.Equal(t, "7", gs.EmissionSettings.EmittedBefore.String())
 	// Algorithm version 2 alone, in effect from 2026-07-04, when Nano nodes
-	// were introduced, with tree format version 1; no version 1 (the TSC
-	// Technical reference, section 5).
-	require.Equal(t, []distrotypes.AlgorithmVersion{{Version: 2, EffectiveDay: dayOf(t, "2026-07-04"), FormatVersion: 1}}, gs.AlgorithmVersions)
+	// were introduced; no version 1 (the TSC Technical reference, section
+	// 5).
+	require.Equal(t, []distrotypes.AlgorithmVersion{{Version: 2, EffectiveDay: dayOf(t, "2026-07-04")}}, gs.AlgorithmVersions)
+	// Tree format version 1 for every date, in code (the module's D-173).
+	for _, date := range []string{"1970-01-01", "2026-07-04", "2027-01-01", "2101-03-29"} {
+		require.Equal(t, uint32(1), DistroTreeFormats.TreeFormatVersionForDate(dayOf(t, date)), date)
+	}
+	require.NoError(t, DistroTreeFormats.Validate())
 	require.Equal(t, uint32(20638), DistroAlgorithmVersionEffectiveDay)
 
 	// The module account: Minter and Burner, and blocked from receiving.
 	require.ElementsMatch(t, []string{authtypes.Minter, authtypes.Burner}, GetMaccPerms()[distrotypes.ModuleName])
 	require.True(t, BlockedAddresses()[authtypes.NewModuleAddress(distrotypes.ModuleName).String()])
+}
+
+// TestDistroAlgorithmVersionFingerprints pins the fingerprint of each
+// algorithm version TSC defines (DistroAlgorithmVersions), so a change to a
+// registered version's reward types, fields or claim rules fails here before
+// it ships.
+//
+// If this test fails, do not update the hex to make it pass. A registered
+// version's definitions must never change: votes and claims on its dates
+// already rely on them. Put the change in a new version number, beside the
+// old one, register it on chain with an effective date, and add its
+// fingerprint here. Only a version that has never been registered on any
+// chain may be changed in place, and then its new fingerprint is recorded
+// here with the reason in the commit.
+func TestDistroAlgorithmVersionFingerprints(t *testing.T) {
+	pinned := map[uint32]string{
+		2: "586a5dc116afaad5ff94d33302a7380969789b9032a2e65a1eb44d52b6385d77",
+	}
+	vs := DistroAlgorithmVersions()
+	require.Len(t, vs, len(pinned), "every version defined is pinned")
+	for _, v := range vs {
+		fp := distrotypes.AlgorithmVersionFingerprint(v)
+		require.Equal(t, pinned[v.Version], hex.EncodeToString(fp[:]), "algorithm version %d", v.Version)
+	}
 }
 
 // The daily limits the module computes for TSC, through its Limits query,
@@ -169,7 +213,7 @@ func TestDistroDailyLimits(t *testing.T) {
 
 	// The base amounts behind them: cycle 1's daily 7,186.85831622, and
 	// cycle 2's exactly half the per-cycle amount over the same days.
-	v1 := distrotypes.AlgorithmVersion{Version: 2, FormatVersion: 1}
+	v1 := distrotypes.AlgorithmVersion{Version: 2}
 	whole := limits.Rules{BaseDecimals: 18, Precision: distroPrecision, Emission: distroSchedule,
 		Types: map[string][]limits.Rule{"all": {{FromDay: DistroOriginDay, Base: distroSchedule, Shares: []math.LegacyDec{math.LegacyOneDec()}}}}}
 	c1, err := whole.Allocation(ctx, "all", DistroOriginDay, v1)

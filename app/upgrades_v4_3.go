@@ -124,8 +124,10 @@ const (
 //     validator group enabled at 51% and the trusted group at 75%, the
 //     license and stakeholder groups disabled at 0), with step 2's timing
 //     overrides on a chain not in the table, and the network's owner. The
-//     only algorithm version is version 2, in effect from 2026-07-04, with
-//     tree format version 1 (DistroGenesis); version 1 is not registered.
+//     only algorithm version is version 2, in effect from 2026-07-04
+//     (DistroGenesis), whose reward types TSC's code defines
+//     (DistroAlgorithmVersions); version 1 is not registered. Each date's
+//     tree format version, 1, is in code (DistroTreeFormats).
 //     No access grant and no trusted member is set, on any chain: grants are
 //     given by message after the upgrade, and the trusted members are added
 //     by MsgAddTrustedMembers on upgrade day. Their addresses are kept out

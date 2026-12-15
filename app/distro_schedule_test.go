@@ -38,7 +38,7 @@ var distroScheduleTable = []struct {
 // allocations are 80% and 20% of it, each truncated to the date's precision.
 func TestDistroScheduleMatchesTheAlgorithmTable(t *testing.T) {
 	ctx := context.Background()
-	v := distrotypes.AlgorithmVersion{Version: DistroAlgorithmVersion, FormatVersion: DistroAlgorithmFormatVersion}
+	v := distrotypes.AlgorithmVersion{Version: DistroAlgorithmVersion}
 	for i, row := range distroScheduleTable {
 		first := dayOf(t, row.firstDate)
 		last := first

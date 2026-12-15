@@ -85,6 +85,7 @@ func TestDistroConfigPin(t *testing.T) {
 			MaxProofDepth:            32,
 			MaxClaimsPerMsg:          100,
 			MaxWalletsPerHoldMsg:     100,
+			AllowLongRewardTypeIds:   false,
 		},
 		Performance: distrotypes.PerformanceConfig{MaxFinalizationsPerBlock: 1, MaxPrunePerBlock: 500},
 		// Off here: DistroConfigFor sets it by network.
@@ -121,9 +122,10 @@ var (
 		"Voting.Groups.Stakeholder.Threshold": "a disabled group's threshold is 0 (the module's D-156)",
 	}
 	distroConfigZeroOnPurpose = map[string]string{
-		"Approval.Lockstep": "lockstep is deferred in the module and must be false",
-		"Supply.Check":      "differs by network; DistroConfigFor sets it (on for mainnet)",
-		"Supply.Base":       "differs by network; DistroConfigFor sets it (0 on mainnet)",
+		"Approval.Lockstep":             "lockstep is deferred in the module and must be false",
+		"Limits.AllowLongRewardTypeIds": "reward type ids longer than 32 bytes are refused (the module's FB-4 and its default); every TSC id fits",
+		"Supply.Check":                  "differs by network; DistroConfigFor sets it (on for mainnet)",
+		"Supply.Base":                   "differs by network; DistroConfigFor sets it (0 on mainnet)",
 	}
 )
 

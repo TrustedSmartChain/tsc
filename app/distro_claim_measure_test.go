@@ -81,8 +81,8 @@ func measureFullClaim(t *testing.T, rewardCount uint64, wantAunts int) (uint64, 
 		w, err := merkle.AddressWord(recipient)
 		require.NoError(t, err)
 		leaves[idx] = merkle.RewardLeaf{
-			ChainIDHash: distrotypes.HashID(gaslessTestChainID), DistributionTypeID: distrotypes.HashID(DistroTypeNetwork),
-			Day: uint64(day), Index: idx, Recipient: w, RewardTypeID: distrotypes.HashID(DistroRewardNodeTrust),
+			ChainIDHash: distrotypes.ChainIDHash(gaslessTestChainID), DistributionTypeID: merkle.TypeIDWord(DistroTypeNetwork),
+			Day: uint64(day), Index: idx, Recipient: w, RewardTypeID: merkle.TypeIDWord(DistroRewardNodeTrust),
 			Amount: amount.BigInt(),
 		}
 		items[i] = distrotypes.ClaimItem{DistributionType: DistroTypeNetwork, Day: measureVoteDate, Index: idx,

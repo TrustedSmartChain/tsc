@@ -73,8 +73,8 @@ func TestV4_3NanoRewardClaimAgainstItsHold(t *testing.T) {
 	recipient, err := merkle.AddressWord(holder)
 	require.NoError(t, err)
 	leaf := merkle.RewardLeaf{
-		ChainIDHash: distrotypes.HashID(gaslessTestChainID), DistributionTypeID: distrotypes.HashID(DistroTypeNetwork),
-		Day: uint64(firstDay), Index: 0, Recipient: recipient, RewardTypeID: distrotypes.HashID(DistroRewardNodeNano),
+		ChainIDHash: distrotypes.ChainIDHash(gaslessTestChainID), DistributionTypeID: merkle.TypeIDWord(DistroTypeNetwork),
+		Day: uint64(firstDay), Index: 0, Recipient: recipient, RewardTypeID: merkle.TypeIDWord(DistroRewardNodeNano),
 		Amount: amount.BigInt(), AttributesHash: merkle.AttributesHash([]merkle.Word{attr}),
 	}
 	root, aunts := sparseRewardsTree(t, 2, map[uint64]merkle.RewardLeaf{0: leaf})

@@ -19,6 +19,7 @@ import (
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 
 	distro "github.com/nodelabs-sdk/nodelabs/x/distro"
+	distrokeeper "github.com/nodelabs-sdk/nodelabs/x/distro/keeper"
 	"github.com/nodelabs-sdk/nodelabs/x/distro/testutil/votetest"
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 	license "github.com/nodelabs-sdk/nodelabs/x/license"
@@ -231,11 +232,20 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.Equal(t, 48*time.Hour, params.Finalization.ChallengePeriod)
 	require.Equal(t, uint32(5), params.Voting.Agents.MaxVotesPerRound)
 	require.Equal(t, uint32(10), params.Voting.Agents.MaxChangesPerDay)
-	// Algorithm version 2 from 2026-07-04, tree format version 1, and no
-	// version 1.
+	// Algorithm version 2 from 2026-07-04, defined in the app's code, tree
+	// format version 1 (now in code, DistroTreeFormats, not on the
+	// version), and no version 1.
 	v2, err := chainApp.DistroKeeper.AlgorithmVersions.Get(ctx, 2)
 	require.NoError(t, err)
-	require.Equal(t, distrotypes.AlgorithmVersion{Version: 2, EffectiveDay: dayOf(t, "2026-07-04"), FormatVersion: 1}, v2)
+	require.Equal(t, distrotypes.AlgorithmVersion{Version: 2, EffectiveDay: dayOf(t, "2026-07-04")}, v2)
+	dq := distrokeeper.NewQuerier(chainApp.DistroKeeper)
+	tf, err := dq.TreeFormatVersion(ctx, &distrotypes.QueryTreeFormatVersionRequest{Day: "2026-07-04"})
+	require.NoError(t, err)
+	require.Equal(t, uint32(1), tf.TreeFormatVersion)
+	require.True(t, tf.Supported)
+	rts, err := dq.RewardTypes(ctx, &distrotypes.QueryRewardTypesRequest{AlgorithmVersion: 2})
+	require.NoError(t, err)
+	require.Len(t, rts.RewardTypes, 5, "algorithm version 2 defines TSC's five reward types")
 	has1, err := chainApp.DistroKeeper.AlgorithmVersions.Has(ctx, 1)
 	require.NoError(t, err)
 	require.False(t, has1, "no algorithm version 1")

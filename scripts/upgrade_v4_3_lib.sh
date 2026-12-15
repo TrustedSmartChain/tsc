@@ -372,11 +372,37 @@ verify_upgrade() {
     ok "limits $typ $FIRST_DATE: allocation $(echo "$L" | jq -r '.allocation')"
   done
   AV=$(Q distro algorithm-versions | jq -c '.algorithm_versions')
-  # Only version 2, in effect from 2026-07-04 (day 20638), tree format 1,
-  # whatever the first date.
-  echo "$AV" | jq -e 'length == 1 and (.[0].version | tostring) == "2" and (.[0].effective_day | tostring) == "20638" and (.[0].format_version | tostring) == "1"' > /dev/null \
+  # Only version 2, in effect from 2026-07-04 (day 20638), whatever the
+  # first date.
+  echo "$AV" | jq -e 'length == 1 and (.[0].version | tostring) == "2" and (.[0].effective_day | tostring) == "20638"' > /dev/null \
     || die "algorithm versions: $AV"
   ok "algorithm versions: $AV"
+  # Version 2's reward types, as the node's code defines them, with the
+  # version's fingerprint.
+  RT=$(Q distro reward-types 2 2>&1) || die "reward-types 2: $RT"
+  RTIDS=$(echo "$RT" | jq -r '[.reward_types[].id] | sort | join(",")')
+  [ "$RTIDS" = "network.node.nano,network.node.trust,staking.delegator,staking.extended.delegator,staking.validator" ] \
+    || die "algorithm version 2's reward types: $RTIDS"
+  ok "algorithm version 2's reward types: $RTIDS; fingerprint $(echo "$RT" | jq -r '.fingerprint')"
+  # The tree format version is in the node's code, not on the algorithm
+  # version: 1, supported, on 2026-07-04 and on the first date.
+  for d in 2026-07-04 "$FIRST_DATE"; do
+    TF=$(Q distro tree-format-version "$d" 2>&1) || die "tree-format-version $d: $TF"
+    echo "$TF" | jq -e '(.tree_format_version | tostring) == "1" and (.supported // false) == true' > /dev/null \
+      || die "tree format version of $d: $TF"
+  done
+  ok "tree format version 1, supported, on 2026-07-04 and $FIRST_DATE"
+  # In use by the distributions that are not closed: 1 and algorithm
+  # version 2, both supported, when there are any; none otherwise.
+  TFU=$(Q distro tree-format-versions-in-use | jq -c '[(.versions // [])[] | "\(.tree_format_version)=\(.supported // false)"]')
+  AVU=$(Q distro algorithm-versions-in-use | jq -c '[(.versions // [])[] | "\(.algorithm_version)=\(.defined // false)"]')
+  if [ "$DISTS" = "[]" ]; then
+    [ "$TFU" = "[]" ] && [ "$AVU" = "[]" ] || die "versions in use with no distribution: tree formats $TFU, algorithm versions $AVU"
+  else
+    [ "$TFU" = '["1=true"]' ] || die "tree format versions in use: $TFU"
+    [ "$AVU" = '["2=true"]' ] || die "algorithm versions in use: $AVU"
+  fi
+  ok "in use: tree format versions $TFU, algorithm versions $AVU"
 
   VS=$(Q license vote-settings | jq -c '.vote_settings')
   [ "$(echo "$VS" | jq -r '[.weights[] | "\(.license_type_id)=\(.weight)"] | sort | join(",")')" = "tsc.node.nano=5,tsc.node.trust=100" ] || die "license vote weights: $VS"
