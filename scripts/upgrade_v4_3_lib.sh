@@ -230,15 +230,16 @@ old_chain_activity() {
   [ "$(balance "$OLD_BINARY" "$NODEKEY")" = "$before" ] || die "the zero-fee status update on v4.2.0 paid a fee"
   ok "zero-fee status update on v4.2.0 (gas 200000, no fee)"
 
-  # Nano licenses for two more holders, with start dates in the past, one
-  # after the upgrade day, and one revoked (not held). The operator's two
-  # start on the upgrade day. The upgrade holds each under its start date
-  # plus 90 days.
+  # Nano licenses for two more holders, with start dates in the past (one
+  # more than 90 days back, so its rewards can be released on the upgraded
+  # chain), one after the upgrade day, and one revoked. The operator's two
+  # start on the upgrade day. The upgrade leaves every license as it is.
+  D0=$(day_to_date $(( UPGRADE_DAY - 100 )))
   D1=$(day_to_date $(( UPGRADE_DAY - 30 )))
   D2=$(day_to_date $(( UPGRADE_DAY - 10 )))
   DFUT=$(day_to_date $(( UPGRADE_DAY + 5 )))
-  tx "$OLD_BINARY" "issue tsc.node.nano: 2 to holder1 from $D1, 1 to holder1 from $D2, 3 to holder2 from $D1, 1 to holder2 from $DFUT" \
-    license issue-licenses "tsc.node.nano:$HOLDER1:2:$D1" "tsc.node.nano:$HOLDER1:1:$D2" "tsc.node.nano:$HOLDER2:3:$D1" "tsc.node.nano:$HOLDER2:1:$DFUT" --from owner $FEES
+  tx "$OLD_BINARY" "issue tsc.node.nano: 1 to holder1 from $D0, 2 to holder1 from $D1, 1 to holder1 from $D2, 3 to holder2 from $D1, 1 to holder2 from $DFUT" \
+    license issue-licenses "tsc.node.nano:$HOLDER1:1:$D0" "tsc.node.nano:$HOLDER1:2:$D1" "tsc.node.nano:$HOLDER1:1:$D2" "tsc.node.nano:$HOLDER2:3:$D1" "tsc.node.nano:$HOLDER2:1:$DFUT" --from owner $FEES
   REVOKED_ID=$(OLD q license licenses-by-holder "$HOLDER2" --node "$NODE" -o json | jq -r "[.licenses[] | select(.start_date==\"$D1\") | .id] | sort_by(tonumber) | last")
   tx "$OLD_BINARY" "revoke holder2's license $REVOKED_ID" license revoke-licenses tsc.node.nano "$REVOKED_ID" --from owner $FEES
   [ "$(OLD q license license "$REVOKED_ID" --node "$NODE" -o json | jq -r '.license.status')" = "LICENSE_STATUS_REVOKED" ] || die "license $REVOKED_ID is not revoked"
@@ -279,7 +280,7 @@ verify_upgrade() {
 
   step "Verifying the upgrade"
 
-  for marker in "Minted the rest of the removed distro module's schedule" "Replaced the distro module" "Set the tsc.node.nano hold period" "Held the existing tsc.node.nano licenses"; do
+  for marker in "Minted the rest of the removed distro module's schedule" "Replaced the distro module"; do
     grep -qF "$marker" "$VERIFY_LOG" || die "no \"$marker\" in $VERIFY_LOG"
     ok "log: $(grep -m1 -F "$marker" "$VERIFY_LOG" | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-400)"
   done
@@ -292,12 +293,13 @@ verify_upgrade() {
 
   VERSIONS=$(Q upgrade module-versions)
   # distro is the nodelabs module's version 1 reported as 3
-  # (distroConsensusVersionOffset), above the removed module's 2.
-  for mv in distro:3 network:3 license:4; do
+  # (distroConsensusVersionOffset), above the removed module's 2; x/license
+  # stays at 2, as on mainnet; nanorewards is new in v4.3, at 1.
+  for mv in distro:3 network:3 license:2 nanorewards:1; do
     got=$(echo "$VERSIONS" | jq -r ".module_versions[] | select(.name==\"${mv%%:*}\") | .version")
     [ "$got" = "${mv#*:}" ] || die "module version of ${mv%%:*} is $got, expected ${mv#*:}"
   done
-  ok "module versions: distro 3, network 3, license 4"
+  ok "module versions: distro 3, network 3, license 2, nanorewards 1"
 
   OLD_ROUTE=$(curl -s "http://127.0.0.1:$REST/tsc/distro/v1/params")
   echo "$OLD_ROUTE" | jq -e '.code == 12' > /dev/null || die "the old route /tsc/distro/v1/params answered: $OLD_ROUTE"
@@ -404,41 +406,18 @@ verify_upgrade() {
   fi
   ok "in use: tree format versions $TFU, algorithm versions $AVU"
 
-  VS=$(Q license vote-settings | jq -c '.vote_settings')
-  [ "$(echo "$VS" | jq -r '[.weights[] | "\(.license_type_id)=\(.weight)"] | sort | join(",")')" = "tsc.node.nano=5,tsc.node.trust=100" ] || die "license vote weights: $VS"
-  [ "$(echo "$VS" | jq -r '.max_weight_per_holder')" = "20000" ] || die "license vote cap: $VS"
-  ok "license vote settings: $VS"
-  W=$(Q license holder-vote-weight "$OPERATOR" 2>/dev/null | jq -c . || echo "(no query)")
-  echo "  operator's vote weight: $W"
-
-  # The tsc.node.nano hold period is 90 days; tsc.node.trust has none.
-  HD=$(Q license license-type tsc.node.nano | jq -r '.license_type.hold_days // 0')
-  [ "$HD" = "90" ] || die "tsc.node.nano hold_days is $HD, expected 90"
-  HDT=$(Q license license-type tsc.node.trust | jq -r '.license_type.hold_days // 0')
-  [ "$HDT" = "0" ] || die "tsc.node.trust hold_days is $HDT, expected none"
-  ok "hold periods: tsc.node.nano 90 days, tsc.node.trust none"
-
-  # The nano holds: one per (holder, start date), each under its start date
-  # plus 90 days, unreleased, the future one too; the revoked license is not
-  # held; the trust license is not held.
-  HOLDS=$(Q license unreleased-license-holds | jq -c '[.holds[] | "\(.holder)|\(.hold_day)|\(.count)|\(.released // false)"] | sort')
-  HU=$(( UPGRADE_DAY + 90 )); H1=$(( UPGRADE_DAY - 30 + 90 )); H2=$(( UPGRADE_DAY - 10 + 90 )); HF=$(( UPGRADE_DAY + 5 + 90 ))
-  WANT_HOLDS=$(jq -nc --arg o "$OPERATOR" --arg h1 "$HOLDER1" --arg h2 "$HOLDER2" \
-    --arg u "$HU" --arg d1 "$H1" --arg d2 "$H2" --arg f "$HF" \
-    '["\($o)|\($u)|2|false", "\($h1)|\($d1)|2|false", "\($h1)|\($d2)|1|false", "\($h2)|\($d1)|2|false", "\($h2)|\($f)|1|false"] | sort')
-  [ "$HOLDS" = "$WANT_HOLDS" ] || die "holds: $HOLDS, expected $WANT_HOLDS"
-  ok "nano holds (holder|hold day|count|released), start + 90: $HOLDS"
-  for h in "$OPERATOR|$(day_to_date $HU)|2" "$HOLDER1|$(day_to_date $H1)|2" "$HOLDER1|$(day_to_date $H2)|1" "$HOLDER2|$(day_to_date $H1)|2" "$HOLDER2|$(day_to_date $HF)|1"; do
-    IFS='|' read -r hh hd hc <<< "$h"
-    got=$(Q license license-hold "$hh" tsc.node.nano "$hd" | jq -r '.hold.count')
-    [ "$got" = "$hc" ] || die "license-hold $hh $hd: count $got, expected $hc"
-  done
-  ok "each hold reads back by its date"
-  [ "$(Q license license "$REVOKED_ID" | jq -r '.license.hold_day // 0')" = "0" ] || die "the revoked license $REVOKED_ID is held"
-  ok "the revoked license $REVOKED_ID has no hold"
-  NOT_HELD=$(Q license licenses-by-type tsc.node.trust | jq -r '[.licenses[] | select((.hold_day // 0) != 0)] | length')
-  [ "$NOT_HELD" = "0" ] || die "$NOT_HELD trust license(s) are held"
-  ok "no tsc.node.trust license is held"
+  # The upgrade leaves the licenses as they are: every nano license keeps
+  # its start date and status, the revoked one stays revoked, and no Nano
+  # reward is released yet.
+  NANO=$(Q license licenses-by-type tsc.node.nano | jq -c '[.licenses[] | "\(.holder)|\(.start_date)|\(.status)"] | group_by(.) | map("\(.[0])x\(length)") | sort')
+  WANT_NANO=$(jq -nc --arg o "$OPERATOR" --arg h1 "$HOLDER1" --arg h2 "$HOLDER2" \
+    --arg u "$UPGRADE_DATE" --arg d0 "$D0" --arg d1 "$D1" --arg d2 "$D2" --arg f "$DFUT" \
+    '["\($o)|\($u)|LICENSE_STATUS_ACTIVEx2", "\($h1)|\($d0)|LICENSE_STATUS_ACTIVEx1", "\($h1)|\($d1)|LICENSE_STATUS_ACTIVEx2", "\($h1)|\($d2)|LICENSE_STATUS_ACTIVEx1", "\($h2)|\($d1)|LICENSE_STATUS_ACTIVEx2", "\($h2)|\($d1)|LICENSE_STATUS_REVOKEDx1", "\($h2)|\($f)|LICENSE_STATUS_ACTIVEx1"] | sort')
+  [ "$NANO" = "$WANT_NANO" ] || die "nano licenses: $NANO, expected $WANT_NANO"
+  ok "nano licenses (holder|start date|status x count), as before the upgrade: $NANO"
+  NR=$(Q nanorewards releases | jq -c '.releases // []')
+  [ "$NR" = "[]" ] || die "Nano reward releases after the upgrade: $NR"
+  ok "no Nano reward release"
 
   DOWNER=$(Q distro params | jq -r '.params.owner')
   LOWNER=$(Q license params | jq -r '.params.owner')
@@ -453,14 +432,27 @@ verify_upgrade() {
   echo "$DP" | jq -e '.slashing.destination == "SLASH_DESTINATION_COMMUNITY_POOL" and ((.slashing.recipient // "") == "")' > /dev/null \
     || die "slashed challenge bonds do not go to the community pool: $DP"
   ok "distro challenges: $DP"
-  # The launch voter groups (validators and trusted operators): validator
-  # and trusted enabled, license and stakeholder disabled, at the thresholds
-  # of DistroParams.
-  VOTER_GROUPS=$(Q distro params | jq -c '.params.voting.groups')
+  # The launch voter groups (validators and trusted operators), TSC's coded
+  # config (DistroVoterGroups): validator and trusted enabled, license and
+  # stakeholder disabled; the license weights (trust 1, nano 0.05) and the
+  # cap of 200 per holder are set for when an upgrade enables the license
+  # group. The params carry no voter group.
+  CONFIG=$(Q distro config)
+  VOTER_GROUPS=$(echo "$CONFIG" | jq -c '.config.voting.groups')
   WANT_GROUPS='{"license":[false,"0.000000000000000000"],"validator":[true,"0.510000000000000000"],"stakeholder":[false,"0.000000000000000000"],"trusted":[true,"0.750000000000000000"]}'
   GOT_GROUPS=$(echo "$VOTER_GROUPS" | jq -c '{license:[(.license.enabled // false),.license.threshold],validator:[(.validator.enabled // false),.validator.threshold],stakeholder:[(.stakeholder.enabled // false),.stakeholder.threshold],trusted:[(.trusted.enabled // false),.trusted.threshold]}')
   [ "$GOT_GROUPS" = "$WANT_GROUPS" ] || die "distro voter groups: $GOT_GROUPS, expected $WANT_GROUPS"
   ok "distro voter groups (enabled, threshold): $GOT_GROUPS"
+  LW=$(echo "$VOTER_GROUPS" | jq -c '([.license.weights[] | "\(.license_type)=\(.weight)"] | sort) + [.license.max_weight_per_holder]')
+  [ "$LW" = '["tsc.node.nano=0.050000000000000000","tsc.node.trust=1.000000000000000000","200.000000000000000000"]' ] || die "license weights and cap: $LW"
+  ok "license weights and cap: $LW"
+  Q distro params | jq -e '.params.voting | has("groups") | not' > /dev/null || die "the distro params carry voter groups: $(Q distro params | jq -c .params.voting)"
+  # TSC's network action, tsc.rewards.nano.release, is in the action
+  # vocabulary, granted module-wide.
+  ACTS=$(Q distro actions)
+  echo "$ACTS" | jq -e '(.actions | index("tsc.rewards.nano.release")) and (.unscoped | index("tsc.rewards.nano.release"))' > /dev/null \
+    || die "tsc.rewards.nano.release is not an unscoped distro action: $(echo "$ACTS" | jq -c .)"
+  ok "distro actions: $(echo "$ACTS" | jq -c .actions)"
   # No trusted member: the upgrade seeds none, on any chain. The members are
   # added by MsgAddTrustedMembers on upgrade day, and the real addresses are
   # kept out of the repository.
@@ -516,46 +508,82 @@ verify_upgrade() {
   ok "voting agent: $AGENT"
 
   launch_day_trusted_members
+  nano_reward_release
 
   wait_for_height $(( $(rpc_height) + 2 )) 30 > /dev/null
   ok "still producing blocks (at $(rpc_height))"
 }
 
+# refused <label> <tx args...>: a tx on the new binary that the chain must
+# refuse.
+refused() {
+  label=$1; shift
+  out=$(NEW tx "$@" --keyring-backend $KEYRING --home "$HOME_DIR" --chain-id "$CHAIN_ID" --node "$NODE" -y -o json 2>&1) || true
+  r=$(result "$NEW_BIN" "$out")
+  [ "${r%%|*}" != "0" ] || die "$label went through"
+  # A chain refusal has a positive code; -1 to -3 mean the CLI never got a
+  # transaction to the chain, which proves nothing.
+  [ "${r%%|*}" -gt 0 ] 2>/dev/null || die "$label: no chain result: $r"
+  ok "$label: refused (${r%%|*}: $(echo "${r#*|}" | cut -c1-200))"
+}
+
 # launch_day_trusted_members runs the launch-day procedure for the trusted
 # voter group on the upgraded chain, as on mainnet: the owner, without a
-# grant of its own, cannot add; the owner grants trusted.add and the grantee
-# (the operator key) adds the members by MsgAddTrustedMembers, paying a fee
-# (a zero-fee add is refused); trusted.add does not allow a removal; the
-# owner grants trusted.remove and the grantee removes one; a revoked
-# trusted.add stops working at once. The members are this rehearsal's
+# grant of its own, cannot add; the owner grants trusted.operators.add and
+# the grantee (the operator key) adds the members by MsgAddTrustedMembers,
+# paying a fee (a zero-fee add is refused); trusted.operators.add does not
+# allow a removal; the owner grants trusted.operators.remove and the grantee
+# removes one; a revoked trusted.operators.add stops working at once. The members are this rehearsal's
 # throwaway local keys (owner and operator), never real addresses.
 launch_day_trusted_members() {
   members=$(printf '%s\n' "$OWNER" "$OPERATOR" | sort | paste -sd, -)
-  refused() {
-    label=$1; shift
-    out=$(NEW tx "$@" --keyring-backend $KEYRING --home "$HOME_DIR" --chain-id "$CHAIN_ID" --node "$NODE" -y -o json 2>&1) || true
-    r=$(result "$NEW_BIN" "$out")
-    [ "${r%%|*}" != "0" ] || die "$label went through"
-    # A chain refusal has a positive code; -1 to -3 mean the CLI never got a
-    # transaction to the chain, which proves nothing.
-    [ "${r%%|*}" -gt 0 ] 2>/dev/null || die "$label: no chain result: $r"
-    ok "$label: refused (${r%%|*}: $(echo "${r#*|}" | cut -c1-200))"
-  }
   trusted() { Q distro trusted-members | jq -r '.members // [] | sort | join(",")'; }
 
-  refused "the owner adds trusted members without trusted.add" distro add-trusted-members "$OWNER" "$OPERATOR" --from owner $FEES
-  tx "$NEW_BIN" "the owner grants the operator trusted.add" distro grant-access "$OPERATOR" trusted.add - --from owner $FEES
+  refused "the owner adds trusted members without trusted.operators.add" distro add-trusted-members "$OWNER" "$OPERATOR" --from owner $FEES
+  tx "$NEW_BIN" "the owner grants the operator trusted.operators.add" distro grant-access "$OPERATOR" trusted.operators.add - --from owner $FEES
   refused "a zero-fee add" distro add-trusted-members "$OWNER" "$OPERATOR" --from operator --gas 300000
   tx "$NEW_BIN" "the operator adds the trusted members by message" distro add-trusted-members "$OWNER" "$OPERATOR" --from operator $FEES
   [ "$(trusted)" = "$members" ] || die "distro trusted members after the add: $(trusted), expected $members"
   ok "distro trusted members: $(trusted)"
-  refused "the operator removes with trusted.add only" distro remove-trusted-members "$OWNER" --from operator $FEES
-  tx "$NEW_BIN" "the owner grants the operator trusted.remove" distro grant-access "$OPERATOR" trusted.remove - --from owner $FEES
+  refused "the operator removes with trusted.operators.add only" distro remove-trusted-members "$OWNER" --from operator $FEES
+  tx "$NEW_BIN" "the owner grants the operator trusted.operators.remove" distro grant-access "$OPERATOR" trusted.operators.remove - --from owner $FEES
   tx "$NEW_BIN" "the operator removes the owner key from the trusted members" distro remove-trusted-members "$OWNER" --from operator $FEES
   [ "$(trusted)" = "$OPERATOR" ] || die "distro trusted members after the removal: $(trusted), expected $OPERATOR"
   ok "distro trusted members: $(trusted)"
-  tx "$NEW_BIN" "the owner revokes the operator's trusted.add" distro revoke-access "$OPERATOR" trusted.add --from owner $FEES
+  tx "$NEW_BIN" "the owner revokes the operator's trusted.operators.add" distro revoke-access "$OPERATOR" trusted.operators.add --from owner $FEES
   refused "an add after the revocation" distro add-trusted-members "$OWNER" --from operator $FEES
   [ "$(trusted)" = "$OPERATOR" ] || die "distro trusted members changed: $(trusted)"
   ok "distro trusted members unchanged after the refused add: $(trusted)"
+}
+
+# nano_reward_release releases Nano rewards on the upgraded chain, as TSC
+# does once a hold has ended: the owner, without a grant of its own, cannot
+# release; the owner grants tsc.rewards.nano.release (module-wide) and the
+# grantee (the operator key) sends MsgReleaseNanoRewards, paying a fee. A
+# pair whose date is less than 90 days back is refused, and so is a pair
+# with no active tsc.node.nano license on that date; a failing pair
+# releases nothing. Holder1's license from 100 days back is released; a
+# second release of it releases nothing new.
+nano_reward_release() {
+  pair() { printf '{"operator":"%s","hold_start_date":"%s"}' "$1" "$2"; }
+  releases() { Q nanorewards releases "$@" | jq -c '[(.releases // [])[] | "\(.operator)|\(.hold_start_date)"]'; }
+
+  refused "the owner releases without tsc.rewards.nano.release" nanorewards release "$(pair "$HOLDER1" "$D0")" --from owner $FEES
+  tx "$NEW_BIN" "the owner grants the operator tsc.rewards.nano.release" distro grant-access "$OPERATOR" tsc.rewards.nano.release - --from owner $FEES
+  refused "a release of a date 30 days back" nanorewards release "$(pair "$HOLDER1" "$D0")" "$(pair "$HOLDER1" "$D1")" --from operator $FEES
+  refused "a release with no license on that date" nanorewards release "$(pair "$HOLDER2" "$D0")" --from operator $FEES
+  [ "$(releases)" = "[]" ] || die "a refused release stored: $(releases)"
+  tx "$NEW_BIN" "the operator releases holder1's rewards of $D0" nanorewards release "$(pair "$HOLDER1" "$D0")" --from operator $FEES
+  # A record holds the date as its day number (days since 1970-01-01).
+  WANT="[\"$HOLDER1|$(( UPGRADE_DAY - 100 ))\"]"
+  [ "$(releases)" = "$WANT" ] || die "releases: $(releases), expected $WANT"
+  [ "$(releases "$HOLDER1")" = "$WANT" ] || die "holder1's releases: $(releases "$HOLDER1"), expected $WANT"
+  [ "$(releases "$HOLDER2")" = "[]" ] || die "holder2's releases: $(releases "$HOLDER2")"
+  ok "Nano reward releases: $(releases)"
+  REC=$(Q nanorewards releases "$HOLDER1" | jq -c '.releases[0]')
+  echo "$REC" | jq -e --arg s "$OPERATOR" '.released_by == $s and (.released_height | tonumber) > 0' > /dev/null || die "release record: $REC"
+  ok "release record: $REC"
+  tx "$NEW_BIN" "the same release again (nothing new)" nanorewards release "$(pair "$HOLDER1" "$D0")" --from operator $FEES
+  [ "$(releases)" = "$WANT" ] || die "releases after the repeat: $(releases)"
+  ok "releases unchanged after the repeat"
 }

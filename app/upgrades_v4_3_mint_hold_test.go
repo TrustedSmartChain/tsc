@@ -345,229 +345,41 @@ func seedNano(t *testing.T, chainApp *ChainApp, ctx sdk.Context, holder sdk.AccA
 	return ids
 }
 
-// The upgrade sets the tsc.node.nano hold period to 90 days, after
-// x/license's own migrations, and leaves tsc.node.trust without one; a Nano
-// license issued after it is held under its start date plus 90 days without
-// the hold flag.
-func TestV4_3SetsTheNanoHoldPeriod(t *testing.T) {
-	env, ctx, _ := setupV4_3(t)
-	chainApp := env.app
-	lk := chainApp.LicenseKeeper
-	lt, found, err := lk.GetLicenseType(ctx, DistroNanoLicenseType)
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Zero(t, lt.HoldDays, "setup: no hold period before the upgrade")
-	require.Equal(t, uint32(90), DistroNanoHoldDays)
-
-	applyV4_3(t, chainApp, ctx)
-
-	lt, found, err = lk.GetLicenseType(ctx, DistroNanoLicenseType)
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, uint32(90), lt.HoldDays)
-	trust, found, err := lk.GetLicenseType(ctx, DistroTrustLicenseType)
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Zero(t, trust.HoldDays, "tsc.node.trust has no hold period")
-
-	// A new Nano license, issued by message without the hold flag, is held
-	// under its start date plus 90 days, in the future.
-	issuer := sdk.AccAddress([]byte("v4.3 nano issuer....")).String()
-	holder := sdk.AccAddress([]byte("v4.3 new nano holder"))
-	require.NoError(t, lk.Grants.Set(ctx, issuer, licensetypes.ActionIssue, DistroNanoLicenseType))
-	_, err = licensekeeper.NewMsgServerImpl(lk).IssueLicenses(ctx, &licensetypes.MsgIssueLicenses{Issuer: issuer, Entries: []licensetypes.IssueLicenseEntry{
-		{LicenseTypeId: DistroNanoLicenseType, Holder: holder.String(), StartDate: v4_3UpgradeDate, Count: 1},
-	}})
-	require.NoError(t, err)
-	h, found, err := lk.GetLicenseHold(ctx, holder.String(), DistroNanoLicenseType, dayOf(t, "2027-03-01"))
-	require.NoError(t, err)
-	require.True(t, found, "held under 2026-12-01 + 90 days")
-	require.Equal(t, uint64(1), h.Count)
-	require.NoError(t, lk.CheckInvariants(ctx))
-}
-
-// The upgrade holds every active tsc.node.nano license under its start date
-// plus 90 days (HoldDayForStart), one hold per (holder, day), each license
-// carrying its hold day, the day in the past, on the upgrade day or in the
-// future; revoked and already held licenses are skipped, trust licenses are
-// not touched, and license counts and vote weights are what they would be
-// without holds. A start date that gives no hold day is still held: on the
-// upgrade day when it is not a usable date (empty, not canonical, before
-// 1970-01-01), and on 9999-12-31 when start + 90 is after it. Each case is a
-// shape a stored license can have: x/license's issue and genesis checks
-// accept any date time.Parse reads, so a start in year 1 or 9999 can be on
-// the chain, and a start after the upgrade day always could.
-func TestV4_3HoldsNanoLicenses(t *testing.T) {
+// The upgrade leaves every license as it is: no hold period, no hold, no
+// vote weight, whatever a tsc.node.nano license's start_date (Nano holds are
+// TSC's own releases now, x/nanorewards, and the v4.3 upgrade starts with
+// none). The shapes are those a stored license can have: x/license's issue
+// and genesis checks accept any date time.Parse reads, so a start in year 1
+// or 9999, an empty or non-canonical one, or one after the upgrade day can
+// be on the chain. A revoked license and a trust license are left too.
+func TestV4_3LeavesLicensesAsTheyAre(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
 	chainApp := env.app
 	lk := chainApp.LicenseKeeper
 	a := sdk.AccAddress([]byte("v4.3 nano holder a.."))
-	b := sdk.AccAddress([]byte("v4.3 nano holder b.."))
 	c := sdk.AccAddress([]byte("v4.3 nano holder c.."))
-	d := sdk.AccAddress([]byte("v4.3 nano holder d.."))
-
-	// setupV4_3 gave the operator two nanos starting 2025-01-01.
-	aApr := seedNano(t, chainApp, ctx, a, "2026-04-10", 4)      // held 2026-07-09
-	aSep := seedNano(t, chainApp, ctx, a, "2026-09-15", 1)      // held 2026-12-14, after the upgrade day
-	bApr := seedNano(t, chainApp, ctx, b, "2026-04-10", 2)      // held 2026-07-09, one held before
-	cFuture := seedNano(t, chainApp, ctx, c, "2027-01-10", 1)   // a start after the upgrade day: held 2027-04-10
-	cToday := seedNano(t, chainApp, ctx, c, v4_3UpgradeDate, 1) // held 2027-03-01
-	cExact := seedNano(t, chainApp, ctx, c, "2026-09-02", 1)    // start + 90 is the upgrade day
-	cEmpty := seedNano(t, chainApp, ctx, c, "", 1)              // no date: the upgrade day
-	cForm := seedNano(t, chainApp, ctx, c, "2026-2-01", 1)      // not canonical: the upgrade day
-	cPre := seedNano(t, chainApp, ctx, c, "1969-12-31", 1)      // before 1970: the upgrade day
-	cYear1 := seedNano(t, chainApp, ctx, c, "0001-01-01", 1)    // before 1970: the upgrade day
-	dEpoch := seedNano(t, chainApp, ctx, d, "1970-01-01", 1)    // held 1970-04-01
-	dLeap := seedNano(t, chainApp, ctx, d, "2028-02-29", 1)     // held 2028-05-29
-	dEdge := seedNano(t, chainApp, ctx, d, "9999-10-02", 1)     // start + 90 is 9999-12-31, the last hold day
-	dLate := seedNano(t, chainApp, ctx, d, "9999-10-03", 1)     // start + 90 is after it: held 9999-12-31
-	dLast := seedNano(t, chainApp, ctx, d, "9999-12-31", 1)     // held 9999-12-31
+	aApr := seedNano(t, chainApp, ctx, a, "2026-04-10", 4)
+	for _, start := range []string{"2027-01-10", v4_3UpgradeDate, "", "2026-2-01", "1969-12-31", "0001-01-01", "1970-01-01", "9999-12-31"} {
+		seedNano(t, chainApp, ctx, c, start, 1)
+	}
 	licensetest.SeedActiveLicenses(t, lk, ctx, a.String(), DistroTrustLicenseType, 1)
-
-	// Revoke one of a's April licenses, as an issuer would.
 	revoker := sdk.AccAddress([]byte("v4.3 license revoker")).String()
 	require.NoError(t, lk.Grants.Set(ctx, revoker, licensetypes.ActionRevoke, DistroNanoLicenseType))
 	_, err := licensekeeper.NewMsgServerImpl(lk).RevokeLicenses(ctx, &licensetypes.MsgRevokeLicenses{Revoker: revoker, LicenseTypeId: DistroNanoLicenseType, LicenseIds: []uint64{aApr[3]}})
 	require.NoError(t, err)
-	// And hold one of b's already, on 2026-05-20.
-	require.NoError(t, lk.HoldExistingLicense(ctx, bApr[1], dayOf(t, "2026-05-20")))
-
-	type count struct{ nano, trust uint64 }
-	counts := func() map[string]count {
-		out := map[string]count{}
-		for _, h := range []sdk.AccAddress{a, b, c, d, env.operator, distroBigHolder} {
-			n, err := lk.CountActiveLicenses(ctx, h.String(), []string{DistroNanoLicenseType}, 0)
-			require.NoError(t, err)
-			tr, err := lk.CountActiveLicenses(ctx, h.String(), []string{DistroTrustLicenseType}, 0)
-			require.NoError(t, err)
-			out[h.String()] = count{n, tr}
-		}
-		return out
-	}
-	countsBefore := counts()
+	before := storeKeys(t, chainApp, ctx, licensetypes.StoreKey)
 	ctx = ctx.WithEventManager(sdk.NewEventManager())
 
 	applyV4_3(t, chainApp, ctx)
 
-	require.Equal(t, countsBefore, counts(), "holds change no license count")
-	holds := []struct {
-		holder sdk.AccAddress
-		date   string
-		count  uint64
-	}{
-		{env.operator, "2025-04-01", 2},
-		{a, "2026-07-09", 3},
-		{a, "2026-12-14", 1},
-		{b, "2026-07-09", 1},
-		{b, "2026-05-20", 1}, // held before the upgrade, left as it was
-		{c, "2027-04-10", 1},
-		{c, "2027-03-01", 1},
-		{c, v4_3UpgradeDate, 5}, // start + 90 that day, and the four unusable dates
-		{d, "1970-04-01", 1},
-		{d, "2028-05-29", 1},
-		{d, "9999-12-31", 3}, // 9999-10-02 + 90, and the two past the last day
-	}
-	for _, tc := range holds {
-		h, found, err := lk.GetLicenseHold(ctx, tc.holder.String(), DistroNanoLicenseType, dayOf(t, tc.date))
-		require.NoError(t, err)
-		require.True(t, found, "%s %s", tc.holder, tc.date)
-		require.Equal(t, tc.count, h.Count, "%s %s", tc.holder, tc.date)
-		require.False(t, h.Released)
-	}
-	holdDayOf := func(id uint64) string {
-		l, _, err := lk.GetLicense(ctx, id)
-		require.NoError(t, err)
-		if l.HoldDay == 0 {
-			return ""
-		}
-		return licensetypes.HoldDate(l.HoldDay)
-	}
-	for ids, want := range map[*[]uint64]string{
-		&aSep: "2026-12-14", &cFuture: "2027-04-10", &cToday: "2027-03-01", &cExact: v4_3UpgradeDate,
-		&cEmpty: v4_3UpgradeDate, &cForm: v4_3UpgradeDate, &cPre: v4_3UpgradeDate, &cYear1: v4_3UpgradeDate,
-		&dEpoch: "1970-04-01", &dLeap: "2028-05-29", &dEdge: "9999-12-31", &dLate: "9999-12-31", &dLast: "9999-12-31",
-	} {
-		require.Equal(t, want, holdDayOf((*ids)[0]), "license %d", (*ids)[0])
-	}
-	for _, id := range aApr[:3] {
-		require.Equal(t, "2026-07-09", holdDayOf(id))
-	}
-	require.Empty(t, holdDayOf(aApr[3]), "the revoked license is not held")
-	require.Equal(t, "2026-07-09", holdDayOf(bApr[0]))
-	require.Equal(t, "2026-05-20", holdDayOf(bApr[1]))
-	// Every active Nano license is held; every held one but b's earlier hold
-	// is on its start date plus 90 days where that is a hold day.
-	nanos, err := lk.LicensesOfType(ctx, DistroNanoLicenseType)
-	require.NoError(t, err)
-	for _, l := range nanos {
-		if l.Status != licensetypes.StatusActive {
-			require.Zero(t, l.HoldDay, "revoked license %d", l.Id)
-			continue
-		}
-		require.NotZero(t, l.HoldDay, "active license %d (start %q) is not held", l.Id, l.StartDate)
-		if want, err := lk.HoldDayForStart(ctx, DistroNanoLicenseType, l.StartDate); err == nil && l.Id != bApr[1] {
-			require.Equal(t, want, l.HoldDay, "license %d", l.Id)
-		}
-	}
-	// No other hold exists, and no trust license is held.
-	var n int
-	require.NoError(t, lk.LicenseHolds.Walk(ctx, nil, func(_ collections.Triple[string, string, uint32], h licensetypes.LicenseHold) (bool, error) {
-		n++
-		require.Equal(t, DistroNanoLicenseType, h.LicenseTypeId)
-		return false, nil
-	}))
-	require.Equal(t, len(holds), n)
-	trust, err := lk.LicensesOfType(ctx, DistroTrustLicenseType)
-	require.NoError(t, err)
-	for _, l := range trust {
-		require.Zero(t, l.HoldDay, "trust license %d", l.Id)
-	}
-	// One place_license_hold event per license the upgrade held:
-	// 2 + 3 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 3.
-	var placed int
+	require.Equal(t, before, storeKeys(t, chainApp, ctx, licensetypes.StoreKey), "the upgrade changed x/license")
 	for _, e := range ctx.EventManager().Events() {
-		if e.Type == licensetypes.EventTypePlaceLicenseHold {
-			placed++
-		}
+		require.NotContains(t, e.Type, "license", "the upgrade emitted a license event: %s", e.Type)
 	}
-	require.Equal(t, 19, placed)
-
-	// The vote weights are the counts' (nano 5, trust 100): a has 4 active
-	// nanos and a trust license, b 2 nanos, c 7, d 5, the operator 110 and
-	// the big holder its cap.
-	for _, tc := range []struct {
-		holder sdk.AccAddress
-		weight uint64
-	}{{a, 120}, {b, 10}, {c, 35}, {d, 25}, {env.operator, 110}, {distroBigHolder, 20_000}} {
-		w, err := lk.GetHolderCappedVoteWeight(ctx, tc.holder.String())
-		require.NoError(t, err)
-		require.Equal(t, tc.weight, w, tc.holder.String())
-	}
-	total, err := lk.GetTotalCappedVoteWeight(ctx)
-	require.NoError(t, err)
-	require.Equal(t, uint64(120+10+35+25+110+20_000), total)
 	require.NoError(t, lk.CheckInvariants(ctx))
-}
-
-// A license whose hold (its holder, tsc.node.nano, start date + 90) exists
-// and is already released cannot be held: HoldExistingLicense refuses it
-// (ErrHoldAlreadyReleased), and the upgrade fails, leaving the state as it
-// was, rather than leave the license unheld or hold it on another day.
-func TestV4_3RefusesAReleasedNanoHold(t *testing.T) {
-	env, ctx, _ := setupV4_3(t)
-	lk := env.app.LicenseKeeper
-	a := sdk.AccAddress([]byte("v4.3 nano holder a.."))
-	ids := seedNano(t, env.app, ctx, a, "2026-04-10", 2)
-	held := dayOf(t, "2026-07-09")
-	require.NoError(t, lk.HoldExistingLicense(ctx, ids[0], held))
-	releaser := sdk.AccAddress([]byte("v4.3 hold releaser..")).String()
-	require.NoError(t, lk.Grants.Set(ctx, releaser, licensetypes.ActionReleaseHold, DistroNanoLicenseType))
-	_, err := licensekeeper.NewMsgServerImpl(lk).ReleaseLicenseHold(ctx, &licensetypes.MsgReleaseLicenseHold{
-		Releaser: releaser, Holder: a.String(), LicenseTypeId: DistroNanoLicenseType, HoldDate: "2026-07-09", ExpectedCount: 1})
+	rs, err := chainApp.NanoRewardsKeeper.ExportGenesis(ctx)
 	require.NoError(t, err)
-
-	err = requireV4_3Refused(t, env.app, ctx, fmt.Sprintf("hold tsc.node.nano license %d (start_date \"2026-04-10\") on 2026-07-09", ids[1]))
-	require.ErrorIs(t, err, licensetypes.ErrHoldAlreadyReleased)
+	require.Empty(t, rs.Releases, "no Nano reward is released by the upgrade")
 }
 
 // A first date on the upgrade day is accepted: the remainder runs through

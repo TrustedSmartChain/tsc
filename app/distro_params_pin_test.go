@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"reflect"
 	"sort"
 	"testing"
@@ -40,15 +41,6 @@ func TestDistroParamsPin(t *testing.T) {
 		},
 		Voting: distrotypes.VotingParams{
 			Agents: distrotypes.VotingAgentParams{MaxPerOperator: 5, MaxChangesPerDay: 10, MaxVotesPerRound: 5},
-			Groups: distrotypes.VoterGroups{
-				// TSC design decisions D-10, D-11 and D-12, confirmed by the
-				// owner on 2026-12-11; a disabled group's threshold is 0
-				// (the module's D-156).
-				License:     distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
-				Validator:   distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
-				Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
-				Trusted:     distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.75")},
-			},
 		},
 	}
 	got := DistroParams()
@@ -90,8 +82,33 @@ func TestDistroConfigPin(t *testing.T) {
 		Performance: distrotypes.PerformanceConfig{MaxFinalizationsPerBlock: 1, MaxPrunePerBlock: 500},
 		// Off here: DistroConfigFor sets it by network.
 		Supply: distrotypes.SupplyConfig{Check: false, Base: math.ZeroInt()},
+		Voting: distrotypes.VotingConfig{Groups: distrotypes.VoterGroups{
+			// TSC design decisions D-10, D-11 and D-12, confirmed by the
+			// owner on 2026-12-11; a disabled group's threshold is 0 (the
+			// module's D-156). The license weights are D-6 (a Trust license
+			// 1, a Nano license 0.05) and the cap per holder D-7 (200).
+			License: distrotypes.LicenseVoterGroup{
+				Enabled: false, Threshold: math.LegacyZeroDec(),
+				Weights: []distrotypes.LicenseWeight{
+					{LicenseType: "tsc.node.trust", Weight: math.LegacyMustNewDecFromStr("1")},
+					{LicenseType: "tsc.node.nano", Weight: math.LegacyMustNewDecFromStr("0.05")},
+				},
+				MaxWeightPerHolder: math.LegacyMustNewDecFromStr("200"),
+			},
+			Validator:   distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
+			Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
+			Trusted:     distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.75")},
+		}},
 	}
 	require.Equal(t, want, DistroConfig())
+	// The encoded form too, so a decimal that compares equal in memory but
+	// not on the chain is caught.
+	wantBz, err := want.Marshal()
+	require.NoError(t, err)
+	got := DistroConfig()
+	gotBz, err := got.Marshal()
+	require.NoError(t, err)
+	require.Equal(t, wantBz, gotBz)
 	require.NoError(t, DistroConfig().Validate())
 
 	// DistroConfigFor is DistroConfig with the chain's supply check: on with
@@ -114,24 +131,25 @@ func TestDistroConfigPin(t *testing.T) {
 // with its reason.
 var (
 	distroParamsZeroOnPurpose = map[string]string{
-		"Owner":                               "differs by network; the v4.3 upgrade sets it (distroOwner)",
-		"Challenges.Slashing.Recipient":       "the community pool destination takes no recipient",
-		"Voting.Groups.License.Enabled":       "disabled at launch (TSC design decision D-10); the vote weights are set so it can be enabled later",
+		"Owner":                         "differs by network; the v4.3 upgrade sets it (distroOwner)",
+		"Challenges.Slashing.Recipient": "the community pool destination takes no recipient",
+	}
+	distroConfigZeroOnPurpose = map[string]string{
+		"Approval.Lockstep":                   "lockstep is deferred in the module and must be false",
+		"Limits.AllowLongRewardTypeIds":       "reward type ids longer than 32 bytes are refused (the module's FB-4 and its default); every TSC id fits",
+		"Supply.Check":                        "differs by network; DistroConfigFor sets it (on for mainnet)",
+		"Supply.Base":                         "differs by network; DistroConfigFor sets it (0 on mainnet)",
+		"Voting.Groups.License.Enabled":       "disabled at launch (TSC design decision D-10); the weights are set so an upgrade can enable it",
 		"Voting.Groups.License.Threshold":     "a disabled group's threshold is 0 (the module's D-156)",
 		"Voting.Groups.Stakeholder.Enabled":   "disabled at launch (TSC design decision D-10)",
 		"Voting.Groups.Stakeholder.Threshold": "a disabled group's threshold is 0 (the module's D-156)",
-	}
-	distroConfigZeroOnPurpose = map[string]string{
-		"Approval.Lockstep":             "lockstep is deferred in the module and must be false",
-		"Limits.AllowLongRewardTypeIds": "reward type ids longer than 32 bytes are refused (the module's FB-4 and its default); every TSC id fits",
-		"Supply.Check":                  "differs by network; DistroConfigFor sets it (on for mainnet)",
-		"Supply.Base":                   "differs by network; DistroConfigFor sets it (0 on mainnet)",
 	}
 )
 
 // zeroLeaves walks v and returns the path of every leaf at its zero value.
 // A math.Int, math.LegacyDec or time.Duration is a leaf; a struct is walked
-// field by field.
+// field by field and a slice element by element (an empty slice is a zero
+// leaf).
 func zeroLeaves(t *testing.T, v reflect.Value, path string, out *[]string) {
 	t.Helper()
 	add := func() { *out = append(*out, path) }
@@ -163,7 +181,14 @@ func zeroLeaves(t *testing.T, v reflect.Value, path string, out *[]string) {
 			}
 			zeroLeaves(t, v.Field(i), p, out)
 		}
-	case reflect.Ptr, reflect.Slice, reflect.Map, reflect.Interface:
+	case reflect.Slice:
+		if v.Len() == 0 {
+			add()
+		}
+		for i := 0; i < v.Len(); i++ {
+			zeroLeaves(t, v.Index(i), fmt.Sprintf("%s[%d]", path, i), out)
+		}
+	case reflect.Ptr, reflect.Map, reflect.Interface:
 		t.Fatalf("%s is a %s: teach zeroLeaves how to read it", path, v.Kind())
 	default:
 		if v.IsZero() {

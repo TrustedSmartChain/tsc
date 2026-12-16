@@ -11,8 +11,11 @@ import (
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	accesstypes "github.com/nodelabs-sdk/nodelabs/access/types"
 	"github.com/nodelabs-sdk/nodelabs/x/distro"
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
+
+	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
 )
 
 // TSC's distro network, in code (the distro module's coded config, types,
@@ -31,32 +34,25 @@ const (
 	DistroTypeStaking = "staking"
 
 	DistroRewardNodeTrust                = "network.node.trust"
-	DistroRewardNodeNano                 = "network.node.nano"
+	DistroRewardNodeNano                 = nanorewardstypes.NanoRewardType
 	DistroRewardStakingValidator         = "staking.validator"
 	DistroRewardStakingDelegator         = "staking.delegator"
 	DistroRewardStakingExtendedDelegator = "staking.extended.delegator"
 
-	// DistroNanoLicenseType is the x/license license type whose holds the
-	// network.node.nano claim rule reads. Every Nano license is held, under
-	// its start_date plus DistroNanoHoldDays (the type's hold period, which
-	// the v4.3 upgrade sets), and every Nano reward carries that day in its
-	// DistroNanoAvailableDateField attribute: the reward is claimable once
-	// x/license reports the hold (recipient, this license type, that date)
-	// released. A hold is released only by MsgReleaseLicenseHold, on or after
-	// its day; the chain never ends one by itself. It is the Nano license
-	// type's id on mainnet.
-	DistroNanoLicenseType = "tsc.node.nano"
-	// DistroNanoAvailableDateField is the date attribute every
-	// network.node.nano leaf carries: its license's start_date plus
-	// DistroNanoHoldDays, the earliest day its hold can be released and the
-	// day the hold is stored under (the product owner's decision of
-	// 2026-12-14).
-	DistroNanoAvailableDateField = "available_date"
-	// DistroNanoHoldDays is the hold period of the tsc.node.nano license
-	// type, in days: every Nano license is held under its start_date plus
-	// this, and its rewards carry that day as available_date. The v4.3
-	// upgrade sets it on the type (x/license's SetLicenseTypeHoldDays).
-	DistroNanoHoldDays uint32 = 90
+	// DistroNanoHoldStartDateField is network.node.nano's one attribute
+	// field, an optional date: the start date of the licenses that earned
+	// the reward, or no value once that date is released for the operator
+	// (the TSC design's Technical reference, section 4). A reward with a
+	// date is held by TSC's claim check (x/nanorewards) until that date is
+	// 90 days past and released; a reward with none is not checked.
+	DistroNanoHoldStartDateField = nanorewardstypes.HoldStartDateField
+
+	// DistroTrustLicenseType and DistroNanoLicenseType are TSC's two node
+	// license types, the ones the license voter group weighs (DistroConfig).
+	// A Nano release needs an active DistroNanoLicenseType license with the
+	// released start date (x/nanorewards).
+	DistroTrustLicenseType = "tsc.node.trust"
+	DistroNanoLicenseType  = nanorewardstypes.NanoLicenseType
 )
 
 // DistroSupplyCap is TSC's fixed supply, 21,000,000 TSC in aTSC: the distro
@@ -87,10 +83,10 @@ func DistroChallengeBond() sdk.Coin {
 // (TestDistroConfigPin pins it). The values are the TSC design's (its
 // Technical reference, section 3): the module's defaults, except the reward
 // denomination, the extension maximums of 7 days, 100 claims per MsgClaim
-// (larger batches for the claim service) and 1 finalization per type per
-// block (one date of each type per block, even in a backlog).
-// max_prune_per_block is still to decide in the design (the module's Q-54)
-// and keeps the module's default, 500.
+// (larger batches for the claim service), 1 finalization per type per
+// block (one date of each type per block, even in a backlog) and the voter
+// groups (DistroVoterGroups). max_prune_per_block is still to decide in the
+// design (the module's Q-54) and keeps the module's default, 500.
 //
 // The supply check differs by network, so the app builds its keeper from
 // DistroConfigFor, which sets it for the chain: on with base 0 on mainnet,
@@ -135,6 +131,46 @@ func DistroConfig() distrotypes.Config {
 		},
 		// Off here; DistroConfigFor sets it by network.
 		Supply: distrotypes.SupplyConfig{Check: false, Base: math.ZeroInt()},
+		Voting: distrotypes.VotingConfig{Groups: DistroVoterGroups()},
+	}
+}
+
+// DistroVoterGroups is TSC's voter groups, part of its coded config: a
+// change to a group, a threshold, a license weight or the cap takes a
+// software upgrade (the module's D-176 and D-178). At launch the validators
+// and the trusted operators vote (TSC design decision D-10): a date is
+// approved only when both groups' thresholds are met. The thresholds are
+// the business's, TSC design decisions D-11 and D-12, confirmed by the owner
+// on 2026-12-11. The license and stakeholder groups are disabled, so their
+// thresholds are 0 (the module's D-156). The license weights and the cap
+// are set anyway (D-6, D-7), for when an upgrade enables the license group.
+//
+// No trusted member is set in code or by the upgrade, on any chain. The
+// members are added by MsgAddTrustedMembers after the upgrade; their
+// addresses are deliberately kept out of this repository (the owner's
+// decision, 2026-12-09). Until they are added, the trusted group, enabled
+// with no members, approves no root.
+func DistroVoterGroups() distrotypes.VoterGroups {
+	return distrotypes.VoterGroups{
+		// Disabled at launch (D-10). A Trust license weighs 1 and a Nano
+		// license 0.05 (D-6), and no holder counts for more than 200 (D-7).
+		License: distrotypes.LicenseVoterGroup{
+			Enabled:   false,
+			Threshold: math.LegacyZeroDec(),
+			Weights: []distrotypes.LicenseWeight{
+				{LicenseType: DistroTrustLicenseType, Weight: math.LegacyOneDec()},
+				{LicenseType: DistroNanoLicenseType, Weight: math.LegacyMustNewDecFromStr("0.05")},
+			},
+			MaxWeightPerHolder: math.LegacyNewDec(200),
+		},
+		// 51% of bonded voting power (D-11). Every bonded validator counts
+		// in the total, voting or not.
+		Validator: distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
+		// Disabled at launch (D-10).
+		Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
+		// 75% of the current trusted members (D-12): with four members,
+		// three must vote for the root.
+		Trusted: distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.75")},
 	}
 }
 
@@ -171,33 +207,28 @@ func DistroTypes(firstDay uint32) []distrotypes.DistributionType {
 // defines (the module's FB-6): only DistroAlgorithmVersion (2), the one
 // version the v4.3 upgrade registers. Version 1 is never registered, so it
 // is not defined. Version 2 gives:
-//   - network: network.node.trust, and network.node.nano, whose every reward
-//     carries the date attribute available_date (its license's start_date
-//     plus DistroNanoHoldDays) and is under the license-hold claim rule on
-//     that date;
+//   - network: network.node.trust, with no attribute, and network.node.nano,
+//     with one optional date attribute, hold_start_date
+//     (DistroNanoHoldStartDateField): the licenses' start date while the
+//     reward is held, no value once that date is released for the operator;
 //   - staking: staking.validator, staking.delegator and
-//     staking.extended.delegator.
+//     staking.extended.delegator, with no attribute.
 //
-// Every reward type but network.node.nano has no claim rule. A registered
+// No reward type has a claim rule: Nano holds are TSC's own claim check
+// (x/nanorewards), which the app passes the distro keeper. A registered
 // version's definitions must never change: a change takes a new version
 // number, defined here beside the old one, which stays while any
 // distribution under it is not closed. TestDistroAlgorithmVersionFingerprints
 // pins each version's fingerprint.
 func DistroAlgorithmVersions() []distrotypes.AlgorithmVersionDefinition {
-	none := distrotypes.ClaimRule{Kind: distrotypes.ClaimRuleKind_CLAIM_RULE_KIND_NONE}
 	rt := func(id, description string) distrotypes.RewardType {
-		return distrotypes.RewardType{Id: id, Description: description, ClaimRule: none}
+		return distrotypes.RewardType{Id: id, Description: description}
 	}
 	nano := distrotypes.RewardType{
 		Id:          DistroRewardNodeNano,
-		Description: "Rewards for nano nodes; each carries its license's available_date, the start date plus 90 days",
+		Description: "Rewards for nano nodes; a held reward carries its licenses' start date as hold_start_date",
 		AttributeFields: []distrotypes.AttributeField{
-			{Name: DistroNanoAvailableDateField, Kind: distrotypes.AttributeKind_ATTRIBUTE_KIND_DATE},
-		},
-		ClaimRule: distrotypes.ClaimRule{
-			Kind:        distrotypes.ClaimRuleKind_CLAIM_RULE_KIND_LICENSE_HOLD,
-			LicenseType: DistroNanoLicenseType,
-			DateField:   DistroNanoAvailableDateField,
+			{Name: DistroNanoHoldStartDateField, Kind: distrotypes.AttributeKind_ATTRIBUTE_KIND_DATE, Optional: true},
 		},
 	}
 	return []distrotypes.AlgorithmVersionDefinition{{
@@ -280,33 +311,8 @@ func DistroParams() distrotypes.Params {
 				MaxChangesPerDay: 10,
 				MaxVotesPerRound: 5,
 			},
-			// The voter groups at launch are the validators and the trusted
-			// operators (TSC design decision D-10): a date is approved only
-			// when both groups' thresholds are met. The thresholds are the
-			// business's, TSC design decisions D-11 and D-12, confirmed by
-			// the owner on 2026-12-11. The license and stakeholder groups
-			// are disabled, so their thresholds are 0 (the module's D-156:
-			// enabling one sets its threshold in the same change). The
-			// license vote weights are still set by the v4.3 upgrade, so
-			// governance can enable the license group later.
-			//
-			// The upgrade sets no trusted member on any chain. The members
-			// are added by MsgAddTrustedMembers on upgrade day; their
-			// addresses are deliberately kept out of this repository (the
-			// owner's decision, 2026-12-09). Until they are added, the
-			// trusted group, enabled with no members, approves no root.
-			Groups: distrotypes.VoterGroups{
-				// Disabled at launch (D-10).
-				License: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
-				// 51% of bonded voting power (D-11). Every bonded validator
-				// counts in the total, voting or not.
-				Validator: distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
-				// Disabled at launch (D-10).
-				Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
-				// 75% of the current trusted members (D-12): with four
-				// members, three must vote for the root.
-				Trusted: distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.75")},
-			},
+			// The voter groups are coded config, not params
+			// (DistroVoterGroups).
 		},
 	}
 }
@@ -391,6 +397,9 @@ func DistroGenesis(emittedBefore math.Int) *distrotypes.GenesisState {
 // validate-genesis` then checks the distro genesis on its own
 // (GenesisState.Validate) and leaves the check against the types to
 // InitChain, which the real app, built for the genesis's chain, always runs.
+// The module's GenesisState.Validate knows only the module's own actions,
+// so a grant of one of TSC's network actions (DistroNetworkActions) is
+// checked here, against TSC's list, and the rest of the genesis on its own.
 type distroModuleBasic struct {
 	*distro.AppModule
 	checkTypes bool
@@ -411,8 +420,42 @@ func (m distroModuleBasic) ValidateGenesis(cdc codec.JSONCodec, txConfig client.
 	if err := cdc.UnmarshalJSON(bz, &gs); err != nil {
 		return err
 	}
+	// Every grant's form (canonical grantee, no duplicate), then TSC's own
+	// actions' scopes; the module checks the other grants.
+	if err := accesstypes.ValidateGrants(gs.Grants); err != nil {
+		return fmt.Errorf("distro genesis validation: %w", err)
+	}
+	network := make(map[string]distrotypes.NetworkAction)
+	for _, a := range DistroNetworkActions() {
+		network[a.Name] = a
+	}
+	own := make([]accesstypes.Grant, 0, len(gs.Grants))
+	for _, g := range gs.Grants {
+		a, ok := network[g.Action]
+		if !ok {
+			own = append(own, g)
+			continue
+		}
+		if !a.Scoped && g.Scope != "" {
+			return fmt.Errorf("distro genesis validation: action %q is module-wide: scope must be empty, got %q", g.Action, g.Scope)
+		}
+		if a.Scoped {
+			if err := distrotypes.ValidateDistributionTypeID(g.Scope); err != nil {
+				return fmt.Errorf("distro genesis validation: action %q must name a distribution type, got %q", g.Action, g.Scope)
+			}
+		}
+	}
+	gs.Grants = own
 	if err := gs.Validate(); err != nil {
 		return fmt.Errorf("distro genesis validation: %w", err)
 	}
 	return nil
+}
+
+// DistroNetworkActions is TSC's own distro actions, which the app passes the
+// distro keeper (the module's D-182): tsc.rewards.nano.release, unscoped,
+// which a MsgReleaseNanoRewards signer must hold (D-18). The distro owner
+// grants it like the module's own actions.
+func DistroNetworkActions() []distrotypes.NetworkAction {
+	return []distrotypes.NetworkAction{{Name: nanorewardstypes.ActionRelease, Scoped: false}}
 }

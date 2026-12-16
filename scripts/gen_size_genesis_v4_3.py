@@ -8,7 +8,7 @@ then calls this to add, in place:
   - tsc.node.trust licenses for synthetic holders, in one of three shapes:
       real  the spread of licenses per holder read from mainnet on
             2026-12-09 (1,835 holders, 52,487 active licenses; two holders
-            with 3,824 each, 43 above the vote-weight cap of 200 licenses),
+            with 3,824 each, 43 above the license weight cap of 200),
             stored below as counts only, no addresses;
       one   one license per holder (52,487 holders): the most holders;
       few   twelve holders with 1,000 to 10,000 licenses each, all above the
@@ -19,10 +19,7 @@ then calls this to add, in place:
     (19, 19, 2, 2, 2, 1, 1, 1; six of the holders also hold trust licenses),
     one revoked, with start dates spread over the months before the upgrade
     day, one after it, "1970-01-01" (day 0) and "0001-01-01" (before 1970).
-    The v4.3 handler holds each under its start date plus 90 days (the
-    tsc.node.nano hold period), the one after the upgrade day and day 0
-    included, and "0001-01-01", which gives no hold day, on the upgrade day.
-    v4.2.0's
+    The v4.3 handler leaves every license as it is. v4.2.0's
     genesis checks a start date's form only, so these import; a date of
     another form does not, and so cannot be on the chain;
   - one activation key per holder and one active node per active license
@@ -36,9 +33,11 @@ evenly across mainnet's spread, the largest holders included, so a small
 SCALE keeps more licenses than SCALE x 52,487); for one, the holders; for few,
 the licenses per holder. It scales the revoked ones too; the nano licenses
 do not scale. It also writes EXPECTED, a JSON file of what the v4.3 upgrade must
-leave, computed here from the generated licenses alone: every nano hold
-(holder, day, count), the held license ids, each holder's vote weight and the
-capped total (trust 100, nano 5, cap 20,000 per holder).
+leave, computed here from the generated licenses alone: the license ids by
+type and status, each sampled holder's active counts, and, for information,
+the license voter group's eligible total TSC's config would give were the
+group enabled (trust 1, nano 0.05, cap 200 per holder; the group is
+disabled at launch).
 
 With a seventh argument, STAKE_PLAN, it also writes the delegations and
 lockups to create on the running v4.2.0 chain (x/lockup has no genesis
@@ -76,9 +75,9 @@ from datetime import date, timedelta
 E18 = 10**18
 DENOM = "aTSC"
 TRUST, NANO = "tsc.node.trust", "tsc.node.nano"
-# The tsc.node.nano hold period the v4.3 upgrade sets (DistroNanoHoldDays).
-NANO_HOLD_DAYS = 90
 TRUST_NODE, NANO_NODE = "tsc.trust", "tsc.nano"
+# The license voter group's weights and cap in TSC's config
+# (DistroVoterGroups), in hundredths: trust 1, nano 0.05, cap 200.
 TRUST_WEIGHT, NANO_WEIGHT, CAP = 100, 5, 20_000
 
 # Active tsc.node.trust licenses per holder on mainnet, 2026-12-09 (height
@@ -281,31 +280,27 @@ def main():
     nano_holders = holders[-6:] if len(holders) >= 8 else holders[:6]
     nano_holders = nano_holders + [addr("%s/nano/%d" % (shape, i)) for i in range(8 - len(nano_holders))]
     U = upgrade_day
-    H = NANO_HOLD_DAYS
-    nano_plan = [  # (holder index, start date, count, expected hold day)
-        (0, day_date(U - 2), 18, U - 2 + H), (0, day_date(U - 8), 1, U - 8 + H),
-        (1, day_date(U - 2), 19, U - 2 + H),
-        (2, day_date(U - 146), 2, U - 146 + H),
-        (3, day_date(U - 145), 2, U - 145 + H),
-        (4, day_date(U - 71), 2, U - 71 + H),
-        (5, day_date(U + 5), 1, U + 5 + H),  # after the upgrade day
-        (6, "1970-01-01", 1, H),             # day 0: held 1970-04-01
-        (7, "0001-01-01", 1, U),             # before 1970, no hold day: the upgrade day
+    nano_plan = [  # (holder index, start date, count)
+        (0, day_date(U - 2), 18), (0, day_date(U - 8), 1),
+        (1, day_date(U - 2), 19),
+        (2, day_date(U - 146), 2),
+        (3, day_date(U - 145), 2),
+        (4, day_date(U - 71), 2),
+        (5, day_date(U + 5), 1),  # after the upgrade day
+        (6, "1970-01-01", 1),     # day 0
+        (7, "0001-01-01", 1),     # before 1970
     ]
-    holds, held_ids = {}, []
-    for hi, start, c, hold_day in nano_plan:
+    active_nano_ids = []
+    for hi, start, c in nano_plan:
         for _ in range(c):
-            held_ids.append(add_license(nano_holders[hi], NANO, start))
-        key = (nano_holders[hi], hold_day)
-        holds[key] = holds.get(key, 0) + c
+            active_nano_ids.append(add_license(nano_holders[hi], NANO, start))
     revoked_nano = add_license(nano_holders[4], NANO, day_date(U - 71), "LICENSE_STATUS_REVOKED", day_date(U - 30))
     # The ceiling's further nano licenses: one per trust holder in turn,
     # start dates over the 300 days before the upgrade day.
-    extra_nano = max(0, nano_total - len(held_ids))
+    extra_nano = max(0, nano_total - len(active_nano_ids))
     for i in range(extra_nano):
         h, d = holders[i % len(holders)], U - 1 - (i * 7919) % 300
-        held_ids.append(add_license(h, NANO, day_date(d)))
-        holds[(h, d + H)] = holds.get((h, d + H), 0) + 1
+        active_nano_ids.append(add_license(h, NANO, day_date(d)))
 
     lic = app["license"]
     by_type = {}
@@ -376,7 +371,11 @@ def main():
         outputs, stake = stake_plan(scale, [h for h in active if active[h][0]], upgrade_day)
         json.dump({**stake, "outputs": outputs}, open(plan_path, "w"))  # the list, not the count
 
+    # In hundredths, as TRUST_WEIGHT, NANO_WEIGHT and CAP.
     weights = {h: TRUST_WEIGHT * t + NANO_WEIGHT * n for h, (t, n) in active.items()}
+    capped = sum(min(w, CAP) for w in weights.values())
+    samples = (sorted(weights, key=lambda h: -weights[h])[:10]
+               + list(active)[::max(1, len(active) // 20)] + nano_holders)
     expected = {
         "shape": shape, "scale": scale,
         "trust_active": by_type[TRUST][0], "trust_revoked": by_type[TRUST][1],
@@ -385,22 +384,19 @@ def main():
         "holders_above_cap": sum(1 for w in weights.values() if w > CAP),
         "nodes": len(nodes), "activation_keys": len(keys), "accounts": len(auth["accounts"]),
         "supply": str(total + reserve),
-        "total_capped_vote_weight": sum(min(w, CAP) for w in weights.values()),
-        "holds": sorted("%s|%d|%d" % (h, d, c) for (h, d), c in holds.items()),
-        "held_ids": sorted(held_ids), "revoked_nano_id": revoked_nano,
+        "license_group_total": "%d.%02d" % divmod(capped, 100),
+        "active_nano_ids": sorted(active_nano_ids), "revoked_nano_id": revoked_nano,
         "nano_ids": sorted(int(l["id"]) for l in licenses if l["type"] == NANO),
         "stake": stake,
-        "sample_weights": dict(sorted(weights.items(), key=lambda kv: -kv[1])[:10]
-                               + [(h, weights[h]) for h in list(active)[::max(1, len(active) // 20)]]
-                               + [(h, weights[h]) for h in nano_holders]),
+        "sample_counts": {h: "%d|%d" % tuple(active.get(h, [0, 0])) for h in samples},
     }
     json.dump(expected, open(epath, "w"), indent=1)
     print("%s x%g: %d trust (%d revoked) for %d holders, %d above the cap; %d nano (%d revoked); "
-          "%d nodes, %d keys, %d accounts; supply %d TSC; capped vote weight %d" % (
+          "%d nodes, %d keys, %d accounts; supply %d TSC; license group total %s" % (
               shape, scale, expected["trust_active"], expected["trust_revoked"], expected["trust_holders"],
               expected["holders_above_cap"], expected["nano_active"], expected["nano_revoked"],
               len(nodes), len(keys), len(auth["accounts"]), (total + reserve) // E18,
-              expected["total_capped_vote_weight"]))
+              expected["license_group_total"]))
     if stake:
         print("stake plan: %(delegators)d delegators (%(delegators_holding_licenses)d hold licenses), "
               "%(delegations)d delegations, %(locks)d locks over %(lock_accounts)d accounts "

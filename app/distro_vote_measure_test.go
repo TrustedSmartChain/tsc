@@ -138,8 +138,7 @@ func useMaxVoteType(t *testing.T) {
 	distroAlgorithmVersions = func() []distrotypes.AlgorithmVersionDefinition {
 		g := distrotypes.VersionRewardTypes{DistributionType: maxVoteType}
 		for i := range distrotypes.MaxRewardTypesPerDistributionType {
-			g.RewardTypes = append(g.RewardTypes, distrotypes.RewardType{Id: maxRewardTypeID(i),
-				ClaimRule: distrotypes.ClaimRule{Kind: distrotypes.ClaimRuleKind_CLAIM_RULE_KIND_NONE}})
+			g.RewardTypes = append(g.RewardTypes, distrotypes.RewardType{Id: maxRewardTypeID(i)})
 		}
 		vs := prevVersions()
 		for v := range vs {

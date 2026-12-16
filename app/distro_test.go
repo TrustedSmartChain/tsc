@@ -22,9 +22,12 @@ import (
 	"github.com/cosmos/cosmos-sdk/types/bech32"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 
+	accesstypes "github.com/nodelabs-sdk/nodelabs/access/types"
 	distrokeeper "github.com/nodelabs-sdk/nodelabs/x/distro/keeper"
 	"github.com/nodelabs-sdk/nodelabs/x/distro/limits"
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
+
+	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
 )
@@ -64,8 +67,8 @@ func TestDistroNetworkCheck(t *testing.T) {
 }
 
 // TSC's network as the design gives it: the types, the reward types of its
-// one algorithm version, the claim rules, the denomination and the
-// parameters.
+// one algorithm version with their attribute fields, TSC's own claim check
+// and action, the denomination and the parameters.
 func TestDistroNetworkDefinition(t *testing.T) {
 	require.Equal(t, BaseDenom, DistroRewardDenom)
 	require.Equal(t, "aTSC", DistroConfig().RewardDenom)
@@ -73,7 +76,6 @@ func TestDistroNetworkDefinition(t *testing.T) {
 
 	day := dayOf(t, "2027-01-01")
 	got := map[string][]string{}
-	rules := map[string]distrotypes.ClaimRule{}
 	var ids []string
 	for _, dt := range DistroTypes(day) {
 		require.Equal(t, day, dt.StartDay, dt.Id)
@@ -89,32 +91,28 @@ func TestDistroNetworkDefinition(t *testing.T) {
 	for _, g := range vs[0].DistributionTypes {
 		for _, rt := range g.RewardTypes {
 			got[g.DistributionType] = append(got[g.DistributionType], rt.Id)
-			rules[rt.Id] = rt.ClaimRule
 		}
 	}
 	require.Equal(t, map[string][]string{
 		"network": {"network.node.trust", "network.node.nano"},
 		"staking": {"staking.validator", "staking.delegator", "staking.extended.delegator"},
 	}, got)
-	require.Equal(t, distrotypes.ClaimRule{
-		Kind: distrotypes.ClaimRuleKind_CLAIM_RULE_KIND_LICENSE_HOLD, LicenseType: "tsc.node.nano", DateField: "available_date",
-	}, rules["network.node.nano"])
-	// Every Nano reward carries available_date, a date: its license's start
-	// date plus 90 days.
+	// A Nano reward has one attribute, hold_start_date, an optional date
+	// (the TSC design's Technical reference, section 4); no other reward
+	// type has one.
 	for _, g := range vs[0].DistributionTypes {
 		for _, rt := range g.RewardTypes {
 			if rt.Id == "network.node.nano" {
-				require.Equal(t, []distrotypes.AttributeField{{Name: "available_date", Kind: distrotypes.AttributeKind_ATTRIBUTE_KIND_DATE}}, rt.AttributeFields)
+				require.Equal(t, []distrotypes.AttributeField{{Name: "hold_start_date", Kind: distrotypes.AttributeKind_ATTRIBUTE_KIND_DATE, Optional: true}}, rt.AttributeFields)
 			} else {
 				require.Empty(t, rt.AttributeFields, rt.Id)
 			}
 		}
 	}
-	for id, r := range rules {
-		if id != "network.node.nano" {
-			require.Equal(t, distrotypes.ClaimRuleKind_CLAIM_RULE_KIND_NONE, r.Kind, id)
-		}
-	}
+	// TSC's own action, unscoped (section 6), which the distro module
+	// accepts as a network action.
+	require.Equal(t, []distrotypes.NetworkAction{{Name: "tsc.rewards.nano.release", Scoped: false}}, DistroNetworkActions())
+	require.NoError(t, distrotypes.ValidateNetworkActions(DistroNetworkActions()))
 
 	p := DistroParams()
 	require.Equal(t, 24*time.Hour, p.Approval.VotingPeriod)
@@ -156,7 +154,7 @@ func TestDistroNetworkDefinition(t *testing.T) {
 // here with the reason in the commit.
 func TestDistroAlgorithmVersionFingerprints(t *testing.T) {
 	pinned := map[uint32]string{
-		2: "586a5dc116afaad5ff94d33302a7380969789b9032a2e65a1eb44d52b6385d77",
+		2: "6e376ec671d440e7f6d15756971bbc7e4693f43b1a38b76ec40696c83348dd38",
 	}
 	vs := DistroAlgorithmVersions()
 	require.Len(t, vs, len(pinned), "every version defined is pinned")
@@ -545,6 +543,27 @@ func TestDistroValidateGenesisWithoutChain(t *testing.T) {
 	gs.Params.Approval.VotingPeriod = 0
 	require.Error(t, throwaway.BasicModuleManager[distrotypes.ModuleName].(distroModuleBasic).ValidateGenesis(
 		throwaway.AppCodec(), throwaway.TxConfig(), throwaway.AppCodec().MustMarshalJSON(&gs)))
+
+	// A grant of TSC's own action, tsc.rewards.nano.release, as an export
+	// of a chain that released Nano rewards carries: accepted module-wide;
+	// refused with a scope, and so is an action no one defines.
+	validateGrants := func(grants ...accesstypes.Grant) error {
+		var gs distrotypes.GenesisState
+		throwaway.AppCodec().MustUnmarshalJSON(export, &gs)
+		gs.Grants = grants
+		return throwaway.BasicModuleManager[distrotypes.ModuleName].(distroModuleBasic).ValidateGenesis(
+			throwaway.AppCodec(), throwaway.TxConfig(), throwaway.AppCodec().MustMarshalJSON(&gs))
+	}
+	grantee := sdk.AccAddress(make([]byte, 20)).String()
+	require.NoError(t, validateGrants(accesstypes.Grant{Grantee: grantee, Action: nanorewardstypes.ActionRelease}))
+	require.NoError(t, validateGrants(
+		accesstypes.Grant{Grantee: grantee, Action: nanorewardstypes.ActionRelease},
+		accesstypes.Grant{Grantee: grantee, Action: distrotypes.ActionTrustedAdd}))
+	require.ErrorContains(t, validateGrants(accesstypes.Grant{Grantee: grantee, Action: nanorewardstypes.ActionRelease, Scope: DistroTypeNetwork}), "module-wide")
+	require.ErrorContains(t, validateGrants(accesstypes.Grant{Grantee: grantee, Action: "tsc.rewards.unknown"}), "vocabulary")
+	require.Error(t, validateGrants(
+		accesstypes.Grant{Grantee: grantee, Action: nanorewardstypes.ActionRelease},
+		accesstypes.Grant{Grantee: grantee, Action: nanorewardstypes.ActionRelease}), "a duplicate")
 }
 
 // An app that knows its chain validates a distro genesis against its types:

@@ -9,8 +9,8 @@
 #      supply below TSC's schedule total through the day before the first
 #      date, so the upgrade has a remainder to mint;
 #   2. on v4.2.0: tsc.node.nano licenses for two more holders with
-#      different start dates (one of them after the upgrade day), one
-#      revoked, a zero-fee status update the old way, and a governance
+#      different start dates (one more than 90 days back, one after the
+#      upgrade day), one revoked, a zero-fee status update the old way, and a governance
 #      software-upgrade proposal named v4.3, passed;
 #   3. the old node halts at the plan height with UPGRADE "v4.3" NEEDED;
 #   4. a binary built with a first date the day before the upgrade day and
@@ -19,7 +19,9 @@
 #   5. the binary built from this working tree takes over, applies the
 #      upgrade and keeps producing blocks;
 #   6. the result is checked against what the handler must leave (see the
-#      "Verifying" steps), and the script fails on any miss.
+#      "Verifying" steps), the launch-day trusted members are added by grant
+#      and message, and a Nano reward release is made by grant and
+#      MsgReleaseNanoRewards; the script fails on any miss.
 #
 # Usage:
 #   OLD_BINARY=/path/to/tscd-v4.2.0 bash scripts/test_upgrade_v4_3.sh

@@ -231,8 +231,10 @@ from_scratch () {
   # the launch groups), and with no members no date could be approved. KEY3,
   # a throwaway local test key, is the one member. Real trusted addresses never go in this repository: on mainnet
   # and testnet the members are added by MsgAddTrustedMembers after the
-  # upgrade. The owner can grant trusted.add and trusted.remove to change the
-  # members by message.
+  # upgrade. The owner can grant trusted.operators.add and
+  # trusted.operators.remove to change the members by message. The voter
+  # groups, their thresholds, the license weights and the per-holder cap
+  # are not genesis: they are TSC's coded config (app/distro_types.go).
   update_test_genesis `printf '.app_state["distro"]["params"]["owner"]="%s"' $KEY3_ADDR`
   update_test_genesis `printf '.app_state["distro"]["trusted_members"]=["%s"]' $KEY3_ADDR`
   # The catalog. All four seeds below move together and are guarded as a unit:
@@ -269,11 +271,6 @@ from_scratch () {
   # panics at InitChain, so renaming a license type means renaming it here too.
   update_test_genesis `printf '.app_state["license"]["grants"]=[{"grantee":"%s","action":"type.create","scope":""},{"grantee":"%s","action":"issue","scope":"tsc.node.trust"},{"grantee":"%s","action":"revoke","scope":"tsc.node.trust"},{"grantee":"%s","action":"issue","scope":"tsc.node.nano"},{"grantee":"%s","action":"revoke","scope":"tsc.node.nano"}]' $KEY3_ADDR $KEY3_ADDR $KEY3_ADDR $KEY3_ADDR $KEY3_ADDR`
   update_test_genesis `printf '.app_state["network"]["grants"]=[{"grantee":"%s","action":"nodetype.create","scope":""}]' $KEY3_ADDR`
-  # The license vote weights x/distro's license voter group reads, as the
-  # v4.3 upgrade sets them: 100 per trust license, 5 per nano license, a
-  # holder capped at 20,000. They name the license types, so they move with
-  # the catalog.
-  update_test_genesis '.app_state["license"]["vote_settings"]={"weights":[{"license_type_id":"tsc.node.nano","weight":"5"},{"license_type_id":"tsc.node.trust","weight":"100"}],"max_weight_per_holder":"20000"}'
   else
     echo "SEED_CATALOG=false — genesis carries module ownership only, as the v3 handler does"
   fi

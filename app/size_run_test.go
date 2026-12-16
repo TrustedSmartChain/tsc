@@ -5,6 +5,7 @@ package app
 import (
 	"crypto/sha256"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -193,9 +194,17 @@ func TestSizeRunInvariants(t *testing.T) {
 		})
 	}
 
-	w, err := chainApp.LicenseKeeper.GetTotalCappedVoteWeight(ctx)
-	require.NoError(t, err)
-	t.Logf("size_run total capped vote weight %d", w)
+	run("nanorewards genesis", func(c sdk.Context) error {
+		gs, err := chainApp.NanoRewardsKeeper.ExportGenesis(c)
+		if err != nil {
+			return err
+		}
+		if err := gs.Validate(); err != nil {
+			return err
+		}
+		t.Logf("size_run %d nano reward releases", len(gs.Releases))
+		return nil
+	})
 }
 
 func countBonded(vals []stakingtypes.Validator) int {
@@ -463,23 +472,69 @@ func TestSizeUpgradeAndFirstDays(t *testing.T) {
 	}
 }
 
+// useSizeGroups applies the voter group what-if SIZE_GROUPS asks for to
+// the config the app builds its distro keeper with (distroConfig), for
+// this test only: the voter groups are coded config, not params, so the
+// what-if must be in place before the app is built. "", "launch": TSC's
+// groups; "license": the license group on too; "stakeholder": the
+// stakeholder group on too; "all": both. TSC has no threshold for these
+// two groups (both are disabled at launch), so the what-if gives each it
+// enables 0.51, a measuring value only. distroConfig is restored when the
+// test ends.
+func useSizeGroups(t *testing.T) {
+	t.Helper()
+	groups := os.Getenv("SIZE_GROUPS")
+	switch groups {
+	case "", "launch", "license", "stakeholder", "all":
+	default:
+		t.Fatalf("SIZE_GROUPS %q", groups)
+	}
+	prev := distroConfig
+	t.Cleanup(func() { distroConfig = prev })
+	distroConfig = func(chainID string) (distrotypes.Config, error) {
+		c, err := prev(chainID)
+		if err != nil {
+			return c, err
+		}
+		g := &c.Voting.Groups
+		whatIf := sdkmath.LegacyMustNewDecFromStr("0.51")
+		if groups == "license" || groups == "all" {
+			g.License.Enabled, g.License.Threshold = true, whatIf
+		}
+		if groups == "stakeholder" || groups == "all" {
+			g.Stakeholder.Enabled, g.Stakeholder.Threshold = true, whatIf
+		}
+		return c, c.Validate()
+	}
+}
+
 func sizeCase(t *testing.T, shape string, scale float64) {
+	useSizeGroups(t)
 	upgradeDate := gaslessTestBlockTime.Format("2006-01-02")
 	env, ctx, _ := setupV4_3At(t, upgradeDate, time.Time{})
 	chainApp := env.app
 	lk := chainApp.LicenseKeeper
 
 	// The licenses, as the generator makes them (trust; nano for 8 holders,
-	// three on dates the handler holds on the upgrade day).
+	// on dates before, on and after the upgrade day; the upgrade leaves
+	// them as they are).
 	start := time.Now()
 	counts := sizeCounts(t, shape, scale)
 	holders := make([]string, len(counts))
-	weights := map[string]uint64{}
+	// held counts each holder's active licenses by type, for the license
+	// group's eligible total (checked when SIZE_GROUPS enables the group).
+	held := map[string]map[string]uint64{}
+	addHeld := func(holder, licenseType string, n uint64) {
+		if held[holder] == nil {
+			held[holder] = map[string]uint64{}
+		}
+		held[holder][licenseType] += n
+	}
 	trust := 0
 	for i, n := range counts {
 		holders[i] = sizeAddr(fmt.Sprintf("%s/%d", shape, i)).String()
 		licensetest.SeedActiveLicenses(t, lk, ctx, holders[i], DistroTrustLicenseType, uint64(n))
-		weights[holders[i]] += uint64(n) * DistroTrustLicenseVoteWeight
+		addHeld(holders[i], DistroTrustLicenseType, uint64(n))
 		trust += n
 	}
 	nanoHolders := holders[len(holders)-6:]
@@ -514,13 +569,13 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 				require.NoError(t, err)
 				lt.IssuedCount, lt.ActiveCount = lt.IssuedCount.AddRaw(1), lt.ActiveCount.AddRaw(1)
 				require.NoError(t, lk.LicenseTypes.Set(ctx, DistroNanoLicenseType, lt))
-				weights[nanoHolders[i]] += DistroNanoLicenseVoteWeight
+				addHeld(nanoHolders[i], DistroNanoLicenseType, 1)
 			}
 		}
 	}
 	// SIZE_NANO_TOTAL: active nano up to that total (the 47 above count),
-	// one per trust holder in turn, on dates before the upgrade day (held by
-	// the handler), as the generator makes them.
+	// one per trust holder in turn, on dates before the upgrade day, as the
+	// generator makes them.
 	if v := os.Getenv("SIZE_NANO_TOTAL"); v != "" {
 		total, err := strconv.Atoi(v)
 		require.NoError(t, err)
@@ -535,7 +590,7 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 				Holder: h, StartDate: d, Status: licensetypes.StatusActive}))
 			require.NoError(t, lk.LicensesByType.Set(ctx, collections.Join(DistroNanoLicenseType, id)))
 			require.NoError(t, lk.AddActiveLicense(ctx, h, DistroNanoLicenseType, id))
-			weights[h] += DistroNanoLicenseVoteWeight
+			addHeld(h, DistroNanoLicenseType, 1)
 		}
 		require.NoError(t, lk.NextLicenseID.Set(ctx, id0+uint64(extra)))
 		lt, err := lk.LicenseTypes.Get(ctx, DistroNanoLicenseType)
@@ -548,16 +603,26 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 		t.Logf("size: %d more nano over the trust holders", extra)
 	}
 	// setupV4_3 seeds the operator (1 trust, 2 nano) and a holder of 250.
-	weights[env.operator.String()] += 1*DistroTrustLicenseVoteWeight + 2*DistroNanoLicenseVoteWeight
-	weights[distroBigHolder.String()] += 250 * DistroTrustLicenseVoteWeight
-	var wantTotal uint64
+	addHeld(env.operator.String(), DistroTrustLicenseType, 1)
+	addHeld(env.operator.String(), DistroNanoLicenseType, 2)
+	addHeld(distroBigHolder.String(), DistroTrustLicenseType, 250)
+	// The license group's eligible total, worked out with the module's own
+	// weights and cap from TSC's config, holder by holder.
+	lw := distrotypes.NewLicenseWeights(DistroConfig().Voting.Groups.License)
+	capped := new(big.Int)
 	above := 0
-	for _, w := range weights {
-		if w > DistroLicenseMaxVoteWeightPerHolder {
-			w, above = DistroLicenseMaxVoteWeightPerHolder, above+1
+	for _, byType := range held {
+		acc, raw := new(big.Int), new(big.Int)
+		for typ, n := range byType {
+			lw.AddCount(acc, typ, n)
 		}
-		wantTotal += w
+		raw.Set(acc)
+		if lw.Capped(acc).Cmp(raw) != 0 {
+			above++
+		}
+		capped.Add(capped, acc)
 	}
+	wantLicenseTotal := distrotypes.DecFromRaw(capped)
 
 	// Commit the seeded state on its own, then schedule the plan for the
 	// next height, so the upgrade block holds the upgrade only.
@@ -565,7 +630,7 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 	require.NoError(t, chainApp.UpgradeKeeper.ScheduleUpgrade(ctx, plan))
 	chainApp.CommitMultiStore().Commit()
 	t.Logf("size %s x%g: %d trust licenses over %d holders (%d above the cap), 47 nano; seeded in %v, heap %d MiB",
-		shape, scale, trust, len(weights), above, time.Since(start).Round(time.Millisecond), heapMiB())
+		shape, scale, trust, len(held), above, time.Since(start).Round(time.Millisecond), heapMiB())
 
 	// The handler's steps, one by one, on a branch that is thrown away.
 	blockTime := gaslessTestBlockTime.Add(5 * time.Second)
@@ -594,13 +659,12 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(cctx)
 	require.NoError(t, err)
 	// As the handler does: the new module's state is in place at the
-	// version the app reports, so RunMigrations runs nothing for it.
+	// version the app reports, so RunMigrations runs nothing for it; it
+	// initialises nanorewards, new in v4.3, with its default genesis.
 	vm[distrotypes.ModuleName] = chainApp.ModuleManager.GetVersionMap()[distrotypes.ModuleName]
 	_, err = chainApp.ModuleManager.RunMigrations(cctx, chainApp.Configurator(), vm)
 	step("RunMigrations", err)
-	step("nano-hold-period", chainApp.setNanoHoldPeriod(cctx))
-	step("nano-holds", chainApp.holdNanoLicenses(cctx))
-	step("vote-weights", chainApp.setDistroLicenseVoteWeights(cctx))
+	step("nano-releases-check", chainApp.checkNanoRewardReleasesStored(cctx))
 	write()
 	step("cache-write", nil)
 	t.Logf("size %s x%g handler steps: %s", shape, scale, strings.Join(steps, ", "))
@@ -617,9 +681,6 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 	t.Logf("size %s x%g upgrade block: FinalizeBlock %v, Commit %v; heap %d -> %d MiB",
 		shape, scale, t1.Sub(t0).Round(time.Millisecond), time.Since(t1).Round(time.Millisecond), h0, heapMiB())
 	env.ctx = chainApp.NewUncachedContext(false, cmtproto.Header{Height: plan.Height + 1, ChainID: gaslessTestChainID, Time: blockTime.Add(5 * time.Second)})
-	got, err := lk.GetTotalCappedVoteWeight(env.ctx)
-	require.NoError(t, err)
-	require.Equal(t, wantTotal, got, "the capped total against the seeded licenses")
 	require.NoError(t, lk.CheckInvariants(env.ctx))
 
 	// To the first block after midnight.
@@ -645,36 +706,29 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 		require.Equal(t, distrotypes.StatusVoting, d.Status, typ)
 	}
 
-	// The voter groups: DistroParams' (the launch groups, validator and
-	// trusted) unless SIZE_GROUPS asks for a what-if: "license" enables the
-	// license group too, "stakeholder" the stakeholder group too, and "all"
-	// both (every group on), the last two with the delegators of
-	// seedSizeDelegators. SIZE_VALIDATORS adds bonded validators whatever
-	// the groups, so every group setting can be compared at one size.
+	// The voter groups: TSC's config (the launch groups, validator and
+	// trusted) unless SIZE_GROUPS asks for a what-if, which useSizeGroups
+	// applied to the config before the app was built: "license" enables the license group too,
+	// "stakeholder" the stakeholder group too, and "all" both (every group
+	// on), the last two with the delegators of seedSizeDelegators.
+	// SIZE_VALIDATORS adds bonded validators whatever the groups, so every
+	// group setting can be compared at one size.
 	if v := os.Getenv("SIZE_VALIDATORS"); v != "" {
 		n, err := strconv.Atoi(v)
 		require.NoError(t, err)
 		ensureSizeValidators(t, env, n)
 	}
-	params, err := chainApp.DistroKeeper.GetParams(env.ctx)
-	require.NoError(t, err)
 	groups := os.Getenv("SIZE_GROUPS")
 	switch groups {
 	case "", "launch":
 		groups = "launch"
 	case "license":
-		params.Voting.Groups.License.Enabled = true
-	case "stakeholder":
-		params.Voting.Groups.Stakeholder.Enabled = true
-		seedSizeDelegators(t, env, holders, scale)
-	case "all":
-		params.Voting.Groups.License.Enabled = true
-		params.Voting.Groups.Stakeholder.Enabled = true
+	case "stakeholder", "all":
 		seedSizeDelegators(t, env, holders, scale)
 	default:
 		t.Fatalf("SIZE_GROUPS %q", groups)
 	}
-	require.NoError(t, chainApp.DistroKeeper.Params.Set(env.ctx, params))
+	configGroups := chainApp.DistroKeeper.GetConfig().Voting.Groups
 
 	// Voters: the validator and the trusted members, and every license
 	// holder (or SIZE_VOTERS of them; "groups": none), each through one
@@ -690,7 +744,8 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 		}
 	}
 	// The trusted members, added after the upgrade as launch day does: the
-	// owner grants trusted.add and the grantee sends MsgAddTrustedMembers.
+	// owner grants trusted.operators.add and the grantee sends
+	// MsgAddTrustedMembers.
 	// The upgrade seeded none.
 	require.Empty(t, storedTrustedMembers(t, chainApp, env.ctx))
 	addTrustedMembersByGrant(t, chainApp, env.ctx, v4_3Addr("size launch operator"), v4_3TrustedMembers()...)
@@ -804,10 +859,14 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 			}))
 		t.Logf("size %s x%g, groups %s, %s: license %v@%s weight %s of %s; validator %v@%s power %s of %s; stakeholder %v@%s stake %s of %s; trusted %v@%s %d of %d",
 			shape, scale, groups, typ,
-			g.LicenseGroup.Enabled, g.LicenseGroup.Threshold, root.LicenseWeight, rec.EligibleLicenseWeight,
-			g.ValidatorGroup.Enabled, g.ValidatorGroup.Threshold, root.ValidatorPower, rec.EligibleValidatorPower,
-			g.StakeholderGroup.Enabled, g.StakeholderGroup.Threshold, root.Stake, rec.EligibleStake,
-			g.TrustedGroup.Enabled, g.TrustedGroup.Threshold, root.TrustedVotes, rec.TrustedMemberCount)
+			g.License.Enabled, g.License.Threshold, root.LicenseWeight, rec.EligibleLicenseWeight,
+			g.Validator.Enabled, g.Validator.Threshold, root.ValidatorPower, rec.EligibleValidatorPower,
+			g.Stakeholder.Enabled, g.Stakeholder.Threshold, root.Stake, rec.EligibleStake,
+			g.Trusted.Enabled, g.Trusted.Threshold, root.TrustedVotes, rec.TrustedMemberCount)
+		if configGroups.License.Enabled {
+			require.True(t, wantLicenseTotal.Equal(rec.EligibleLicenseWeight),
+				"%s: the license group's eligible total %s, the seeded licenses give %s", typ, rec.EligibleLicenseWeight, wantLicenseTotal)
+		}
 		if os.Getenv("SIZE_EXPECT_APPROVED") == "true" {
 			require.Equal(t, distrotypes.StatusApproved, d.Status, typ)
 		}

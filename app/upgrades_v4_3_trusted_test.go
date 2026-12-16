@@ -38,9 +38,10 @@ func TestV4_3SeedsNoTrustedMembers(t *testing.T) {
 
 // The launch-day procedure on the upgraded chain, as it will run on mainnet:
 // the owner, without a grant of its own, cannot add; the owner grants
-// trusted.add and the grantee adds the members by MsgAddTrustedMembers;
-// trusted.add does not allow a removal; the owner grants trusted.remove and
-// the grantee removes one; a revoked trusted.add is refused at once. Neither
+// trusted.operators.add and the grantee adds the members by
+// MsgAddTrustedMembers; trusted.operators.add does not allow a removal; the
+// owner grants trusted.operators.remove and the grantee removes one; a
+// revoked trusted.operators.add is refused at once. Neither
 // message is fee-exempt.
 func TestV4_3LaunchDayTrustedMembers(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
@@ -59,7 +60,7 @@ func TestV4_3LaunchDayTrustedMembers(t *testing.T) {
 	require.ElementsMatch(t, members, storedTrustedMembers(t, chainApp, ctx))
 
 	_, err = ms.RemoveTrustedMembers(ctx, &distrotypes.MsgRemoveTrustedMembers{Signer: operator, Members: members[:1]})
-	require.ErrorIs(t, err, distrotypes.ErrUnauthorized, "trusted.add does not allow a removal")
+	require.ErrorIs(t, err, distrotypes.ErrUnauthorized, "trusted.operators.add does not allow a removal")
 	grantDistroAction(t, chainApp, ctx, operator, distrotypes.ActionTrustedRemove)
 	_, err = ms.RemoveTrustedMembers(ctx, &distrotypes.MsgRemoveTrustedMembers{Signer: operator, Members: members[:1]})
 	require.NoError(t, err)
@@ -69,7 +70,7 @@ func TestV4_3LaunchDayTrustedMembers(t *testing.T) {
 		Actions: []accesstypes.ActionScope{{Action: distrotypes.ActionTrustedAdd}}})
 	require.NoError(t, err)
 	_, err = ms.AddTrustedMembers(ctx, &distrotypes.MsgAddTrustedMembers{Signer: operator, Members: members[:1]})
-	require.ErrorIs(t, err, distrotypes.ErrUnauthorized, "a revoked trusted.add")
+	require.ErrorIs(t, err, distrotypes.ErrUnauthorized, "a revoked trusted.operators.add")
 	require.Equal(t, members[1:], storedTrustedMembers(t, chainApp, ctx))
 
 	require.False(t, chainApp.FeeExemptGate.IsFeeExempt(sdk.MsgTypeURL(&distrotypes.MsgAddTrustedMembers{})))
@@ -128,7 +129,8 @@ func grantDistroAction(t *testing.T, chainApp *ChainApp, ctx sdk.Context, grante
 }
 
 // addTrustedMembersByGrant adds members to the trusted voter group the way
-// launch day does: the owner grants operator trusted.add, and operator sends
+// launch day does: the owner grants operator trusted.operators.add, and
+// operator sends
 // MsgAddTrustedMembers.
 func addTrustedMembersByGrant(t *testing.T, chainApp *ChainApp, ctx sdk.Context, operator string, members ...string) {
 	t.Helper()
@@ -138,7 +140,7 @@ func addTrustedMembersByGrant(t *testing.T, chainApp *ChainApp, ctx sdk.Context,
 	require.NoError(t, err)
 }
 
-// The launch voter groups (DistroParams: validator and trusted enabled,
+// The launch voter groups (DistroVoterGroups: validator and trusted enabled,
 // license and stakeholder disabled), with two trusted members added after
 // the upgrade as launch day does (addTrustedMembersByGrant): the first
 // date's network distribution is approved only when the validators (51% of
@@ -149,7 +151,7 @@ func addTrustedMembersByGrant(t *testing.T, chainApp *ChainApp, ctx sdk.Context,
 // trusted members are each not enough. With no member
 // added, nothing is approved, whoever votes.
 func TestV4_3LaunchVoterGroupsApproval(t *testing.T) {
-	g := DistroParams().Voting.Groups
+	g := DistroConfig().Voting.Groups
 	require.True(t, g.Validator.Enabled && g.Trusted.Enabled && !g.License.Enabled && !g.Stakeholder.Enabled,
 		"the cases are written for the launch groups: %+v", g)
 	for _, tc := range []struct {
@@ -179,7 +181,7 @@ func TestV4_3LaunchVoterGroupsApproval(t *testing.T) {
 // voting for the root is enough and two is not, however much validator
 // power agrees (here all of it, and every license holder too).
 func TestV4_3TrustedThresholdIs75Percent(t *testing.T) {
-	require.True(t, DistroParams().Voting.Groups.Trusted.Threshold.Equal(math.LegacyMustNewDecFromStr("0.75")), "the trusted threshold is 0.75")
+	require.True(t, DistroConfig().Voting.Groups.Trusted.Threshold.Equal(math.LegacyMustNewDecFromStr("0.75")), "the trusted threshold is 0.75")
 	for _, tc := range []struct {
 		trusted  int
 		approved bool
@@ -200,12 +202,10 @@ func TestV4_3TrustedThresholdIs75Percent(t *testing.T) {
 // The chain tests above run one validator, so the validator split is
 // checked here against the module's own rule.
 func TestDistroLaunchThresholds(t *testing.T) {
-	g := DistroParams().Voting.Groups
+	g := DistroConfig().Voting.Groups
 	require.True(t, g.Validator.Threshold.Equal(math.LegacyMustNewDecFromStr("0.51")), "the validator threshold is 0.51")
-	inForce := distrotypes.VoterGroupsInForce{LicenseGroup: g.License, ValidatorGroup: g.Validator,
-		TrustedGroup: g.Trusted, StakeholderGroup: g.Stakeholder}
-	require.NoError(t, distrotypes.ValidateGroupsInForce(inForce))
-	eligible := distrotypes.EligibleTotals{LicenseWeight: math.NewInt(20_000), ValidatorPower: math.NewInt(10_000),
+	require.NoError(t, distrotypes.ValidateVoterGroupSettings(g))
+	eligible := distrotypes.EligibleTotals{LicenseWeight: math.LegacyNewDec(20_000), ValidatorPower: math.NewInt(10_000),
 		Stake: math.NewInt(1_000_000), TrustedMemberCount: 4}
 	for _, tc := range []struct {
 		name    string
@@ -220,9 +220,9 @@ func TestDistroLaunchThresholds(t *testing.T) {
 		{"51% of the power, 3 of 4 trusted members", 5_100, 3, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rt := distrotypes.RootTally{LicenseWeight: math.ZeroInt(), ValidatorPower: math.NewInt(tc.power),
+			rt := distrotypes.RootTally{LicenseWeight: math.LegacyZeroDec(), ValidatorPower: math.NewInt(tc.power),
 				Stake: math.ZeroInt(), TrustedVotes: tc.trusted}
-			require.Equal(t, tc.met, distrotypes.RootMeetsGroups(rt, eligible, inForce))
+			require.Equal(t, tc.met, distrotypes.RootMeetsGroups(rt, eligible, g))
 		})
 	}
 }
@@ -232,7 +232,8 @@ func TestDistroLaunchThresholds(t *testing.T) {
 // does (addTrustedMembersByGrant; none when nMembers is 0), runs blocks
 // past midnight, has
 // the given numbers of validators, trusted members and license holders (60
-// extra holders of 400 trust licenses each, above the cap, are seeded) vote
+// extra holders of 400 trust licenses each, 400 of license weight, above
+// the cap of 200, are seeded) vote
 // for one root of the first date's network distribution through agents,
 // runs to its tally, and reports whether it was approved.
 func launchGroupsApprove(t *testing.T, nMembers, validators, trusted, holders int) bool {

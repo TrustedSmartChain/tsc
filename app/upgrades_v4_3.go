@@ -3,9 +3,9 @@ package app
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 
+	"cosmossdk.io/collections"
 	"cosmossdk.io/math"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 
@@ -14,9 +14,9 @@ import (
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
-	licensetypes "github.com/nodelabs-sdk/nodelabs/x/license/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
+	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
 )
 
 const (
@@ -121,15 +121,17 @@ const (
 //     its first tally time set from the voting period in force. Every
 //     distro param is set: DistroParams (a challenge bond of 100 TSC,
 //     DistroChallengeBondTSC; slashed bonds to the community pool; the
-//     validator group enabled at 51% and the trusted group at 75%, the
-//     license and stakeholder groups disabled at 0), with step 2's timing
+//     voting agent limits), with step 2's timing
 //     overrides on a chain not in the table, and the network's owner. The
 //     only algorithm version is version 2, in effect from 2026-07-04
 //     (DistroGenesis), whose reward types TSC's code defines
 //     (DistroAlgorithmVersions); version 1 is not registered. Each date's
-//     tree format version, 1, is in code (DistroTreeFormats).
+//     tree format version, 1, is in code (DistroTreeFormats). The voter
+//     groups, their thresholds, the license weights and the per-holder cap
+//     are not params but TSC's coded config (DistroVoterGroups).
 //     No access grant and no trusted member is set, on any chain: grants are
-//     given by message after the upgrade, and the trusted members are added
+//     given by message after the upgrade, the release action
+//     tsc.rewards.nano.release among them, and the trusted members are added
 //     by MsgAddTrustedMembers on upgrade day. Their addresses are kept out
 //     of this repository on purpose (the owner's decision, 2026-12-09).
 //     Until they are added, the trusted group, enabled with no members,
@@ -148,19 +150,13 @@ const (
 //     fee-exemption gate's code (feeexempt.go: mainnet's 700,000 gas and
 //     50,000 bytes carry over as FeeExemptMaxGas and FeeExemptMaxTxBytes,
 //     and the old cap of 10 msgs per tx is replaced by per-type
-//     quantities); x/license 2 -> 3 adds license vote settings and holder
-//     vote weights (none on a version 2 store) and 3 -> 4 adds license
-//     holds (none on a version 3 store);
-//  11. sets the tsc.node.nano license type's hold period to 90 days
-//     (setNanoHoldPeriod, DistroNanoHoldDays), so every Nano license issued
-//     after the upgrade is issued on hold under its start_date plus 90 days;
-//  12. puts every active tsc.node.nano license not yet held on hold, under
-//     its start_date plus 90 days, the day a license issued now would be
-//     held under, which may be in the future (holdNanoLicenses);
-//  13. sets the license vote weights (setDistroLicenseVoteWeights), which the
-//     distro module's license voter group reads; the group is disabled at
-//     launch, and the weights are set so it can be enabled later by a params
-//     change, without another upgrade.
+//     quantities). x/license stays at version 2, the version mainnet runs,
+//     so nothing of it is migrated and no license is changed. The new
+//     nanorewards module, which is not in the version map, is initialised
+//     with its default genesis, no Nano reward release: its collection is in
+//     the distro store (prefix 128), which step 8 has already cleared, so
+//     nothing can be stored there before it; the handler then refuses the
+//     upgrade unless no release is stored (checkNanoRewardReleasesStored).
 //
 // The store keys are unchanged (distro keeps its key), so there are no
 // store upgrades.
@@ -252,10 +248,11 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	if len(local.params) > 0 {
 		ctx.Logger().Info("Set the distro params with this build's timing overrides", "overrides", local.params.String())
 	}
+	groups := app.DistroKeeper.GetConfig().Voting.Groups
 	ctx.Logger().Info("The distro trusted voter group is enabled with no members: no root can be approved "+
 		"until the trusted members are added by MsgAddTrustedMembers",
-		"trusted_threshold", gs.Params.Voting.Groups.Trusted.Threshold.String(),
-		"validator_threshold", gs.Params.Voting.Groups.Validator.Threshold.String())
+		"trusted_threshold", groups.Trusted.Threshold.String(),
+		"validator_threshold", groups.Validator.Threshold.String())
 
 	// The new module's state is in place at the version the app's module
 	// reports, 3 (distroConsensusVersionOffset), so RunMigrations must run
@@ -270,18 +267,27 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	if err != nil {
 		return nil, err
 	}
-
-	// x/license is at version 4 now, with holds and hold periods.
-	if err := app.setNanoHoldPeriod(ctx); err != nil {
-		return nil, err
-	}
-	if err := app.holdNanoLicenses(ctx); err != nil {
-		return nil, err
-	}
-	if err := app.setDistroLicenseVoteWeights(ctx); err != nil {
+	if err := app.checkNanoRewardReleasesStored(ctx); err != nil {
 		return nil, err
 	}
 	return vm, nil
+}
+
+// checkNanoRewardReleasesStored refuses the upgrade unless no Nano reward
+// release is stored: the v4.3 upgrade starts x/nanorewards with none (the
+// TSC design's Technical reference, section 7).
+func (app *ChainApp) checkNanoRewardReleasesStored(ctx sdk.Context) error {
+	n := 0
+	if err := app.NanoRewardsKeeper.Releases.Walk(ctx, nil, func(_ collections.Pair[sdk.AccAddress, uint32], _ nanorewardstypes.NanoRewardRelease) (bool, error) {
+		n++
+		return false, nil
+	}); err != nil {
+		return fmt.Errorf("read the stored Nano reward releases: %w", err)
+	}
+	if n != 0 {
+		return fmt.Errorf("%d Nano reward releases are stored after the upgrade, want none", n)
+	}
+	return nil
 }
 
 // removedDistroParamsKey is where the removed distro module stored its
@@ -471,117 +477,6 @@ func (app *ChainApp) distroOwner(ctx sdk.Context) (string, error) {
 	return lp.Owner, nil
 }
 
-// setNanoHoldPeriod sets the tsc.node.nano license type's hold period to
-// DistroNanoHoldDays (90) through x/license's SetLicenseTypeHoldDays, so
-// every Nano license issued after the upgrade is issued on hold under its
-// start_date plus 90 days, the available_date its rewards carry. It reads
-// the type back and refuses the upgrade unless the period is stored. It runs
-// after x/license's own migrations and before holdNanoLicenses, which dates
-// the existing licenses by it. A chain without the type fails the upgrade.
-func (app *ChainApp) setNanoHoldPeriod(ctx sdk.Context) error {
-	if err := app.LicenseKeeper.SetLicenseTypeHoldDays(ctx, DistroNanoLicenseType, DistroNanoHoldDays); err != nil {
-		return fmt.Errorf("set the %s hold period to %d days: %w", DistroNanoLicenseType, DistroNanoHoldDays, err)
-	}
-	lt, found, err := app.LicenseKeeper.GetLicenseType(ctx, DistroNanoLicenseType)
-	if err != nil {
-		return fmt.Errorf("read the %s license type back: %w", DistroNanoLicenseType, err)
-	}
-	if !found || lt.HoldDays != DistroNanoHoldDays {
-		return fmt.Errorf("the %s license type's hold period reads %d days after it was set to %d", DistroNanoLicenseType, lt.HoldDays, DistroNanoHoldDays)
-	}
-	ctx.Logger().Info("Set the "+DistroNanoLicenseType+" hold period", "hold_days", DistroNanoHoldDays)
-	return nil
-}
-
-// holdNanoLicenses puts every active tsc.node.nano license not yet held on
-// hold, through x/license's HoldExistingLicense, under the day
-// HoldDayForStart gives: its start_date plus the type's hold period (90
-// days, setNanoHoldPeriod), as if it were issued now, and the available_date
-// every reward of the license carries. The day may be in the future; the
-// hold then cannot be released before it. Licenses of one holder with one
-// start date share one hold. Revoked licenses and licenses already held are
-// skipped. A hold is released only by MsgReleaseLicenseHold, on or after its
-// day; the chain never ends one.
-//
-// A license whose start_date gives no hold day is still held, so that no
-// Nano license is left unheld, and the upgrade does not stop on a date
-// problem in stored data; each such license is logged, and the totals are
-// in the summary line:
-//   - a start_date that is not a usable date (empty, not a canonical
-//     YYYY-MM-DD, or before 1970-01-01, which x/license's issue checks have
-//     not always refused) is held on the upgrade day: no start + 90 exists,
-//     and a pre-1970 one would be long past;
-//   - a start_date whose day plus 90 is after 9999-12-31 (a start_date from
-//     9999-10-03 on) is held on 9999-12-31, the last day a hold can have,
-//     the nearest day not before start + 90.
-//
-// Either way no reward can be claimed against such a hold before someone
-// granted hold.release releases it, and a reward is claimable only when its
-// available_date is the hold's day.
-//
-// Any other refusal fails the upgrade: an unknown license type or one with
-// no hold period, a stored holder that is not canonical, and a hold for the
-// license's (holder, day) that is already released (ErrHoldAlreadyReleased).
-// Holding changes no license count and no vote weight.
-func (app *ChainApp) holdNanoLicenses(ctx sdk.Context) error {
-	licenses, err := app.LicenseKeeper.LicensesOfType(ctx, DistroNanoLicenseType)
-	if err != nil {
-		return fmt.Errorf("hold the %s licenses: %w", DistroNanoLicenseType, err)
-	}
-	today, err := licensetypes.HoldDayOf(ctx.BlockTime())
-	if err != nil {
-		return fmt.Errorf("hold the %s licenses: %w", DistroNanoLicenseType, err)
-	}
-	type holdKey struct {
-		holder string
-		day    uint32
-	}
-	holds := map[holdKey]struct{}{}
-	held, revoked, alreadyHeld, future, onUpgradeDay, onLastDay := 0, 0, 0, 0, 0, 0
-	for _, l := range licenses {
-		switch {
-		case l.Status != licensetypes.StatusActive:
-			revoked++
-			continue
-		case l.HoldDay != 0:
-			alreadyHeld++
-			continue
-		}
-		day, err := app.LicenseKeeper.HoldDayForStart(ctx, DistroNanoLicenseType, l.StartDate)
-		if err != nil {
-			if !errors.Is(err, licensetypes.ErrInvalidHoldDate) {
-				return fmt.Errorf("hold %s license %d (start_date %q): %w", DistroNanoLicenseType, l.Id, l.StartDate, err)
-			}
-			if _, startErr := licensetypes.HoldDayFromDate(l.StartDate); startErr == nil {
-				// A usable start_date whose day plus the period is after
-				// MaxHoldDay.
-				day = licensetypes.MaxHoldDay
-				onLastDay++
-				ctx.Logger().Info("Holding a license on the last day a hold can have: its start_date plus the hold period is after it",
-					"license_id", l.Id, "start_date", l.StartDate, "hold_date", licensetypes.HoldDate(day), "reason", err.Error())
-			} else {
-				day = today
-				onUpgradeDay++
-				ctx.Logger().Info("Holding a license on the upgrade day: its start_date is not a usable date",
-					"license_id", l.Id, "start_date", l.StartDate, "hold_date", licensetypes.HoldDate(day), "reason", err.Error())
-			}
-		}
-		if day > today {
-			future++
-		}
-		if err := app.LicenseKeeper.HoldExistingLicense(ctx, l.Id, day); err != nil {
-			return fmt.Errorf("hold %s license %d (start_date %q) on %s: %w", DistroNanoLicenseType, l.Id, l.StartDate, licensetypes.HoldDate(day), err)
-		}
-		held++
-		holds[holdKey{l.Holder, day}] = struct{}{}
-	}
-	ctx.Logger().Info("Held the existing "+DistroNanoLicenseType+" licenses",
-		"licenses_held", held, "holds", len(holds), "held_after_the_upgrade_day", future,
-		"held_on_the_upgrade_day_for_an_unusable_start_date", onUpgradeDay, "held_on_9999_12_31", onLastDay,
-		"revoked_skipped", revoked, "already_held_skipped", alreadyHeld)
-	return nil
-}
-
 // ensureDistroModuleAccount makes the account stored at the distro module
 // address a module account named distro with the permissions the new module
 // needs (distrotypes.ModuleAccountPermissions(true): Minter, which claims
@@ -684,38 +579,6 @@ func (app *ChainApp) checkDistroParamsStored(ctx sdk.Context, owner string, over
 	}
 	if !bytes.Equal(gotBz, wantBz) {
 		return fmt.Errorf("the stored distro params are not TSC's: stored %s, want %s", got.String(), want.String())
-	}
-	return nil
-}
-
-// TSC's license vote weights, which the distro module's license voter group
-// reads through x/license: each active tsc.node.trust license weighs 100 and
-// each tsc.node.nano license 5, and a holder's weight is capped at 20,000.
-const (
-	DistroTrustLicenseType              = "tsc.node.trust"
-	DistroTrustLicenseVoteWeight        = 100
-	DistroNanoLicenseVoteWeight         = 5
-	DistroLicenseMaxVoteWeightPerHolder = 20_000
-)
-
-// setDistroLicenseVoteWeights sets TSC's license vote weights through the
-// license keeper. The license voter group is disabled at launch
-// (DistroParams), so no tally reads them yet; they are set anyway so the
-// owner can enable the group later by a params change, without another
-// upgrade to build the weights. The keeper checks that each weighted
-// license type exists and recomputes every holder's weight and the capped
-// total from the license counts. A chain missing one of the types is not the network the weights
-// were written for, and skipping it would leave that type's holders without
-// a vote, so the upgrade fails instead.
-func (app *ChainApp) setDistroLicenseVoteWeights(ctx sdk.Context) error {
-	if err := app.LicenseKeeper.SetVoteSettings(ctx, licensetypes.VoteSettings{
-		Weights: []licensetypes.LicenseTypeVoteWeight{
-			{LicenseTypeId: DistroNanoLicenseType, Weight: DistroNanoLicenseVoteWeight},
-			{LicenseTypeId: DistroTrustLicenseType, Weight: DistroTrustLicenseVoteWeight},
-		},
-		MaxWeightPerHolder: DistroLicenseMaxVoteWeightPerHolder,
-	}); err != nil {
-		return fmt.Errorf("set TSC's license vote weights: %w", err)
 	}
 	return nil
 }

@@ -3,7 +3,6 @@ package app
 import (
 	"crypto/sha256"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +28,8 @@ import (
 	networktypes "github.com/nodelabs-sdk/nodelabs/x/network/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
+	nanorewards "github.com/TrustedSmartChain/tsc/v4/x/nanorewards"
+	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
 )
 
 // The gasless env's blocks start on 2026-12-01 (gaslessTestBlockTime), the
@@ -89,7 +90,13 @@ func removedDistroParamsBytes(t *testing.T, p legacydistro.Params) []byte {
 // distroStoreKeys lists every key of the distro store.
 func distroStoreKeys(t *testing.T, chainApp *ChainApp, ctx sdk.Context) map[string][]byte {
 	t.Helper()
-	store := ctx.KVStore(chainApp.GetKey(distrotypes.StoreKey))
+	return storeKeys(t, chainApp, ctx, distrotypes.StoreKey)
+}
+
+// storeKeys lists every key of the named store, with its value.
+func storeKeys(t *testing.T, chainApp *ChainApp, ctx sdk.Context, storeKey string) map[string][]byte {
+	t.Helper()
+	store := ctx.KVStore(chainApp.GetKey(storeKey))
 	it := store.Iterator(nil, nil)
 	defer it.Close()
 	out := map[string][]byte{}
@@ -110,13 +117,13 @@ func setRemovedDistroState(t *testing.T, chainApp *ChainApp, ctx sdk.Context, p 
 	store.Set(removedDistroParamsKey, removedDistroParamsBytes(t, p))
 }
 
-// distroBigHolder holds 250 tsc.node.trust licenses, 25,000 of vote weight
-// before the 20,000 cap.
+// distroBigHolder holds 250 tsc.node.trust licenses: 250 of license weight,
+// above the license group's cap of 200 (DistroVoterGroups).
 var distroBigHolder = sdk.AccAddress([]byte("v4.3 big license holder"))
 
 // seedV4_3Licenses gives the env's operator one tsc.node.trust and two
-// tsc.node.nano licenses (110 of vote weight) and distroBigHolder 250
-// tsc.node.trust licenses, creating both license types.
+// tsc.node.nano licenses and distroBigHolder 250 tsc.node.trust licenses,
+// creating both license types.
 func seedV4_3Licenses(t *testing.T, env *gaslessEnv, ctx sdk.Context) {
 	t.Helper()
 	lk := env.app.LicenseKeeper
@@ -130,7 +137,7 @@ type v4_3Snapshot struct {
 	distro        map[string][]byte
 	networkParams []byte
 	versions      map[string]uint64
-	voteSettings  licensetypes.VoteSettings
+	license       map[string][]byte
 	distroAccount sdk.AccountI
 	doneHeight    int64
 }
@@ -139,15 +146,13 @@ func takeV4_3Snapshot(t *testing.T, chainApp *ChainApp, ctx sdk.Context) v4_3Sna
 	t.Helper()
 	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
-	vs, err := chainApp.LicenseKeeper.GetVoteSettings(ctx)
-	require.NoError(t, err)
 	done, err := chainApp.UpgradeKeeper.GetDoneHeight(ctx, UpgradeNameV4_3)
 	require.NoError(t, err)
 	return v4_3Snapshot{
 		distro:        distroStoreKeys(t, chainApp, ctx),
 		networkParams: ctx.KVStore(chainApp.GetKey(networktypes.StoreKey)).Get(networktypes.ParamsPrefix),
 		versions:      vm,
-		voteSettings:  vs,
+		license:       storeKeys(t, chainApp, ctx, licensetypes.StoreKey),
 		distroAccount: chainApp.AccountKeeper.GetAccount(ctx, authtypes.NewModuleAddress(distrotypes.ModuleName)),
 		doneHeight:    done,
 	}
@@ -167,8 +172,9 @@ func requireV4_3Refused(t *testing.T, chainApp *ChainApp, ctx sdk.Context, want 
 // TestV4_3ReplacesTheDistroModule drives the v4.3 upgrade from state shaped
 // like mainnet at v4.2 (setupV4_3) and checks what it leaves: the removed
 // module's keys gone, the new module's genesis in place with TSC's emission
-// settings and parameters, the license vote weights and the capped total,
-// the version map (distro goes down from 2 to 1), the module account. Then,
+// settings and parameters, x/license exactly as it was, no Nano reward
+// release, the version map (distro goes up from 2 to 3, license stays at 2,
+// nanorewards is added at 1), the module account. Then,
 // in real blocks: an old MsgMint fails cleanly, authorizing a voting agent
 // needs a fee, the first distributions open when blocks reach the day after
 // the first date, and a zero-fee vote from the authorized agent is admitted
@@ -196,6 +202,11 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), vm[distrotypes.ModuleName], "setup: the removed module's version")
+	require.Equal(t, uint64(2), vm[licensetypes.ModuleName], "setup: x/license at version 2, as on mainnet")
+	_, hasNano := vm[nanorewardstypes.ModuleName]
+	require.False(t, hasNano, "setup: nanorewards is new in v4.3")
+	licenseBefore := storeKeys(t, chainApp, ctx, licensetypes.StoreKey)
+	require.NotEmpty(t, licenseBefore)
 
 	applyV4_3(t, chainApp, ctx)
 
@@ -257,32 +268,31 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 
 	// The version map: distro is what the new module reports, 3 (its version
 	// 1 plus distroConsensusVersionOffset), above the removed module's 2;
-	// network and license are migrated.
+	// network is migrated; license stays at 2, the version mainnet runs;
+	// nanorewards is new, at 1.
 	vm, err = chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), vm[distrotypes.ModuleName])
 	require.Equal(t, uint64(distro.ConsensusVersion)+uint64(distroConsensusVersionOffset), vm[distrotypes.ModuleName])
 	require.Equal(t, chainApp.ModuleManager.GetVersionMap()[distrotypes.ModuleName], vm[distrotypes.ModuleName])
 	require.Equal(t, uint64(network.ConsensusVersion), vm[networktypes.ModuleName])
+	require.Equal(t, uint64(2), vm[licensetypes.ModuleName])
 	require.Equal(t, uint64(license.ConsensusVersion), vm[licensetypes.ModuleName])
+	require.Equal(t, uint64(1), vm[nanorewardstypes.ModuleName])
+	require.Equal(t, uint64(nanorewards.ConsensusVersion), vm[nanorewardstypes.ModuleName])
 
-	// The license vote weights, and the capped total: the operator's 100 +
-	// 2 x 5, and the big holder's 250 x 100 capped at 20,000.
-	vs, err := chainApp.LicenseKeeper.GetVoteSettings(ctx)
+	// x/license is not touched: no license, count or setting changes.
+	require.Equal(t, licenseBefore, storeKeys(t, chainApp, ctx, licensetypes.StoreKey), "the upgrade changed x/license")
+	require.NoError(t, chainApp.LicenseKeeper.CheckInvariants(ctx))
+
+	// No Nano reward release; the distro store holds nothing at prefix 128
+	// or above.
+	nanoGenesis, err := chainApp.NanoRewardsKeeper.ExportGenesis(ctx)
 	require.NoError(t, err)
-	require.Equal(t, uint64(20_000), vs.MaxWeightPerHolder)
-	require.ElementsMatch(t, []licensetypes.LicenseTypeVoteWeight{
-		{LicenseTypeId: "tsc.node.trust", Weight: 100}, {LicenseTypeId: "tsc.node.nano", Weight: 5},
-	}, vs.Weights)
-	w, err := chainApp.LicenseKeeper.GetHolderCappedVoteWeight(ctx, env.operator.String())
-	require.NoError(t, err)
-	require.Equal(t, uint64(110), w)
-	w, err = chainApp.LicenseKeeper.GetHolderCappedVoteWeight(ctx, distroBigHolder.String())
-	require.NoError(t, err)
-	require.Equal(t, uint64(20_000), w)
-	total, err := chainApp.LicenseKeeper.GetTotalCappedVoteWeight(ctx)
-	require.NoError(t, err)
-	require.Equal(t, uint64(20_110), total)
+	require.Empty(t, nanoGenesis.Releases)
+	for k := range distroStoreKeys(t, chainApp, ctx) {
+		require.Less(t, k[0], byte(distrotypes.FirstNetworkPrefix), "a key at a network prefix: %x", k)
+	}
 
 	// The module account already had both permissions: left as it was.
 	require.Equal(t, accBefore, chainApp.AccountKeeper.GetAccount(ctx, maddr))
@@ -416,36 +426,6 @@ func TestV4_3ReplaceRefusesBadLimitRules(t *testing.T) {
 	require.ErrorContains(t, err, "the limit rules do not cover distribution type \"staking\" on its first date not yet finalized, "+v4_3FirstDate)
 }
 
-// A tsc.node.nano license whose stored holder is not the canonical form of
-// its address (as genesis validation in nodelabs v0.3.1 accepted) is refused
-// by HoldExistingLicense, and the upgrade fails: a hold keyed by that
-// spelling would never read as released.
-func TestV4_3RefusesNonCanonicalNanoHolder(t *testing.T) {
-	env, ctx, _ := setupV4_3(t)
-	lk := env.app.LicenseKeeper
-	ids := seedNano(t, env.app, ctx, distroBigHolder, "2026-05-01", 1)
-	l, found, err := lk.GetLicense(ctx, ids[0])
-	require.NoError(t, err)
-	require.True(t, found)
-	l.Holder = strings.ToUpper(l.Holder)
-	require.NoError(t, lk.Licenses.Set(ctx, l.Id, l))
-
-	err = requireV4_3Refused(t, env.app, ctx, fmt.Sprintf("hold tsc.node.nano license %d", l.Id))
-	require.ErrorIs(t, err, licensetypes.ErrEmptyHolder)
-	require.ErrorContains(t, err, "its stored holder is not a canonical address")
-}
-
-// A license type the vote weights name must exist; without it the upgrade
-// fails rather than leave that type's holders without a vote. For
-// tsc.node.nano the hold period, which is set first, already refuses.
-func TestV4_3RefusesMissingLicenseType(t *testing.T) {
-	env, ctx, _ := setupV4_3(t)
-	require.NoError(t, env.app.LicenseKeeper.LicenseTypes.Remove(ctx, DistroNanoLicenseType))
-	err := requireV4_3Refused(t, env.app, ctx, "set the tsc.node.nano hold period to 90 days")
-	require.ErrorIs(t, err, licensetypes.ErrLicenseTypeNotFound)
-	require.ErrorContains(t, err, "license type tsc.node.nano not found")
-}
-
 // Where the stored distro account lacks a permission, or is not a module
 // account at all, v4.3 rewrites it as the distro module account with Minter
 // and Burner, keeping its account number, sequence and balance.
@@ -576,4 +556,26 @@ func TestV4_3ReadsRemovedParamsWithMaxSupply(t *testing.T) {
 	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), vm[distrotypes.ModuleName])
+}
+
+// TestV4_3StartsWithNoNanoRewardRelease: a record at the releases' prefix
+// (128) of the distro store before the upgrade is one the release check
+// sees; the upgrade clears the distro store (ReplaceEarlierModule) before
+// x/nanorewards starts, so the check then passes and no release is left.
+func TestV4_3StartsWithNoNanoRewardRelease(t *testing.T) {
+	env, ctx, _ := setupV4_3(t)
+	chainApp := env.app
+	op := v4_3Addr("a stale release")
+	require.NoError(t, chainApp.NanoRewardsKeeper.Releases.Set(ctx, collections.Join(sdk.MustAccAddressFromBech32(op), uint32(20600)), nanorewardstypes.NanoRewardRelease{
+		Operator: op, HoldStartDate: 20600, ReleasedHeight: 1,
+		ReleasedTime: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), ReleasedBy: op,
+	}))
+	require.ErrorContains(t, chainApp.checkNanoRewardReleasesStored(ctx), "1 Nano reward releases are stored")
+
+	applyV4_3(t, chainApp, ctx)
+
+	require.NoError(t, chainApp.checkNanoRewardReleasesStored(ctx))
+	released, err := chainApp.NanoRewardsKeeper.IsReleased(ctx, sdk.MustAccAddressFromBech32(op), 20600)
+	require.NoError(t, err)
+	require.False(t, released)
 }

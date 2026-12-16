@@ -7,8 +7,8 @@
 #      run a node and hold all but 0.2% of the power; the rest never sign) and
 #      filled by scripts/gen_size_genesis_v4_3.py: tsc.node.trust licenses in
 #      the SHAPE asked for (real: mainnet's spread over 1,835 holders; one:
-#      one license per holder; few: twelve holders far above the vote-weight
-#      cap), SCALE times mainnet's 52,487 (and 130 revoked; for real,
+#      one license per holder; few: twelve holders far above the license
+#      weight cap), SCALE times mainnet's 52,487 (and 130 revoked; for real,
 #      SCALE scales the holders, sampled evenly across the spread); mainnet's 47
 #      tsc.node.nano licenses over 8 holders, with a start date after the
 #      upgrade day, one of day 0 and one before 1970; an activation key per
@@ -26,12 +26,11 @@
 #      timeout or round above 0 around the upgrade height.
 #   4. Checked at size: the supply at the upgrade height is TSC's schedule
 #      total through the day before the first date (the pre-upgrade supply
-#      plus exactly the remainder), and nothing else moved it; every active
-#      nano license is held on its expected day and no other license is; the
-#      capped license vote weight total equals both the generator's figure
-#      and a recount from every license read back from the chain (trust 100,
-#      nano 5, cap 20,000 per holder), and sampled holders' weights match;
-#      the license, network and distro invariants and the bank supply
+#      plus exactly the remainder), and nothing else moved it; every license
+#      reads back as generated (the upgrade leaves them as they are) and
+#      sampled holders' active counts match; no Nano reward is released;
+#      the voter groups and license weights are TSC's coded config; the
+#      license, network and distro invariants and the bank supply
 #      invariant pass on the upgraded state (INVARIANTS=true; a Go test,
 #      TestSizeRunInvariants, opens a stopped node's state).
 #   5. MIDNIGHT=true (with FIRST_DAY_OFFSET=0, so the first date is the
@@ -444,22 +443,15 @@ for i in $(rng 0 $(( RUNNING - 1 ))); do
   t_run=$(t_of "$L" "Running v4.3 upgrade")
   t_mint=$(t_of "$L" "Minted the rest of the removed distro module's schedule")
   t_repl=$(t_of "$L" "Replaced the distro module")
-  t_l3=$(t_of "$L" "migrating module license from version 2 to version 3")
-  t_l4=$(t_of "$L" "migrating module license from version 3 to version 4")
   t_n3=$(t_of "$L" "migrating module network from version 2 to version 3")
-  t_held=$(t_of "$L" "Held the existing tsc.node.nano licenses")
   t_fin=$(t_of "$L" "finalized block" "$UPGRADE_HEIGHT")
   t_com=$(t_of "$L" "committed state" "$UPGRADE_HEIGHT")
   measure "  node $i: process start to handler $(ms "$t_start" "$t_run"); handler start to block committed $(ms "$t_run" "$t_com")"
   measure "    old params read, checks, module account, remainder mint: $(ms "$t_run" "$t_mint")"
   measure "    supply read, ReplaceEarlierModule, params check:        $(ms "$t_mint" "$t_repl")"
-  measure "    RunMigrations up to license 2->3:                       $(ms "$t_repl" "$t_l3")"
-  measure "    license 2->3 (RebuildVoteWeights, no weights yet):      $(ms "$t_l3" "$t_l4")"
-  measure "    license 3->4:                                           $(ms "$t_l4" "$t_n3")"
-  measure "    network 2->3, other modules, nano holds:                $(ms "$t_n3" "$t_held")"
-  measure "    vote weights (SetVoteSettings), rest of the block:      $(ms "$t_held" "$t_fin")"
+  measure "    RunMigrations up to network 2->3:                       $(ms "$t_repl" "$t_n3")"
+  measure "    network 2->3, other modules, rest of the block:         $(ms "$t_n3" "$t_fin")"
   measure "    commit:                                                 $(ms "$t_fin" "$t_com")"
-  measure "    $(grep -F "Held the existing tsc.node.nano licenses" "$L" | head -1 | sed -E 's/.*licenses //' | cut -c1-200)"
   measure "    peak RSS: whole run $(rss_peak "$RUN_DIR/rss$i.txt"); from 1 s before the handler to 1 s after the commit $(rss_peak "$RUN_DIR/rss$i.txt" "$(echo "$t_run - 1" | bc)" "$(echo "$t_com + 1" | bc)")"
 done
 measure "blocks after the upgrade (node 0): height, header time, execution (finalizing commit -> finalized), commit, interval since the previous commit"
@@ -517,36 +509,28 @@ fetch_all() {  # fetch_all <path> <array field> <out>
 }
 fetch_all /nodelabs/license/licenses_by_type/tsc.node.trust licenses "$RUN_DIR/trust.jsonl"
 fetch_all /nodelabs/license/licenses_by_type/tsc.node.nano licenses "$RUN_DIR/nano.jsonl"
-fetch_all /nodelabs/license/unreleased_license_holds holds "$RUN_DIR/holds.jsonl"
 GOT_TRUST=$(wc -l < "$RUN_DIR/trust.jsonl" | tr -d ' ')
 [ "$GOT_TRUST" = "$(jq -r '.trust_active + .trust_revoked' "$EXPECTED")" ] || die "read back $GOT_TRUST trust licenses"
-HELD_TRUST=$(jq -s '[.[] | select((.hold_day // 0 | tonumber) != 0)] | length' "$RUN_DIR/trust.jsonl")
-[ "$HELD_TRUST" = 0 ] || die "$HELD_TRUST tsc.node.trust license(s) are held"
-ok "$GOT_TRUST tsc.node.trust licenses read back, none held"
-HELD_NANO=$(jq -sc '[.[] | select((.hold_day // 0 | tonumber) != 0) | .id | tonumber] | sort' "$RUN_DIR/nano.jsonl")
-[ "$HELD_NANO" = "$(jq -c '.held_ids' "$EXPECTED")" ] || die "held nano licenses $HELD_NANO, expected $(jq -c '.held_ids' "$EXPECTED")"
-ok "the $(jq '.held_ids | length' "$EXPECTED") active tsc.node.nano licenses are held; the revoked one ($(jq -r '.revoked_nano_id' "$EXPECTED")) is not"
-HOLDS=$(jq -sc '[.[] | "\(.holder)|\(.hold_day)|\(.count)"] | sort' "$RUN_DIR/holds.jsonl")
-[ "$HOLDS" = "$(jq -c '.holds | sort' "$EXPECTED")" ] || die "holds $HOLDS, expected $(jq -c '.holds' "$EXPECTED")"
-[ "$(jq -s '[.[] | select(.license_type_id != "tsc.node.nano" or (.released // false))] | length' "$RUN_DIR/holds.jsonl")" = 0 ] || die "a hold is not an unreleased nano hold"
-ok "unreleased holds (holder|day|count) as expected, each under start + 90 days, the pre-1970 start date on the upgrade day: $(jq -c '[.holds[] | split("|")[1:] | join("|")] | group_by(.) | map("\(.[0]) x\(length)")' "$EXPECTED")"
-# The capped total: stored, from the generator, and recounted here from the
-# licenses read back.
-STORED_TOTAL=$(curl -s "$(rest_of 0)/nodelabs/license/total_capped_vote_weight" | jq -r '.total')
-RECOUNT=$(cat "$RUN_DIR/trust.jsonl" "$RUN_DIR/nano.jsonl" | jq -s '[.[] | select(.status == "LICENSE_STATUS_ACTIVE")] | group_by(.holder)
-  | map([.[] | if .type == "tsc.node.trust" then 100 else 5 end] | add | if . > 20000 then 20000 else . end) | add')
-[ "$STORED_TOTAL" = "$(jq -r '.total_capped_vote_weight' "$EXPECTED")" ] || die "stored capped total $STORED_TOTAL, generator $(jq -r '.total_capped_vote_weight' "$EXPECTED")"
-[ "$STORED_TOTAL" = "$RECOUNT" ] || die "stored capped total $STORED_TOTAL, recount from the licenses $RECOUNT"
-ok "capped license vote weight total $STORED_TOTAL = the generator's figure = the recount from the $(( GOT_TRUST + $(wc -l < "$RUN_DIR/nano.jsonl") )) licenses read back"
+[ "$(jq -s '[.[] | select(.status == "LICENSE_STATUS_ACTIVE")] | length' "$RUN_DIR/trust.jsonl")" = "$(jq -r '.trust_active' "$EXPECTED")" ] || die "active trust licenses changed"
+ok "$GOT_TRUST tsc.node.trust licenses read back, $(jq -r '.trust_active' "$EXPECTED") active"
+ACTIVE_NANO=$(jq -sc '[.[] | select(.status == "LICENSE_STATUS_ACTIVE") | .id | tonumber] | sort' "$RUN_DIR/nano.jsonl")
+[ "$ACTIVE_NANO" = "$(jq -c '.active_nano_ids' "$EXPECTED")" ] || die "active nano licenses $ACTIVE_NANO, expected $(jq -c '.active_nano_ids' "$EXPECTED")"
+REVOKED_NANO=$(jq -s '[.[] | select(.status == "LICENSE_STATUS_REVOKED") | .id | tonumber]' "$RUN_DIR/nano.jsonl" | jq -c .)
+[ "$REVOKED_NANO" = "[$(jq -r '.revoked_nano_id' "$EXPECTED")]" ] || die "revoked nano licenses $REVOKED_NANO"
+ok "the $(jq '.active_nano_ids | length' "$EXPECTED") active tsc.node.nano licenses and the revoked one ($(jq -r '.revoked_nano_id' "$EXPECTED")) read back as generated"
 n=0
-for h in $(jq -r '.sample_weights | keys[]' "$EXPECTED"); do
-  want=$(jq -r --arg h "$h" '.sample_weights[$h]' "$EXPECTED")
-  got=$(curl -s "$(rest_of 0)/nodelabs/license/holder_vote_weight/$h" | jq -r '.weight')
-  [ "$got" = "$want" ] || die "holder $h: weight $got, expected $want"
+for h in $(jq -r '.sample_counts | keys[]' "$EXPECTED"); do
+  want=$(jq -r --arg h "$h" '.sample_counts[$h]' "$EXPECTED")
+  got=$(cat "$RUN_DIR/trust.jsonl" "$RUN_DIR/nano.jsonl" | jq -rs --arg h "$h" '[.[] | select(.holder == $h and .status == "LICENSE_STATUS_ACTIVE")] | "\([.[] | select(.type == "tsc.node.trust")] | length)|\([.[] | select(.type == "tsc.node.nano")] | length)"')
+  [ "$got" = "$want" ] || die "holder $h: active trust|nano $got, expected $want"
   n=$((n+1))
 done
-ok "$n sampled holders' weights (the largest, every n-th, the nano holders) match"
-GOT_GROUPS=$(Q distro params | jq -c '.params.voting.groups | {license:[(.license.enabled // false),.license.threshold],validator:[(.validator.enabled // false),.validator.threshold],stakeholder:[(.stakeholder.enabled // false),.stakeholder.threshold],trusted:[(.trusted.enabled // false),.trusted.threshold]}')
+ok "$n sampled holders' active counts (the largest, every n-th, the nano holders) match"
+NR=$(Q nanorewards releases | jq -c '.releases // []')
+[ "$NR" = "[]" ] || die "Nano reward releases after the upgrade: $NR"
+ok "no Nano reward release; the license group's eligible total, were it enabled: $(jq -r '.license_group_total' "$EXPECTED") (the generator's figure)"
+CONFIG_GROUPS=$(Q distro config | jq -c '.config.voting.groups')
+GOT_GROUPS=$(echo "$CONFIG_GROUPS" | jq -c '{license:[(.license.enabled // false),.license.threshold],validator:[(.validator.enabled // false),.validator.threshold],stakeholder:[(.stakeholder.enabled // false),.stakeholder.threshold],trusted:[(.trusted.enabled // false),.trusted.threshold]}')
 [ "$GOT_GROUPS" = '{"license":[false,"0.000000000000000000"],"validator":[true,"0.510000000000000000"],"stakeholder":[false,"0.000000000000000000"],"trusted":[true,"0.750000000000000000"]}' ] || die "distro voter groups: $GOT_GROUPS"
 TM=$(Q distro trusted-members | jq -r '.members // [] | join(",")')
 [ -z "$TM" ] || die "the upgrade seeded distro trusted members: $TM"
@@ -559,7 +543,7 @@ if [ "$STAKE" = "true" ]; then
   echo "$STAKE_AFTER" | sed 's/^/  after: /'
   ok "delegations per validator, delegator shares, unbonding and redelegation entries and the total locked are as before the upgrade"
 fi
-measure "checks: supply + remainder, holds, vote weights ($STORED_TOTAL) passed"
+measure "checks: supply + remainder, licenses as generated, no release, voter groups passed"
 
 # ---------------------------------------------------------------------------
 if [ "$MIDNIGHT" = "true" ]; then
@@ -644,12 +628,12 @@ if [ "$EXPORT" = "true" ]; then
   fi
   for i in $(rng 0 $(( RUNNING - 1 ))); do stop $(( i + 5 )); done
   "$NEW_BIN" export --home "$(home_of 5)" --output-document "$RUN_DIR/export2.json" > "$RUN_DIR/export2.log" 2>&1 || die "the second export: $(tail -5 "$RUN_DIR/export2.log")"
-  for m in license network distro bank staking; do
+  for m in license network distro nanorewards bank staking; do
     a=$(jq -cS ".app_state.$m" "$EXPORT_FILE" | shasum -a 256 | cut -c1-16)
     b=$(jq -cS ".app_state.$m" "$RUN_DIR/export2.json" | shasum -a 256 | cut -c1-16)
     [ "$a" = "$b" ] || die "the $m state differs between the export and the exported network's export ($a, $b)"
   done
-  ok "the exported network's own export carries the same license, network, distro, bank and staking state"
+  ok "the exported network's own export carries the same license, network, distro, nanorewards, bank and staking state"
   measure "export round trip: validate, import on $RUNNING node(s), same app hashes, same license/network/distro/bank state on re-export"
 fi
 

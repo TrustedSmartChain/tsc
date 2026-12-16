@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	cmttypes "github.com/cometbft/cometbft/types"
 
@@ -17,8 +18,10 @@ import (
 	evmtypes "github.com/cosmos/evm/x/vm/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/app/hooks"
+	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
 
 	abci "github.com/cometbft/cometbft/abci/types"
+	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	"github.com/cosmos/gogoproto/proto"
@@ -98,6 +101,18 @@ func TestAppExport(t *testing.T) {
 	}
 	genesisState[stakingtypes.ModuleName] = gapp.AppCodec().MustMarshalJSON(&stakingGenesis)
 
+	// A Nano reward release in genesis: the records are kept in the distro
+	// store but are nanorewards' genesis section, not distro's, so they must
+	// come back out of an export in that section and go back in on import.
+	operator := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
+	release := nanorewardstypes.NanoRewardRelease{
+		Operator: operator, HoldStartDate: 20600, ReleasedHeight: 3,
+		ReleasedTime: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC), ReleasedBy: acc.GetAddress().String(),
+	}
+	genesisState[nanorewardstypes.ModuleName] = gapp.AppCodec().MustMarshalJSON(&nanorewardstypes.GenesisState{
+		Releases: []nanorewardstypes.NanoRewardRelease{release},
+	})
+
 	stateBytes, err := json.MarshalIndent(genesisState, "", " ")
 	require.NoError(t, err)
 	_, err = gapp.InitChain(&abci.RequestInitChain{
@@ -122,8 +137,36 @@ func TestAppExport(t *testing.T) {
 		logger, db, nil, true, testAppOptions(t, testChainID),
 		baseapp.SetChainID(testChainID),
 	)
-	_, err = newGapp.ExportAppStateAndValidators(false, []string{}, nil)
+	exported, err := newGapp.ExportAppStateAndValidators(false, []string{}, nil)
 	require.NoError(t, err, "ExportAppStateAndValidators should not have an error")
+
+	var appState map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(exported.AppState, &appState))
+	var nanoGenesis nanorewardstypes.GenesisState
+	newGapp.AppCodec().MustUnmarshalJSON(appState[nanorewardstypes.ModuleName], &nanoGenesis)
+	require.Equal(t, []nanorewardstypes.NanoRewardRelease{release}, nanoGenesis.Releases, "the release is exported in nanorewards' section")
+
+	// The export imports into a new chain, with the release in place.
+	importApp := NewChainApp(
+		logger.With("instance", "import"), dbm.NewMemDB(), nil, true, testAppOptions(t, testChainID),
+		baseapp.SetChainID(testChainID),
+	)
+	_, err = importApp.InitChain(&abci.RequestInitChain{
+		ChainId:         testChainID,
+		Validators:      []abci.ValidatorUpdate{},
+		AppStateBytes:   exported.AppState,
+		ConsensusParams: simtestutil.DefaultConsensusParams,
+		InitialHeight:   exported.Height + 1,
+	})
+	require.NoError(t, err)
+	_, err = importApp.FinalizeBlock(&abci.RequestFinalizeBlock{Height: exported.Height + 1})
+	require.NoError(t, err)
+	_, err = importApp.Commit()
+	require.NoError(t, err)
+	ctx := importApp.NewUncachedContext(false, cmtproto.Header{Height: exported.Height + 1, ChainID: testChainID})
+	reimported, err := importApp.NanoRewardsKeeper.ExportGenesis(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []nanorewardstypes.NanoRewardRelease{release}, reimported.Releases, "the release is imported")
 }
 
 // ensure that blocked addresses are properly set in bank keeper

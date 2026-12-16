@@ -152,6 +152,9 @@ import (
 	attestationmodule "github.com/TrustedSmartChain/tsc/v4/x/attestation"
 	attestationkeeper "github.com/TrustedSmartChain/tsc/v4/x/attestation/keeper"
 	attestationtypes "github.com/TrustedSmartChain/tsc/v4/x/attestation/types"
+	nanorewardsmodule "github.com/TrustedSmartChain/tsc/v4/x/nanorewards"
+	nanorewardskeeper "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/keeper"
+	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
 
 	"github.com/ethereum/go-ethereum/common"
 	_ "github.com/ethereum/go-ethereum/eth/tracers/js"
@@ -273,6 +276,10 @@ type ChainApp struct {
 	LicenseKeeper     licensekeeper.Keeper
 	NetworkKeeper     networkkeeper.Keeper
 	AttestationKeeper attestationkeeper.Keeper
+	// NanoRewardsKeeper is TSC's own Nano reward releases (x/nanorewards),
+	// kept in the distro store at prefix 128: the distro keeper's claim
+	// check, and the release message gated on TSC's own distro action.
+	NanoRewardsKeeper nanorewardskeeper.Keeper
 
 	// distroFirstDay is the first date the distro module's types were built
 	// with (distro_first_dates.go); the v4.3 upgrade checks it.
@@ -633,7 +640,7 @@ func NewChainApp(
 	// of each algorithm version, limit rules and tree format versions
 	// (distro_types.go, distro_limits.go), its types starting on this chain's
 	// first date (distro_first_dates.go). It reads x/network for voting
-	// agents, x/license for license weights and holds and x/staking for
+	// agents, x/license for the license group's active counts and x/staking for
 	// validator power and stake; slashed challenge bonds may go to the
 	// community pool. NewKeeper refuses invalid config, types, algorithm
 	// versions or tree formats, and the limit rules are validated here.
@@ -661,9 +668,17 @@ func NewChainApp(
 	if err != nil {
 		panic(err)
 	}
+	// TSC's Nano reward releases (x/nanorewards) live in the distro store,
+	// at the first prefix the distro module leaves to a network (128). The
+	// keeper is built first, as it is the claim check the distro keeper
+	// needs; its release message needs the distro keeper's action check,
+	// which it is given once that keeper is built (SetActionKeeper). The
+	// claim check reads only its own store, so it does not depend on that.
+	distroStore := runtime.NewKVStoreService(keys[distrotypes.StoreKey])
+	app.NanoRewardsKeeper = nanorewardskeeper.NewKeeper(appCodec, distroStore, app.AccountKeeper.AddressCodec(), app.LicenseKeeper)
 	app.DistroKeeper = distrokeeper.NewKeeper(
 		appCodec,
-		runtime.NewKVStoreService(keys[distrotypes.StoreKey]),
+		distroStore,
 		logger,
 		authAddr,
 		distroCfg,
@@ -673,11 +688,18 @@ func NewChainApp(
 		// Each date's SDK Tree Format version (the module's D-173): version
 		// 1 for every date.
 		DistroTreeFormats,
+		// TSC's claim check: a held Nano reward is refused until its start
+		// date is 90 days past and released (D-17, the TSC design's
+		// Technical reference, section 8.4).
+		app.NanoRewardsKeeper,
+		// TSC's own action, unscoped: tsc.rewards.nano.release (D-18).
+		DistroNetworkActions(),
 		app.NetworkKeeper,
 		app.LicenseKeeper,
 		app.StakingKeeper,
 		distrotypes.BondKeepers{Bank: app.BankKeeper, Account: app.AccountKeeper, CommunityPool: app.DistrKeeper},
 	)
+	app.NanoRewardsKeeper.SetActionKeeper(app.DistroKeeper)
 
 	// Fee exemption. Every module with fee-exempt msgs registers them with
 	// the keeper that admits them (feeexempt.go). The limits are code: the
@@ -898,6 +920,7 @@ func NewChainApp(
 		license.NewAppModule(appCodec, app.LicenseKeeper),
 		network.NewAppModule(appCodec, app.NetworkKeeper),
 		attestationmodule.NewAppModule(appCodec, app.AttestationKeeper),
+		nanorewardsmodule.NewAppModule(appCodec, app.NanoRewardsKeeper),
 	)
 
 	// BasicModuleManager defines the module BasicManager which is in charge of setting up basic,
@@ -1027,6 +1050,13 @@ func NewChainApp(
 		// The distro module after x/bank, whose balances it checks for the
 		// bonds of open challenges, and after the modules it reads.
 		distrotypes.ModuleName,
+		// TSC's Nano reward releases, kept in the distro store but carried
+		// by this module's genesis, not the distro module's. After distro
+		// by convention only: the distro module's InitGenesis does not
+		// clear its store (only ReplaceEarlierModule, in the v4.3 upgrade,
+		// deletes every key in it), so the code does not depend on the
+		// order.
+		nanorewardstypes.ModuleName,
 	}
 	app.ModuleManager.SetOrderInitGenesis(genesisModuleOrder...)
 	app.ModuleManager.SetOrderExportGenesis(genesisModuleOrder...)

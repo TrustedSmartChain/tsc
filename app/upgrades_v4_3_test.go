@@ -20,6 +20,7 @@ import (
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 
 	attestationtypes "github.com/TrustedSmartChain/tsc/v4/x/attestation/types"
+	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
 )
 
 // networkParamsWithGaslessCaps encodes kept as x/network version 1 and 2
@@ -52,8 +53,9 @@ func networkParamsWithGaslessCaps(t *testing.T, kept networktypes.Params, gas, m
 //   - x/network at version 2 with its settings carrying the three gasless
 //     caps at values away from mainnet's (1,234,567 gas, 1 msg, 31,337
 //     bytes) and a status limit away from its default;
-//   - x/license at version 2, with the two license types TSC's vote weights
-//     name (tsc.node.trust and tsc.node.nano) and holders of them;
+//   - x/license at version 2, with TSC's two license types (tsc.node.trust
+//     and tsc.node.nano) and holders of them;
+//   - no nanorewards entry in the version map: the module is new in v4.3;
 //   - the removed distro module at version 2: its store holds only its
 //     params (removedDistroParams), at prefix 0;
 //   - a non-zero supply of aTSC.
@@ -94,7 +96,12 @@ func setupV4_3At(t *testing.T, firstDate string, upgradeTime time.Time) (*gasles
 	vm[networktypes.ModuleName] = 2
 	vm[licensetypes.ModuleName] = 2
 	vm[distrotypes.ModuleName] = 2
+	delete(vm, nanorewardstypes.ModuleName)
 	require.NoError(t, chainApp.UpgradeKeeper.SetModuleVersionMap(ctx, vm))
+	// SetModuleVersionMap only writes the entries it is given, so the
+	// nanorewards entry InitChain stored is removed from the store itself.
+	upgradeStore := ctx.KVStore(chainApp.GetKey(upgradetypes.StoreKey))
+	upgradeStore.Delete(append([]byte{upgradetypes.VersionMapByte}, []byte(nanorewardstypes.ModuleName)...))
 
 	return env, ctx, kept
 }
@@ -107,10 +114,9 @@ func applyV4_3(t *testing.T, chainApp *ChainApp, ctx sdk.Context) {
 	}))
 }
 
-// v4.3 runs the module migrations (network 2 -> 3, license 2 -> 3 -> 4): the
+// v4.3 runs the module migrations (network 2 -> 3; license stays at 2): the
 // network settings are rewritten without the three caps and otherwise kept,
-// and the license params and counts are as they were (the nano holds are
-// TestV4_3HoldsNanoLicenses's). After it,
+// and the license params and counts are as they were. After it,
 // zero-fee txs still work in real blocks (a status update and the node's
 // largest attestation tx; both are admitted before the upgrade too, so they
 // show the chain still works, not that the upgrade changed anything), and
@@ -135,7 +141,7 @@ func TestV4_3UpgradeMigratesNodelabsState(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), vm[networktypes.ModuleName])
 	require.Equal(t, uint64(network.ConsensusVersion), vm[networktypes.ModuleName])
-	require.Equal(t, uint64(4), vm[licensetypes.ModuleName])
+	require.Equal(t, uint64(2), vm[licensetypes.ModuleName])
 	require.Equal(t, uint64(license.ConsensusVersion), vm[licensetypes.ModuleName])
 
 	// x/network: rewritten without fields 8 to 10, every other field kept.

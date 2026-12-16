@@ -1,0 +1,39 @@
+syntax = "proto3";
+package nanorewards.v1;
+
+import "cosmos/base/query/v1beta1/pagination.proto";
+import "gogoproto/gogo.proto";
+import "google/api/annotations.proto";
+import "nanorewards/v1/nanorewards.proto";
+
+option go_package = "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types";
+
+// Query defines the gRPC querier service.
+service Query {
+  // NanoRewardReleases returns every Nano reward release, or one operator's,
+  // ordered by operator and then hold_start_date. It reads only stored
+  // releases, never the block time, so it gives the same answer at a past
+  // height as it did then.
+  rpc NanoRewardReleases(QueryNanoRewardReleasesRequest) returns (QueryNanoRewardReleasesResponse) {
+    option (google.api.http).get = "/tsc/nanorewards/v1/releases";
+  }
+}
+
+// QueryNanoRewardReleasesRequest is the request type for the
+// Query/NanoRewardReleases RPC method.
+message QueryNanoRewardReleasesRequest {
+  // operator, when set, limits the answer to that operator's releases.
+  string operator = 1;
+  // pagination is optional.
+  cosmos.base.query.v1beta1.PageRequest pagination = 2;
+}
+
+// QueryNanoRewardReleasesResponse is the response type for the
+// Query/NanoRewardReleases RPC method.
+message QueryNanoRewardReleasesResponse {
+  // releases are the releases, ordered by operator and then
+  // hold_start_date.
+  repeated NanoRewardRelease releases = 1 [(gogoproto.nullable) = false];
+  // pagination is the page's place in the answer.
+  cosmos.base.query.v1beta1.PageResponse pagination = 2;
+}
