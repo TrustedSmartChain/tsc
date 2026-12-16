@@ -42,7 +42,7 @@ require (
 	github.com/cosmos/cosmos-sdk v0.53.9
 	github.com/cosmos/evm v0.6.6
 	github.com/cosmos/gogoproto v1.7.2
-	github.com/cosmos/ibc-go/v10 v10.5.0
+	github.com/cosmos/ibc-go/v10 v10.7.0
 	github.com/ethereum/go-ethereum v1.15.11
 	github.com/golang/protobuf v1.5.4
 	github.com/gorilla/mux v1.8.1
