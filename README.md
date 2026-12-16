@@ -32,7 +32,7 @@ The app also includes the standard SDK modules (bank, staking, gov, slashing, au
 
 ## Building
 
-Requires Go 1.26.11 (the `go` line of go.mod; with an older Go installed, the `go` command downloads 1.26.11 itself unless `GOTOOLCHAIN=local` is set). Release binaries are built with Go 1.26.11 in the Dockerfile's `golang:1.26.11-alpine3.23` image.
+Requires Go 1.26.12 (the `go` line of go.mod; with an older Go installed, the `go` command downloads 1.26.12 itself unless `GOTOOLCHAIN=local` is set). Release binaries are built with Go 1.26.12 in the Dockerfile's `golang:1.26.12-alpine3.24` image.
 
 ```sh
 make install        # installs tscd into $GOPATH/bin

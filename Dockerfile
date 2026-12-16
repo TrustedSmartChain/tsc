@@ -1,4 +1,4 @@
-FROM golang:1.26.11-alpine3.23 AS build-env
+FROM golang:1.26.12-alpine3.24 AS build-env
 
 SHELL ["/bin/sh", "-ecuxo", "pipefail"]
 
