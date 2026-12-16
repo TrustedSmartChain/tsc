@@ -11,7 +11,7 @@ replace (
 	// Pin cometbft to v0.38.x for sr25519 compatibility. The patch level tracks
 	// what cosmos-sdk v0.53.8 requires — leaving it lower silently downgrades
 	// the SDK below the cometbft it ships against.
-	github.com/cometbft/cometbft => github.com/cometbft/cometbft v0.38.23
+	github.com/cometbft/cometbft => github.com/cometbft/cometbft v0.38.27
 	// use Cosmos geth fork - required for cosmos/evm v0.6.x
 	github.com/ethereum/go-ethereum => github.com/cosmos/go-ethereum v1.16.2-cosmos-1
 	// Security Advisory https://github.com/advisories/GHSA-h395-qcrw-5vmq
@@ -39,8 +39,8 @@ require (
 	github.com/cometbft/cometbft v0.39.0-beta.2
 	github.com/cosmos/cosmos-db v1.1.3
 	github.com/cosmos/cosmos-proto v1.0.0-beta.5
-	github.com/cosmos/cosmos-sdk v0.53.8
-	github.com/cosmos/evm v0.6.4
+	github.com/cosmos/cosmos-sdk v0.53.9
+	github.com/cosmos/evm v0.6.6
 	github.com/cosmos/gogoproto v1.7.2
 	github.com/cosmos/ibc-go/v10 v10.5.0
 	github.com/ethereum/go-ethereum v1.15.11
@@ -111,11 +111,12 @@ require (
 	github.com/btcsuite/btcd/btcutil v1.1.6 // indirect
 	github.com/btcsuite/btcd/chaincfg/chainhash v1.1.0 // indirect
 	github.com/bytedance/gopkg v0.1.3 // indirect
-	github.com/bytedance/sonic v1.15.0 // indirect
-	github.com/bytedance/sonic/loader v0.5.1 // indirect
+	github.com/bytedance/sonic v1.15.5 // indirect
+	github.com/bytedance/sonic/loader v0.5.3 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/chzyer/readline v1.5.1 // indirect
+	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/cloudwego/base64x v0.1.6 // indirect
 	github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2 // indirect
 	github.com/cockroachdb/apd/v2 v2.0.2 // indirect

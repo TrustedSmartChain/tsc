@@ -20,17 +20,17 @@ import (
 // An EVM credit to the distro module address, made with the EVM module's
 // StateDB as a transaction's execution makes it (the sender's balance down,
 // the recipient's up, then Commit, which writes each touched address with
-// the EVM keeper's SetAccount, creating an ordinary account where none is
-// stored).
+// the EVM keeper's SetAccount).
 //
-// A credit of value is refused whether or not an account is stored: the
-// EVM keeper refuses to credit a module account, and the bank refuses to
-// send to the blocked module address. A zero-value credit (a SELFDESTRUCT
-// with no balance naming the address as beneficiary, say) is not: with no
-// account stored, it stores an ordinary account there, one that would make
-// claims and challenges fail; v4.3's ensureDistroModuleAccount rewrites it.
-// With the module account stored (genesis and v4.3 now store it), it leaves
-// the module account as it is.
+// A credit of value is refused whether or not an account is stored. A
+// zero-value credit (a SELFDESTRUCT with no balance naming the address as
+// beneficiary, say) with no account stored is also refused since
+// cosmos/evm v0.6.6 (GHSA-m8j9-7x4m-73vw), whose SetAccount refuses any
+// address reserved for a module; before it, such a credit stored an
+// ordinary account at the address. Such an account can still exist on a
+// chain that ran the older EVM before the upgrade, which is why v4.3's
+// ensureDistroModuleAccount still rewrites one. With the module account
+// stored (genesis and v4.3 store it), a zero-value credit leaves it as it is.
 func TestEVMCreditToDistroModuleAddress(t *testing.T) {
 	maddr := authtypes.NewModuleAddress(distrotypes.ModuleName)
 	credit := func(env *gaslessEnv, ctx sdk.Context, amount uint64) error {
@@ -77,15 +77,7 @@ func TestEVMCreditToDistroModuleAddress(t *testing.T) {
 		env := setupGaslessEnv(t)
 		ctx := env.ctx
 		env.app.AccountKeeper.RemoveAccount(ctx, env.app.AccountKeeper.GetAccount(ctx, maddr))
-		require.NoError(t, credit(env, ctx, 0))
-		acc := env.app.AccountKeeper.GetAccount(ctx, maddr)
-		require.NotNil(t, acc)
-		_, isModule := acc.(sdk.ModuleAccountI)
-		require.False(t, isModule, "the credit stored an ordinary account: %T", acc)
-
-		require.NoError(t, env.app.ensureDistroModuleAccount(ctx))
-		macc := requireModuleAccount(t, env, ctx)
-		require.Equal(t, acc.GetAccountNumber(), macc.GetAccountNumber())
-		require.True(t, macc.HasPermission(authtypes.Minter))
+		require.ErrorContains(t, credit(env, ctx, 0), "is not allowed to receive funds")
+		require.Nil(t, env.app.AccountKeeper.GetAccount(ctx, maddr))
 	})
 }
