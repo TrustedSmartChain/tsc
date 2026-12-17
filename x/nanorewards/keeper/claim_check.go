@@ -12,6 +12,16 @@ import (
 
 var _ distrotypes.ClaimCheck = Keeper{}
 
+// Reasons is every reason CheckClaim can give (Technical reference, section
+// 8.4): ReasonTooEarly and ReasonNotReleased. The distro keeper reads it
+// once, when it is built, so a claim can name either or both in its skip
+// list (the module's D-180); a reward with both is skipped only when both
+// are named. A reason CheckClaim gives that is not listed here fails the
+// claim, so a new reason must be added here too.
+func (k Keeper) Reasons() []string {
+	return []string{types.ReasonTooEarly, types.ReasonNotReleased}
+}
+
 // CheckClaim is TSC's claim check, which the distro keeper runs for each
 // reward a claim would pay (Technical reference, section 8.4; D-17). It
 // looks only at network.node.nano rewards that carry a hold_start_date, and

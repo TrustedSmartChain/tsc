@@ -44,7 +44,7 @@ import (
 //   - summary_leaf_count 2^32 - 1, so the summary proof has
 //     MaxSummaryProofAunts (32) aunts;
 //   - reward_count merkle.MaxProofLeaves (limits.max_proof_depth at its
-//     upper bound, 64), snapshot_height, the algorithm version and the
+//     upper bound, 64), snapshot_height, the algorithm and the
 //     implementation's version numbers at their largest varints, and an
 //     implementation id of MaxImplementationIDBytes (64) characters
 //     (limits.max_implementation_id_bytes at its upper bound);
@@ -53,17 +53,18 @@ import (
 // in the stored state that makes it cost most:
 //   - limit rules that give the date an allocation of 2^256 - 1 with 32
 //     reward-type limits, each with a 64-character id;
-//   - emission settings with a supply cap and an amount emitted before of
-//     2^256 - 1 each;
-//   - algorithm version records at their largest varints;
+//   - the emission settings, which hold only base_decimals, so their size
+//     does not vary;
+//   - algorithms in code at the largest numbers (2^32 - 2 for the date, and
+//     2^32 - 1 after it), with limit rules for each;
 //   - params with a 32-byte owner and a long challenge bond denom;
 //   - a 32-byte operator and a node of a 64-character node type;
 //   - the operator's first vote, a changed vote, and a vote from a second
 //     agent for the same root after the first agent's node is deactivated.
 //
 // None of this is TSC's network: the test builds its own apps with a type
-// added (distroTypes, distroAlgorithmVersions, DistroLimitRules) and a
-// wider config (distroConfig).
+// added (distroAlgorithms, distroLimits, DistroLimitRules) and a wider
+// config (distroConfig).
 
 // maxVoteType is the 32-character distribution type the measurement votes on.
 var maxVoteType = strings.Repeat("t", 32)
@@ -105,21 +106,22 @@ func useMaxVoteConfig(t *testing.T) {
 	}
 }
 
-// useMaxVoteType adds maxVoteType, from the app's first date, to the types
-// of the apps the test builds after it, with MaxRewardTypesPerDistributionType
-// reward types in every algorithm version their code defines, and with limit
-// rules of its own: an allocation of 2^256 - 1 with 32 reward-type limits of
-// 1/32, each with a 64-character id naming one reward type. It also defines
-// in code versions maxUint32 - 1 and maxUint32, which setMaxVoteState
-// registers, as TSC's version 2 is plus the measured type (the module's
-// FB-6: a vote needs its version defined in code).
+// useMaxVoteType adds maxVoteType to the algorithms of the apps the test
+// builds after it, with MaxRewardTypesPerDistributionType reward types, and
+// with limit rules of its own: an allocation of 2^256 - 1 with 32
+// reward-type limits of 1/32, each with a 64-character id naming one reward
+// type. The app's algorithm, which takes effect on the app's first date, the
+// vote's date, is numbered 2^32 - 2, the largest a vote can name with a
+// later one defined, and 2^32 - 1 follows it 1,000 days later, both listing
+// the types TSC's algorithm 2 does plus the measured type; the limit rules
+// answer both (distroLimits).
 func useMaxVoteType(t *testing.T) {
 	t.Helper()
-	prevTypes, prevVersions := distroTypes, distroAlgorithmVersions
+	prevAlgorithms, prevLimits := distroAlgorithms, distroLimits
 	_, had := DistroLimitRules.Types[maxVoteType]
 	require.False(t, had)
 	t.Cleanup(func() {
-		distroTypes, distroAlgorithmVersions = prevTypes, prevVersions
+		distroAlgorithms, distroLimits = prevAlgorithms, prevLimits
 		delete(DistroLimitRules.Types, maxVoteType)
 	})
 	vday := dayOf(t, measureVoteDate)
@@ -132,25 +134,22 @@ func useMaxVoteType(t *testing.T) {
 			Share: sdkmath.LegacyNewDecWithPrec(3125, 5), RewardTypes: []string{maxRewardTypeID(i)}})
 	}
 	DistroLimitRules.Types[maxVoteType] = []limits.Rule{largest}
-	distroTypes = func(firstDay uint32) []distrotypes.DistributionType {
-		return append(prevTypes(firstDay), distrotypes.DistributionType{Id: maxVoteType, StartDay: firstDay})
-	}
-	distroAlgorithmVersions = func() []distrotypes.AlgorithmVersionDefinition {
-		g := distrotypes.VersionRewardTypes{DistributionType: maxVoteType}
+	distroAlgorithms = func(firstDay uint32) []distrotypes.Algorithm {
+		require.Equal(t, vday, firstDay, "the app's algorithm starts on the vote's date")
+		g := distrotypes.AlgorithmDistributionType{Id: maxVoteType}
 		for i := range distrotypes.MaxRewardTypesPerDistributionType {
-			g.RewardTypes = append(g.RewardTypes, distrotypes.RewardType{Id: maxRewardTypeID(i)})
+			g.RewardTypes = append(g.RewardTypes, distrotypes.AlgorithmRewardType{Id: maxRewardTypeID(i)})
 		}
-		vs := prevVersions()
-		for v := range vs {
-			vs[v].DistributionTypes = append(vs[v].DistributionTypes, g)
-		}
-		for _, n := range []uint32{math.MaxUint32 - 1, math.MaxUint32} {
-			last := prevVersions()[0]
-			last.Version = n
-			last.DistributionTypes = append(last.DistributionTypes, g)
-			vs = append(vs, last)
-		}
-		return vs
+		as := prevAlgorithms(firstDay)
+		require.Len(t, as, 1)
+		as[0].DistributionTypes = append(as[0].DistributionTypes, g)
+		as[0].Number = math.MaxUint32 - 1
+		next := as[0]
+		next.Number, next.EffectiveDay = math.MaxUint32, firstDay+1000
+		return append(as, next)
+	}
+	distroLimits = func() limits.Versioned {
+		return limits.Versioned{math.MaxUint32 - 1: DistroLimitRules, math.MaxUint32: DistroLimitRules}
 	}
 }
 
@@ -174,20 +173,9 @@ func (env *gaslessEnv) setMaxVoteState() {
 	t := env.t
 	t.Helper()
 	ctx, k := env.ctx, env.app.DistroKeeper
-	day := dayOf(t, measureVoteDate)
 
-	es, err := k.GetEmissionSettings(ctx)
-	require.NoError(t, err)
-	supplyCap := maxAllocation()
-	es.SupplyCap, es.EmittedBefore = &supplyCap, maxAllocation()
-	require.NoError(t, es.Validate())
-	require.NoError(t, k.EmissionSettings.Set(ctx, es))
-
-	maxVersion := func(version, effectiveDay uint32) distrotypes.AlgorithmVersion {
-		return distrotypes.AlgorithmVersion{Version: version, EffectiveDay: effectiveDay}
-	}
-	require.NoError(t, k.AlgorithmVersions.Set(ctx, math.MaxUint32-1, maxVersion(math.MaxUint32-1, day)))
-	require.NoError(t, k.AlgorithmVersions.Set(ctx, math.MaxUint32, maxVersion(math.MaxUint32, day+1000)))
+	// The emission settings, which the vote reads with the limits, hold
+	// only base_decimals (the module's D-189): their size does not vary.
 
 	p, err := k.Params.Get(ctx)
 	require.NoError(t, err)

@@ -92,9 +92,9 @@ type distroNetwork struct {
 
 // distroNetworks is the table of the networks' v4.3 values.
 //
-// Every firstDate must also be on or after 2026-07-04, the day algorithm
-// version 2 takes effect (checkDistroFirstDayCovered). Each firstDate must be the UTC day of the block the network's v4.3
-// upgrade runs in, or a later day. A network whose entry is empty cannot
+// A firstDate is also the day TSC's algorithm 2 takes effect on the network
+// (DistroAlgorithms), so both types start on it. Each firstDate must be the
+// UTC day of the block the network's v4.3 upgrade runs in, or a later day. A network whose entry is empty cannot
 // take the upgrade (checkDistroFirstDay). Mainnet's is 2027-01-01, the TSC
 // design's start date for both types (TSC design decision D-9); its v4.3
 // upgrade lands in December 2026, before that date, so it seeds no

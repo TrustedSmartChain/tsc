@@ -6,7 +6,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	dbm "github.com/cosmos/cosmos-db"
+
+	"cosmossdk.io/log"
 	"cosmossdk.io/math"
+
+	"github.com/cosmos/cosmos-sdk/client/flags"
+	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 
 	"github.com/nodelabs-sdk/nodelabs/x/distro/limits"
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
@@ -15,7 +21,7 @@ import (
 )
 
 // TSC's daily schedule for cycles 1 to 6 as the algorithm document's table
-// gives it (the Distributor App's Algorithm version 2), in TSC, with the
+// gives it (the Distributor App's Algorithm 2), in TSC, with the
 // precision of each cycle: 8 decimal places in cycles 1 to 3, 9 in 4 to 6.
 var distroScheduleTable = []struct {
 	cycle     uint32
@@ -38,7 +44,7 @@ var distroScheduleTable = []struct {
 // allocations are 80% and 20% of it, each truncated to the date's precision.
 func TestDistroScheduleMatchesTheAlgorithmTable(t *testing.T) {
 	ctx := context.Background()
-	v := distrotypes.AlgorithmVersion{Version: DistroAlgorithmVersion}
+	v := DistroAlgorithm
 	for i, row := range distroScheduleTable {
 		first := dayOf(t, row.firstDate)
 		last := first
@@ -135,6 +141,166 @@ func TestDistroPreMintForMainnetsFirstDate(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "4621149897330595482546201", old.String())
 	require.Equal(t, "1135482546201", old.Sub(limit).String(), "the removed module's limit is the larger")
+}
+
+// The start-up check of TSC design decision D-19, with the values the TSC
+// design's Technical reference gives in section 5, written out here once
+// more: the code's schedule gives exactly these, and the maximum supply is
+// 21,000,000 TSC.
+var distroD19Table = []struct{ date, emission, through string }{
+	{"2027-01-01", "7186858316220000000000", "4628336755645680000000000"},
+	{"2029-03-29", "3593429158110000000000", "10503593429155530000000000"},
+	{"2097-03-29", "27434466636340000", "20999919918776101417840000"},
+	{"2317-03-29", "0", "20999999999984212890573117"},
+}
+
+// The real schedule and config pass, on every chain's config, and the code's
+// values are the design's.
+func TestDistroScheduleCheckPasses(t *testing.T) {
+	ctx := context.Background()
+	for _, row := range distroD19Table {
+		day := dayOf(t, row.date)
+		e, err := DistroLimits().ScheduledEmission(ctx, day)
+		require.NoError(t, err)
+		require.Equal(t, row.emission, e.String(), "ScheduledEmission on %s", row.date)
+		th, err := DistroLimits().ScheduledEmissionThrough(ctx, day)
+		require.NoError(t, err)
+		require.Equal(t, row.through, th.String(), "ScheduledEmissionThrough on %s", row.date)
+	}
+	require.Len(t, distroScheduleExpected, len(distroD19Table))
+	for i, row := range distroD19Table {
+		require.Equal(t, row.date, distrotypes.DateFromDay(distroScheduleExpected[i].day))
+		require.Equal(t, row.emission, distroScheduleExpected[i].emission.String(), row.date)
+		require.Equal(t, row.through, distroScheduleExpected[i].through.String(), row.date)
+	}
+	require.Equal(t, "21000000000000000000000000", distroMaxSupplyExpected.String())
+	require.Equal(t, "21000000000000000000000000", DistroConfig().Supply.MaxSupply.String())
+
+	require.NoError(t, checkDistroSchedule(DistroLimits(), DistroConfig()))
+	require.NoError(t, checkDistroSchedule(DistroLimitRules, DistroConfig()))
+	for _, chainID := range []string{"tsc_87878-1", "tsc_8878788-4", "tsc_8878788-1", "chain-test", ""} {
+		cfg, err := DistroConfigFor(chainID)
+		require.NoError(t, err, chainID)
+		require.NoError(t, checkDistroSchedule(DistroLimits(), cfg), chainID)
+	}
+}
+
+// distroScheduleOff is TSC's limit rules with one answer moved by delta:
+// ScheduledEmission (through false) or ScheduledEmissionThrough (through
+// true) on day.
+type distroScheduleOff struct {
+	distrotypes.LimitRules
+	day     uint32
+	through bool
+	delta   int64
+}
+
+func (r distroScheduleOff) ScheduledEmission(ctx context.Context, day uint32) (math.Int, error) {
+	v, err := r.LimitRules.ScheduledEmission(ctx, day)
+	if err == nil && !r.through && day == r.day {
+		v = v.AddRaw(r.delta)
+	}
+	return v, err
+}
+
+func (r distroScheduleOff) ScheduledEmissionThrough(ctx context.Context, day uint32) (math.Int, error) {
+	v, err := r.LimitRules.ScheduledEmissionThrough(ctx, day)
+	if err == nil && r.through && day == r.day {
+		v = v.AddRaw(r.delta)
+	}
+	return v, err
+}
+
+// Each of the nine values on its own: a schedule whose answer differs on
+// one date, by one aTSC either way, or a different maximum supply, is
+// refused, and the error names the date or the value, the expected amount
+// and the actual one.
+func TestDistroScheduleCheckRefuses(t *testing.T) {
+	for _, row := range distroD19Table {
+		day := dayOf(t, row.date)
+		for _, through := range []bool{false, true} {
+			name, want := "ScheduledEmission", row.emission
+			if through {
+				name, want = "ScheduledEmissionThrough", row.through
+			}
+			for _, delta := range []int64{1, -1} {
+				off := distroScheduleOff{LimitRules: DistroLimits(), day: day, through: through, delta: delta}
+				wantInt, ok := math.NewIntFromString(want)
+				require.True(t, ok)
+				got := wantInt.AddRaw(delta)
+				err := checkDistroSchedule(off, DistroConfig())
+				require.Error(t, err, "%s on %s off by %d", name, row.date, delta)
+				require.ErrorContains(t, err, name+" on "+row.date+": expected "+want+"aTSC, got "+got.String()+"aTSC")
+				// Only the one value is reported.
+				require.NotContains(t, err.Error(), "supply.max_supply")
+			}
+		}
+	}
+
+	// A different maximum supply: one aTSC either way, none, or unset.
+	for _, max := range []math.Int{
+		math.NewIntWithDecimal(21_000_000, 18).SubRaw(1),
+		math.NewIntWithDecimal(21_000_000, 18).AddRaw(1),
+		math.ZeroInt(),
+		math.NewIntWithDecimal(42_000_000, 18),
+	} {
+		cfg := DistroConfig()
+		cfg.Supply.MaxSupply = max
+		require.ErrorContains(t, checkDistroSchedule(DistroLimits(), cfg),
+			"supply.max_supply: expected 21000000000000000000000000aTSC, got "+max.String()+"aTSC")
+	}
+	cfg := DistroConfig()
+	cfg.Supply.MaxSupply = math.Int{}
+	require.ErrorContains(t, checkDistroSchedule(DistroLimits(), cfg), "supply.max_supply: expected 21000000000000000000000000aTSC, got no amount")
+
+	// A real change of the schedule's constants, not just one answer: a
+	// first cycle of 10,500,001 TSC, or a precision of 9 from the start.
+	changed := DistroLimitRules
+	changed.Emission.CycleAmount = math.NewIntWithDecimal(10_500_001, 18)
+	require.ErrorContains(t, checkDistroSchedule(changed, DistroConfig()), "ScheduledEmission on 2027-01-01: expected 7186858316220000000000aTSC, got ")
+	changed = DistroLimitRules
+	steps, err := limits.PrecisionByCycles(distroSchedule, 9, 3, 18)
+	require.NoError(t, err)
+	changed.Precision = steps
+	require.ErrorContains(t, checkDistroSchedule(changed, DistroConfig()), "ScheduledEmissionThrough on 2027-01-01: expected 4628336755645680000000000aTSC, got ")
+	require.ErrorContains(t, checkDistroSchedule(nil, DistroConfig()), "no limit rules")
+}
+
+// The node refuses to start: NewChainApp panics, before any block, when the
+// config's maximum supply or the schedule differs from the fixed values,
+// on any chain.
+func TestDistroScheduleCheckAtStartUp(t *testing.T) {
+	build := func() {
+		NewChainApp(log.NewNopLogger(), dbm.NewMemDB(), nil, false,
+			simtestutil.AppOptionsMap{flags.FlagHome: t.TempDir(), flags.FlagChainID: "chain-test"})
+	}
+	require.NotPanics(t, build)
+
+	prevConfig := distroConfig
+	t.Cleanup(func() { distroConfig = prevConfig })
+	distroConfig = func(chainID string) (distrotypes.Config, error) {
+		c, err := DistroConfigFor(chainID)
+		c.Supply.MaxSupply = math.NewIntWithDecimal(22_000_000, 18)
+		return c, err
+	}
+	require.PanicsWithError(t, "TSC's distro schedule or maximum supply differs from the values fixed in code (D-19): "+
+		"supply.max_supply: expected 21000000000000000000000000aTSC, got 22000000000000000000000000aTSC", build)
+	distroConfig = prevConfig
+
+	prevSchedule := DistroLimitRules.Emission
+	t.Cleanup(func() { DistroLimitRules.Emission = prevSchedule })
+	DistroLimitRules.Emission.CycleAmount = math.NewIntWithDecimal(10_500_001, 18)
+	require.Panics(t, build)
+	func() {
+		defer func() {
+			r := recover()
+			require.NotNil(t, r)
+			err, ok := r.(error)
+			require.True(t, ok, "%v", r)
+			require.ErrorContains(t, err, "ScheduledEmission on 2027-01-01: expected 7186858316220000000000aTSC")
+		}()
+		build()
+	}()
 }
 
 // aTSCOf is a TSC amount with up to 18 decimal places in aTSC, exactly.

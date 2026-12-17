@@ -85,9 +85,9 @@ endif
 #   DISTRO_LOCAL_FIRST_DATE (YYYY-MM-DD, UTC): the distro first date
 #     (app.DistroLocalFirstDate). Unset, such a chain starts on its genesis
 #     day. For the v4.3 upgrade it is the upgrade day or a later day, or an
-#     earlier day with DISTRO_LOCAL_SNAPSHOT_HEIGHTS, and never before
-#     2026-07-04, when algorithm version 2 takes effect. The upgrade mints
-#     TSC's schedule through the day before it.
+#     earlier day with DISTRO_LOCAL_SNAPSHOT_HEIGHTS. It is also the day
+#     TSC's algorithm 2 takes effect on the chain. The upgrade mints TSC's
+#     schedule through the day before it.
 #   DISTRO_LOCAL_SNAPSHOT_HEIGHTS (comma-separated block heights): one
 #     snapshot height for each date from the first date through the day
 #     before the v4.3 upgrade day, in date order

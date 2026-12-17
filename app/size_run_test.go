@@ -652,7 +652,7 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 	step("owner", err)
 	step("module-account", chainApp.ensureDistroModuleAccount(cctx))
 	step("remainder-mint", chainApp.mintRemovedDistroRemainder(cctx, old, chainApp.distroFirstDay))
-	gs, err := chainApp.distroUpgradeGenesis(cctx, chainApp.BankKeeper.GetSupply(cctx, DistroRewardDenom).Amount, owner, distroUpgradeLocal{})
+	gs, err := chainApp.distroUpgradeGenesis(cctx, owner, distroUpgradeLocal{})
 	step("genesis", err)
 	step("ReplaceEarlierModule", chainApp.DistroKeeper.ReplaceEarlierModule(cctx, gs))
 	step("params-check", chainApp.checkDistroParamsStored(cctx, owner, nil))
@@ -787,7 +787,7 @@ func sizeCase(t *testing.T, shape string, scale float64) {
 		} else {
 			totals = []distrotypes.RewardTypeAmount{votetest.Total(DistroRewardStakingValidator, 300), votetest.Total(DistroRewardStakingDelegator, 700)}
 		}
-		voteFor[typ] = votetest.New("", typ, upgradeDate, 1, DistroAlgorithmVersion, snap.Height, "size", totals...)
+		voteFor[typ] = votetest.New("", typ, upgradeDate, 1, DistroAlgorithm, snap.Height, "size", totals...)
 	}
 	// Votes are committed in blocks of 1,000, so the cost of a vote is
 	// measured against the number already stored, not against one ever

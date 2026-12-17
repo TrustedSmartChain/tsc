@@ -124,7 +124,7 @@ func measureFullClaim(t *testing.T, rewardCount uint64, wantAunts int) (uint64, 
 		require.NoError(t, err)
 		voters = append(voters, sdk.AccAddress(bz).String())
 	}
-	vote := votetest.New("", DistroTypeNetwork, measureVoteDate, d.Round, DistroAlgorithmVersion, snap.Height, "claim measure",
+	vote := votetest.New("", DistroTypeNetwork, measureVoteDate, d.Round, DistroAlgorithm, snap.Height, "claim measure",
 		votetest.Total(DistroRewardNodeTrust, amount.Int64()*int64(n)))
 	vote.RewardsRoot = root.Bytes()
 	vote.Summary.RewardCount = rewardCount

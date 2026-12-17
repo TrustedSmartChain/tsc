@@ -186,7 +186,7 @@ from_scratch () {
 
   # staking. There is no inflation module (x/mint was removed in v4.2): new
   # TSC comes only from x/distro, as rewards claimed against distributions the
-  # nodes vote, capped at the fixed 21,000,000 TSC supply.
+  # nodes vote, never above the 21,000,000 TSC maximum supply.
   update_test_genesis `printf '.app_state["staking"]["params"]["bond_denom"]="%s"' $DENOM`
   update_test_genesis '.app_state["staking"]["params"]["min_commission_rate"]="0.050000000000000000"'
 
@@ -221,12 +221,12 @@ from_scratch () {
   update_test_genesis `printf '.app_state["license"]["params"]["owner"]="%s"' $KEY3_ADDR`
   update_test_genesis `printf '.app_state["network"]["params"]["owner"]="%s"' $KEY3_ADDR`
   # x/distro. Its genesis is tscd's default (app/distro_types.go): TSC's
-  # parameters, the 21,000,000 TSC cap and algorithm version 2, effective
-  # from 2026-07-04 on every chain (no version 1). A chain ID not in
-  # app/distro_first_dates.go (any local chain, including this script's
-  # default tsc_8878788-1; the table holds only tsc_87878-1 and
-  # tsc_8878788-4) starts its types on the day of its genesis time, which
-  # algorithm version 2 covers. The owner and the trusted voter group are set
+  # parameters and base_decimals 18, with no algorithm and no supply cap:
+  # algorithm 2 and the 21,000,000 TSC maximum supply are in tscd's code. A
+  # chain ID not in app/distro_first_dates.go (any local chain, including
+  # this script's default tsc_8878788-1; the table holds only tsc_87878-1
+  # and tsc_8878788-4) has algorithm 2 take effect, and its types start, on
+  # the day of its genesis time. The owner and the trusted voter group are set
   # here: the trusted group is enabled at 75% (with the validators at 51%,
   # the launch groups), and with no members no date could be approved. KEY3,
   # a throwaway local test key, is the one member. Real trusted addresses never go in this repository: on mainnet
@@ -281,7 +281,11 @@ from_scratch () {
   update_test_genesis `printf '.app_state["network"]["params"]["deauthorize_fee"]=[{"denom":"%s","amount":"10000000000000000"}]' $DENOM`
 
 
-  BASE_GENESIS_ALLOCATIONS="10000000000000000000000000$DENOM"
+  # 1,000,000 TSC each, 3,000,000 TSC in all: a distro claim fails if it
+  # would take the aTSC supply above the 21,000,000 TSC maximum
+  # (supply.max_supply, app/distro_types.go), so the genesis supply must
+  # leave room for the rewards this chain is meant to pay.
+  BASE_GENESIS_ALLOCATIONS="1000000000000000000000000$DENOM"
 
   # Allocate genesis accounts
   $BINARY genesis add-genesis-account $KEY $BASE_GENESIS_ALLOCATIONS --keyring-backend $KEYRING --home $HOME_DIR --append

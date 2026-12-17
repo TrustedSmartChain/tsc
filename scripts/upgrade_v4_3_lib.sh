@@ -328,11 +328,15 @@ verify_upgrade() {
   [ "$(echo "$RECEIVER_AFTER - $RECEIVER_BEFORE" | bc)" = "$REMAINDER" ] || die "the receiving address rose by $(echo "$RECEIVER_AFTER - $RECEIVER_BEFORE" | bc), expected $REMAINDER"
   ok "receiving address $RECEIVER rose by exactly the remainder, $REMAINDER"
 
+  # The emission settings hold base_decimals alone: nothing of the supply is
+  # stored. The maximum supply, 21,000,000 TSC, is coded config.
   ES=$(Q distro emission-settings)
-  [ "$(echo "$ES" | jq -r '.emission_settings.emitted_before')" = "$SUPPLY_AT_UPGRADE" ] || die "emitted_before is $(echo "$ES" | jq -r '.emission_settings.emitted_before'), expected $SUPPLY_AT_UPGRADE"
-  [ "$(echo "$ES" | jq -r '.emission_settings.supply_cap')" = "21000000${E18}" ] || die "supply_cap: $(echo "$ES" | jq -c .)"
-  [ "$(echo "$ES" | jq -r '.emission_settings.base_decimals')" = "18" ] || die "base_decimals: $(echo "$ES" | jq -c .)"
-  ok "emission settings: $(echo "$ES" | jq -c .emission_settings) (emitted_before = the supply after the remainder mint)"
+  echo "$ES" | jq -e '(.emission_settings | keys) == ["base_decimals"] and (.emission_settings.base_decimals | tostring) == "18"' > /dev/null \
+    || die "emission settings: $(echo "$ES" | jq -c .)"
+  ok "emission settings: $(echo "$ES" | jq -c .emission_settings)"
+  MAXS=$(Q distro config | jq -r '.config.supply.max_supply')
+  [ "$MAXS" = "21000000${E18}" ] || die "supply.max_supply is $MAXS, expected 21000000${E18}"
+  ok "supply.max_supply: $MAXS"
 
   TYPES=$(Q distro distribution-types)
   [ "$(echo "$TYPES" | jq -r '[.entries[].distribution_type.id] | sort | join(",")')" = "network,staking" ] || die "distribution types: $(echo "$TYPES" | jq -c '[.entries[].distribution_type.id]')"
@@ -373,38 +377,39 @@ verify_upgrade() {
     echo "$L" | jq -e '.allocation' > /dev/null || die "limits $typ $FIRST_DATE: $L"
     ok "limits $typ $FIRST_DATE: allocation $(echo "$L" | jq -r '.allocation')"
   done
-  AV=$(Q distro algorithm-versions | jq -c '.algorithm_versions')
-  # Only version 2, in effect from 2026-07-04 (day 20638), whatever the
-  # first date.
-  echo "$AV" | jq -e 'length == 1 and (.[0].version | tostring) == "2" and (.[0].effective_day | tostring) == "20638"' > /dev/null \
-    || die "algorithm versions: $AV"
-  ok "algorithm versions: $AV"
-  # Version 2's reward types, as the node's code defines them, with the
-  # version's fingerprint.
+  # TSC's algorithms are in the node's code: algorithm 2 alone, effective
+  # from the first date, with its limits supported, and no algorithm before
+  # the first date.
+  AV=$(Q distro algorithms | jq -c '[(.entries // [])[] | {n: (.algorithm.number | tostring), d: (.algorithm.effective_day | tostring), ok: (.limits_supported // false)}]')
+  [ "$AV" = "[{\"n\":\"2\",\"d\":\"$FIRST_DAY\",\"ok\":true}]" ] || die "algorithms: $AV, expected algorithm 2 from day $FIRST_DAY with its limits supported"
+  ok "algorithms (number, effective day, limits supported): $AV"
+  AA=$(Q distro active-algorithm "$FIRST_DATE" | jq -r '.entry.algorithm.number | tostring')
+  [ "$AA" = "2" ] || die "the algorithm of $FIRST_DATE is $AA, expected 2"
+  out=$(Q distro active-algorithm "$(day_to_date $(( FIRST_DAY - 1 )))" 2>&1) && die "an algorithm before the first date: $out"
+  ok "algorithm 2 on $FIRST_DATE, none on $(day_to_date $(( FIRST_DAY - 1 )))"
+  # Algorithm 2's reward types, as the node's code defines them.
   RT=$(Q distro reward-types 2 2>&1) || die "reward-types 2: $RT"
   RTIDS=$(echo "$RT" | jq -r '[.reward_types[].id] | sort | join(",")')
   [ "$RTIDS" = "network.node.nano,network.node.trust,staking.delegator,staking.extended.delegator,staking.validator" ] \
-    || die "algorithm version 2's reward types: $RTIDS"
-  ok "algorithm version 2's reward types: $RTIDS; fingerprint $(echo "$RT" | jq -r '.fingerprint')"
-  # The tree format version is in the node's code, not on the algorithm
-  # version: 1, supported, on 2026-07-04 and on the first date.
-  for d in 2026-07-04 "$FIRST_DATE"; do
-    TF=$(Q distro tree-format-version "$d" 2>&1) || die "tree-format-version $d: $TF"
-    echo "$TF" | jq -e '(.tree_format_version | tostring) == "1" and (.supported // false) == true' > /dev/null \
-      || die "tree format version of $d: $TF"
-  done
-  ok "tree format version 1, supported, on 2026-07-04 and $FIRST_DATE"
-  # In use by the distributions that are not closed: 1 and algorithm
-  # version 2, both supported, when there are any; none otherwise.
+    || die "algorithm 2's reward types: $RTIDS"
+  ok "algorithm 2's reward types: $RTIDS"
+  # The tree format version is in the node's code: 1, supported, on the
+  # first date.
+  TF=$(Q distro tree-format-version "$FIRST_DATE" 2>&1) || die "tree-format-version $FIRST_DATE: $TF"
+  echo "$TF" | jq -e '(.tree_format_version | tostring) == "1" and (.supported // false) == true' > /dev/null \
+    || die "tree format version of $FIRST_DATE: $TF"
+  ok "tree format version 1, supported, on $FIRST_DATE"
+  # In use by the distributions that are not closed: tree format 1 and
+  # algorithm 2, both supported, when there are any; none otherwise.
   TFU=$(Q distro tree-format-versions-in-use | jq -c '[(.versions // [])[] | "\(.tree_format_version)=\(.supported // false)"]')
-  AVU=$(Q distro algorithm-versions-in-use | jq -c '[(.versions // [])[] | "\(.algorithm_version)=\(.defined // false)"]')
+  AVU=$(Q distro algorithms-in-use | jq -c '[(.algorithms // [])[] | "\(.algorithm)=\(.defined // false)"]')
   if [ "$DISTS" = "[]" ]; then
-    [ "$TFU" = "[]" ] && [ "$AVU" = "[]" ] || die "versions in use with no distribution: tree formats $TFU, algorithm versions $AVU"
+    [ "$TFU" = "[]" ] && [ "$AVU" = "[]" ] || die "in use with no distribution: tree formats $TFU, algorithms $AVU"
   else
     [ "$TFU" = '["1=true"]' ] || die "tree format versions in use: $TFU"
-    [ "$AVU" = '["2=true"]' ] || die "algorithm versions in use: $AVU"
+    [ "$AVU" = '["2=true"]' ] || die "algorithms in use: $AVU"
   fi
-  ok "in use: tree format versions $TFU, algorithm versions $AVU"
+  ok "in use: tree format versions $TFU, algorithms $AVU"
 
   # The upgrade leaves the licenses as they are: every nano license keeps
   # its start date and status, the revoked one stays revoked, and no Nano

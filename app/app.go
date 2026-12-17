@@ -636,14 +636,16 @@ func NewChainApp(
 		app.NetworkKeeper,
 	)
 
-	// Create the distro Keeper: TSC's coded config, types, the reward types
-	// of each algorithm version, limit rules and tree format versions
-	// (distro_types.go, distro_limits.go), its types starting on this chain's
-	// first date (distro_first_dates.go). It reads x/network for voting
-	// agents, x/license for the license group's active counts and x/staking for
-	// validator power and stake; slashed challenge bonds may go to the
-	// community pool. NewKeeper refuses invalid config, types, algorithm
-	// versions or tree formats, and the limit rules are validated here.
+	// Create the distro Keeper: TSC's coded config, its algorithms with their
+	// distribution and reward types, limit rules and tree format versions
+	// (distro_types.go, distro_limits.go), its algorithm in effect from this
+	// chain's first date (distro_first_dates.go). It reads x/network for
+	// voting agents, x/license for the license group's active counts and
+	// x/staking for validator power and stake; slashed challenge bonds may go
+	// to the community pool. NewKeeper refuses invalid config, algorithms,
+	// claim check reasons or tree formats; the limit rules are validated
+	// here, and the schedule and maximum supply checked against the values
+	// fixed in code (checkDistroSchedule, D-19).
 	// The error is not lost: a contradicting --chain-id is refused by
 	// mustResolveEVMChainID above, and with no genesis file and no flag (the
 	// throwaway app the CLI builds) there is no chain ID to have.
@@ -657,15 +659,24 @@ func NewChainApp(
 		logger.Warn("the distro first date of this network is not set in this build; the v4.3 upgrade will refuse to run",
 			"network", n.name, "chain_id", distroChainID)
 	}
-	if err := DistroLimitRules.Validate(); err != nil {
+	distroLimitRules := distroLimits()
+	if err := distroLimitRules.Validate(); err != nil {
 		panic(fmt.Sprintf("invalid distro limit rules: %s", err))
 	}
 	// The supply check differs by network (DistroConfigFor): on for
 	// mainnet, off elsewhere unless a chain outside the network table turns
 	// it on at build time. The v4.3 upgrade checks the app was built with
-	// the block's chain's (checkDistroSupplyConfig).
+	// the block's chain's (checkDistroSupplyConfig). The maximum supply is
+	// the same on every chain.
 	distroCfg, err := distroConfig(distroChainID)
 	if err != nil {
+		panic(err)
+	}
+	// The node refuses to start unless the schedule gives the fixed amounts
+	// on four dates and the maximum supply is exactly 21,000,000 TSC (TSC
+	// design decision D-19). It depends only on code, so every node and
+	// every chain gets the same answer, before any block runs.
+	if err := checkDistroSchedule(distroLimitRules, distroCfg); err != nil {
 		panic(err)
 	}
 	// TSC's Nano reward releases (x/nanorewards) live in the distro store,
@@ -682,15 +693,17 @@ func NewChainApp(
 		logger,
 		authAddr,
 		distroCfg,
-		distroTypes(app.distroFirstDay),
-		distroAlgorithmVersions(),
-		DistroLimitRules,
+		// Algorithm 2, effective from the chain's first date (D-9).
+		distroAlgorithms(app.distroFirstDay),
+		distroLimitRules,
 		// Each date's SDK Tree Format version (the module's D-173): version
 		// 1 for every date.
 		DistroTreeFormats,
 		// TSC's claim check: a held Nano reward is refused until its start
 		// date is 90 days past and released (D-17, the TSC design's
-		// Technical reference, section 8.4).
+		// Technical reference, section 8.4), with the reasons
+		// tsc.claim.too_early and tsc.claim.not_released, which it lists
+		// so a claim can skip them.
 		app.NanoRewardsKeeper,
 		// TSC's own action, unscoped: tsc.rewards.nano.release (D-18).
 		DistroNetworkActions(),

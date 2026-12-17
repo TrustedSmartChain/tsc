@@ -37,7 +37,7 @@ func TestParseDistroLocalSupply(t *testing.T) {
 		"check=true,base=0":      {Check: true, Base: math.ZeroInt()},
 		"base=0,check=true":      {Check: true, Base: math.ZeroInt()},
 		"check=true,base=123456": {Check: true, Base: math.NewInt(123456)},
-		"check=true,base=21000000000000000000000000": {Check: true, Base: DistroSupplyCap},
+		"check=true,base=21000000000000000000000000": {Check: true, Base: math.NewIntWithDecimal(21_000_000, 18)},
 	} {
 		got, err := parseDistroLocalSupply(in)
 		require.NoError(t, err, in)
@@ -277,7 +277,7 @@ func TestV4_3BackfillsDatesBeforeTheUpgradeDay(t *testing.T) {
 	require.Len(t, events, 1)
 	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
 	require.NoError(t, err)
-	require.Equal(t, limit, es.EmittedBefore)
+	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es, "nothing of the supply is stored")
 
 	// The params: DistroParams with the 1-hour voting period.
 	params, err := chainApp.DistroKeeper.GetParams(ctx)

@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"cosmossdk.io/collections"
-	"cosmossdk.io/math"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -81,10 +80,9 @@ const (
 //     months_in_halving_period other than 48 (DistroCycleYears) or a denom
 //     other than DistroRewardDenom;
 //  2. checks the chain's distro first date (checkDistroFirstDay): for a
-//     network in distroNetworks, set and the upgrade day or later. On every
-//     chain it must be on or after 2026-07-04, the day algorithm version 2
-//     takes effect, the only version the genesis registers
-//     (checkDistroFirstDayCovered). A chain not in the table may have a
+//     network in distroNetworks, set and the upgrade day or later. It is
+//     the day TSC's algorithm 2 takes effect in code (DistroAlgorithms), so
+//     both types start on it. A chain not in the table may have a
 //     first date before the upgrade day; it
 //     then needs one snapshot height for each date from the first date
 //     through the day before the upgrade day, from the build-time
@@ -110,9 +108,7 @@ const (
 //     if positive, to the removed module's receiving address. It refuses to
 //     mint where that total is above what the removed module's own schedule
 //     allowed through the same day;
-//  7. reads the total supply of aTSC, after that mint, which becomes the
-//     module's emitted_before;
-//  8. replaces the removed module with the new one (ReplaceEarlierModule):
+//  7. replaces the removed module with the new one (ReplaceEarlierModule):
 //     every key of the distro store is deleted and the module's genesis runs
 //     with distroUpgradeGenesis, which TSC's types and limit rules must
 //     accept, or the upgrade fails. The genesis carries the snapshots of
@@ -123,12 +119,13 @@ const (
 //     DistroChallengeBondTSC; slashed bonds to the community pool; the
 //     voting agent limits), with step 2's timing
 //     overrides on a chain not in the table, and the network's owner. The
-//     only algorithm version is version 2, in effect from 2026-07-04
-//     (DistroGenesis), whose reward types TSC's code defines
-//     (DistroAlgorithmVersions); version 1 is not registered. Each date's
-//     tree format version, 1, is in code (DistroTreeFormats). The voter
-//     groups, their thresholds, the license weights and the per-holder cap
-//     are not params but TSC's coded config (DistroVoterGroups).
+//     genesis holds no algorithm and no supply cap: algorithm 2, effective
+//     from the first date, with its distribution and reward types, is in
+//     TSC's code (DistroAlgorithms), and so is the maximum supply,
+//     21,000,000 TSC (DistroMaxSupply). Each date's tree format version, 1,
+//     is in code (DistroTreeFormats). The voter groups, their thresholds,
+//     the license weights and the per-holder cap are not params but TSC's
+//     coded config (DistroVoterGroups).
 //     No access grant and no trusted member is set, on any chain: grants are
 //     given by message after the upgrade, the release action
 //     tsc.rewards.nano.release among them, and the trusted members are added
@@ -140,11 +137,11 @@ const (
 //     overrides included, with the bond set (checkDistroParamsStored), and
 //     refuses unless the
 //     stored trusted members are none (checkDistroTrustedMembersStored);
-//  9. sets the distro entry of the version map to the version the app's
+//  8. sets the distro entry of the version map to the version the app's
 //     distro module reports, 3 (distroConsensusVersionOffset; the removed
 //     module was at 2, so the stored version goes up), so RunMigrations
 //     runs nothing for the module;
-//  10. runs the module migrations: x/network 2 -> 3 rewrites its settings
+//  9. runs the module migrations: x/network 2 -> 3 rewrites its settings
 //     without max_gasless_gas, max_gasless_msgs and max_gasless_tx_bytes
 //     (fields 8 to 10), the limits on a zero-fee tx now being the
 //     fee-exemption gate's code (feeexempt.go: mainnet's 700,000 gas and
@@ -154,7 +151,7 @@ const (
 //     so nothing of it is migrated and no license is changed. The new
 //     nanorewards module, which is not in the version map, is initialised
 //     with its default genesis, no Nano reward release: its collection is in
-//     the distro store (prefix 128), which step 8 has already cleared, so
+//     the distro store (prefix 128), which step 7 has already cleared, so
 //     nothing can be stored there before it; the handler then refuses the
 //     upgrade unless no release is stored (checkNanoRewardReleasesStored).
 //
@@ -193,9 +190,6 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	if err := checkDistroFirstDay(ctx.ChainID(), app.distroFirstDay, ctx.BlockTime()); err != nil {
 		return nil, err
 	}
-	if err := checkDistroFirstDayCovered(app.distroFirstDay); err != nil {
-		return nil, err
-	}
 	local, err := distroUpgradeLocalValues(ctx.ChainID(), app.distroFirstDay, ctx.BlockTime(), ctx.BlockHeight())
 	if err != nil {
 		return nil, err
@@ -218,9 +212,8 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	if err := app.mintRemovedDistroRemainder(ctx, old, app.distroFirstDay); err != nil {
 		return nil, err
 	}
-	emittedBefore := app.BankKeeper.GetSupply(ctx, DistroRewardDenom).Amount
 
-	gs, err := app.distroUpgradeGenesis(ctx, emittedBefore, owner, local)
+	gs, err := app.distroUpgradeGenesis(ctx, owner, local)
 	if err != nil {
 		return nil, err
 	}
@@ -236,10 +229,10 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	distroVersion := app.ModuleManager.GetVersionMap()[distrotypes.ModuleName]
 	supplyCfg := app.DistroKeeper.GetConfig().Supply
 	ctx.Logger().Info("Replaced the distro module",
-		"first_date", distrotypes.DateFromDay(app.distroFirstDay), "emitted_before", emittedBefore.String(), "owner", owner,
+		"first_date", distrotypes.DateFromDay(app.distroFirstDay), "owner", owner,
 		"previous_version", fromVM[distrotypes.ModuleName], "version", distroVersion,
-		"algorithm_version", DistroAlgorithmVersion, "algorithm_effective_date", DistroAlgorithmVersionEffectiveDate,
-		"supply_check", supplyCfg.Check, "supply_base", supplyCfg.Base.String())
+		"algorithm", DistroAlgorithm,
+		"supply_check", supplyCfg.Check, "supply_base", supplyCfg.Base.String(), "max_supply", supplyCfg.MaxSupply.String())
 	if len(local.snapshots) > 0 {
 		ctx.Logger().Info("Recorded the snapshots of the distro dates before the upgrade day; this block opens them for voting",
 			"from", distrotypes.DateFromDay(local.snapshots[0].Day), "through", distrotypes.DateFromDay(local.snapshots[len(local.snapshots)-1].Day),
@@ -367,7 +360,7 @@ const EventTypeV4_3RemainderMint = "v4_3_distro_remainder_mint"
 // remainder is refused while the schedule's total is above it. On mainnet's
 // params it is never above: each day's amount is truncated to 8 decimal
 // places, so the total runs a little below the old pro-rata figure. The old
-// supply cap needs no check of its own: neither total exceeds it.
+// maximum supply needs no check of its own: neither total exceeds it.
 //
 // A remainder of zero or less mints nothing and logs the excess (a chain
 // already minted to, or past, the total: testnet is past it, and so is a
@@ -423,23 +416,6 @@ func (app *ChainApp) mintRemovedDistroRemainder(ctx sdk.Context, old legacydistr
 		"amount", coins.String(), "receiving_address", old.ReceivingAddress, "through_date", through,
 		"schedule_total", limit.String(), "supply_before", supply.String(),
 		"removed_module_limit", oldLimit.String(), "below_removed_module_limit_by", oldLimit.Sub(limit).String())
-	return nil
-}
-
-// checkDistroFirstDayCovered refuses a first date before 2026-07-04
-// (DistroAlgorithmVersionEffectiveDay): the genesis registers algorithm
-// version 2 alone, in effect from that day, so a type starting earlier would
-// have dates no version covers, which the module refuses at genesis. The
-// check runs before the handler changes any state, and says which value to
-// change. Mainnet's first date (2027-01-01) passes; a chain outside the
-// network table whose first date (DistroLocalFirstDate, else its genesis
-// day) is earlier, for example a chain begun on v4.2 before 2026-07-04
-// without DistroLocalFirstDate, is refused.
-func checkDistroFirstDayCovered(firstDay uint32) error {
-	if firstDay < DistroAlgorithmVersionEffectiveDay {
-		return fmt.Errorf("the distro first date is %s, before %s, the day algorithm version %d takes effect, the only version the v4.3 genesis registers: a first date must be on or after %s (for a chain not in distroNetworks, set DistroLocalFirstDate, DISTRO_LOCAL_FIRST_DATE)",
-			distrotypes.DateFromDay(firstDay), DistroAlgorithmVersionEffectiveDate, DistroAlgorithmVersion, DistroAlgorithmVersionEffectiveDate)
-	}
 	return nil
 }
 
@@ -515,7 +491,7 @@ func (app *ChainApp) ensureDistroModuleAccount(ctx sdk.Context) error {
 }
 
 // distroUpgradeGenesis is the genesis the v4.3 upgrade starts the distro
-// module from: DistroGenesis for the chain's first date with emittedBefore,
+// module from: DistroGenesis, with no algorithm and no supply fields, with
 // owner (distroOwner) as the module owner, local's timing overrides and
 // snapshots (none on a network in distroNetworks), no trusted member and no
 // access grant. The upgrade grants no distro action: the owner gives grants by
@@ -524,8 +500,8 @@ func (app *ChainApp) ensureDistroModuleAccount(ctx sdk.Context) error {
 // addresses are deliberately kept out of this repository (the owner's
 // decision, 2026-12-09). The params, the voter groups and the challenge
 // bond among them, are DistroParams.
-func (app *ChainApp) distroUpgradeGenesis(_ sdk.Context, emittedBefore math.Int, owner string, local distroUpgradeLocal) (*distrotypes.GenesisState, error) {
-	gs := DistroGenesis(emittedBefore)
+func (app *ChainApp) distroUpgradeGenesis(_ sdk.Context, owner string, local distroUpgradeLocal) (*distrotypes.GenesisState, error) {
+	gs := DistroGenesis()
 	gs.Params.Owner = owner
 	local.params.apply(&gs.Params)
 	gs.Snapshots = local.snapshots

@@ -5337,34 +5337,183 @@ paths:
                       format: byte
       tags:
         - Query
-  /nodelabs/distro/active_algorithm_version/{day}:
+  /nodelabs/distro/active_algorithm/{day}:
     get:
-      summary: ActiveAlgorithmVersion queries the version active for a day (D-82).
-      operationId: ActiveAlgorithmVersion
+      summary: |-
+        ActiveAlgorithm queries the algorithm the running code gives a date:
+        the one with the latest effective date on or before it. It fails with
+        ErrAlgorithmNotFound for a date before the first algorithm.
+      operationId: ActiveAlgorithm
       responses:
         '200':
           description: A successful response.
           schema:
             type: object
             properties:
-              algorithm_version:
-                description: algorithm_version is the active version's record.
+              entry:
+                description: >-
+                  entry is the algorithm, with whether the limit rules support
+                  it.
                 type: object
                 properties:
-                  version:
-                    type: integer
-                    format: int64
-                    description: version is greater than every earlier version.
-                  effective_day:
-                    type: integer
-                    format: int64
+                  algorithm:
                     description: >-
-                      effective_day is the first Unix day the version applies
-                      to.
-            description: >-
-              QueryActiveAlgorithmVersionResponse is the response type for
+                      algorithm is the algorithm: its number, its effective
+                      date, and its
 
-              Query/ActiveAlgorithmVersion: the version active for the day. Its
+                      distribution types with their reward types and attribute
+                      fields, in id
+
+                      order.
+                    type: object
+                    properties:
+                      number:
+                        type: integer
+                        format: int64
+                        description: >-
+                          number is at least 1. Numbers and effective dates both
+                          strictly
+
+                          increase.
+                      effective_day:
+                        type: integer
+                        format: int64
+                        description: >-
+                          effective_day is the first Unix day the algorithm
+                          applies to.
+                      distribution_types:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: >-
+                                id matches [a-z0-9_]{1,32}, for example
+                                "network".
+                            reward_types:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  id:
+                                    type: string
+                                    description: >-
+                                      id starts with its distribution type's id
+                                      and a dot, and matches
+
+                                      [a-z0-9._]{1,64}, for example
+                                      "network.node.lite". It is at most 32
+
+                                      bytes unless the network's config allows
+                                      longer ones
+
+                                      (limits.allow_long_reward_type_ids).
+                                  attribute_fields:
+                                    type: array
+                                    items:
+                                      type: object
+                                      properties:
+                                        name:
+                                          type: string
+                                          description: name is unique within the reward type.
+                                        kind:
+                                          description: kind is the field's kind.
+                                          type: string
+                                          enum:
+                                            - ATTRIBUTE_KIND_UNSPECIFIED
+                                            - ATTRIBUTE_KIND_DATE
+                                            - ATTRIBUTE_KIND_UINT
+                                            - ATTRIBUTE_KIND_ADDRESS
+                                            - ATTRIBUTE_KIND_BYTES32
+                                          default: ATTRIBUTE_KIND_UNSPECIFIED
+                                        optional:
+                                          type: boolean
+                                          description: >-
+                                            optional is whether a reward may have no
+                                            value for the field (D-185).
+
+                                            False unless set. No value is not zero:
+                                            it hashes as 32 zero bytes
+
+                                            (Tree format 4.1).
+                                      description: >-
+                                        AttributeField is one attribute field of
+                                        a reward type.
+                                    description: >-
+                                      attribute_fields are the ordered attribute
+                                      fields of its leaves.
+                                description: >-
+                                  AlgorithmRewardType is a reward type as one
+                                  algorithm lists it in a
+
+                                  network's code, within its distribution type
+                                  (D-4, D-192). Its id is the
+
+                                  same in every algorithm that lists it; a later
+                                  algorithm may give it other
+
+                                  attribute fields, or other optional ones. It
+                                  applies on the dates whose
+
+                                  algorithm lists it, and has no dates of its
+                                  own.
+                              description: >-
+                                reward_types are its reward types under the
+                                algorithm: at least one.
+                          description: >-
+                            AlgorithmDistributionType is one distribution type
+                            as an algorithm lists
+
+                            it: the type has a distribution on the algorithm's
+                            dates, with these
+
+                            reward types (D-192).
+                        description: >-
+                          distribution_types are the types that have a
+                          distribution on its dates.
+                  limits_supported:
+                    type: boolean
+                    description: >-
+                      limits_supported is whether the network's limit rules give
+                      limits for
+
+                      the algorithm. They are read, as a vote reads them, for
+                      each
+
+                      distribution type it lists, on the algorithm's effective
+                      date.
+                  limits_reason:
+                    type: string
+                    description: >-
+                      limits_reason is empty when limits_supported is true, and
+                      otherwise
+
+                      why the first type that failed could not be read:
+
+                      unsupported_algorithm, error or panic (D-150).
+                  limits_detail:
+                    type: string
+                    description: >-
+                      limits_detail is the algorithm number for
+                      unsupported_algorithm, the
+
+                      error's message for error, and empty for panic.
+                  limits_distribution_type:
+                    type: string
+                    description: >-
+                      limits_distribution_type and limits_day are the type and
+                      date whose
+
+                      read failed, when limits_supported is false.
+                  limits_day:
+                    type: string
+                    description: limits_day is a YYYY-MM-DD date.
+            description: >-
+              QueryActiveAlgorithmResponse is the response type for
+
+              Query/ActiveAlgorithm: the algorithm the running code gives the
+              date. Its
 
               precision is in the network's code, not on chain (D-170), and so
               is the
@@ -5400,78 +5549,187 @@ paths:
           type: string
       tags:
         - Query
-  /nodelabs/distro/algorithm_versions:
+  /nodelabs/distro/algorithms:
     get:
-      summary: AlgorithmVersions queries every algorithm version.
-      operationId: AlgorithmVersions
+      summary: |-
+        Algorithms queries every algorithm in the running code, in number
+        order, and whether its limit rules support each.
+      operationId: Algorithms
       responses:
         '200':
           description: A successful response.
           schema:
             type: object
             properties:
-              algorithm_versions:
+              entries:
                 type: array
                 items:
                   type: object
                   properties:
-                    version:
-                      type: integer
-                      format: int64
-                      description: version is greater than every earlier version.
-                    effective_day:
-                      type: integer
-                      format: int64
+                    algorithm:
                       description: >-
-                        effective_day is the first Unix day the version applies
-                        to.
+                        algorithm is the algorithm: its number, its effective
+                        date, and its
+
+                        distribution types with their reward types and attribute
+                        fields, in id
+
+                        order.
+                      type: object
+                      properties:
+                        number:
+                          type: integer
+                          format: int64
+                          description: >-
+                            number is at least 1. Numbers and effective dates
+                            both strictly
+
+                            increase.
+                        effective_day:
+                          type: integer
+                          format: int64
+                          description: >-
+                            effective_day is the first Unix day the algorithm
+                            applies to.
+                        distribution_types:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: string
+                                description: >-
+                                  id matches [a-z0-9_]{1,32}, for example
+                                  "network".
+                              reward_types:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    id:
+                                      type: string
+                                      description: >-
+                                        id starts with its distribution type's
+                                        id and a dot, and matches
+
+                                        [a-z0-9._]{1,64}, for example
+                                        "network.node.lite". It is at most 32
+
+                                        bytes unless the network's config allows
+                                        longer ones
+
+                                        (limits.allow_long_reward_type_ids).
+                                    attribute_fields:
+                                      type: array
+                                      items:
+                                        type: object
+                                        properties:
+                                          name:
+                                            type: string
+                                            description: name is unique within the reward type.
+                                          kind:
+                                            description: kind is the field's kind.
+                                            type: string
+                                            enum:
+                                              - ATTRIBUTE_KIND_UNSPECIFIED
+                                              - ATTRIBUTE_KIND_DATE
+                                              - ATTRIBUTE_KIND_UINT
+                                              - ATTRIBUTE_KIND_ADDRESS
+                                              - ATTRIBUTE_KIND_BYTES32
+                                            default: ATTRIBUTE_KIND_UNSPECIFIED
+                                          optional:
+                                            type: boolean
+                                            description: >-
+                                              optional is whether a reward may have no
+                                              value for the field (D-185).
+
+                                              False unless set. No value is not zero:
+                                              it hashes as 32 zero bytes
+
+                                              (Tree format 4.1).
+                                        description: >-
+                                          AttributeField is one attribute field of
+                                          a reward type.
+                                      description: >-
+                                        attribute_fields are the ordered
+                                        attribute fields of its leaves.
+                                  description: >-
+                                    AlgorithmRewardType is a reward type as one
+                                    algorithm lists it in a
+
+                                    network's code, within its distribution type
+                                    (D-4, D-192). Its id is the
+
+                                    same in every algorithm that lists it; a
+                                    later algorithm may give it other
+
+                                    attribute fields, or other optional ones. It
+                                    applies on the dates whose
+
+                                    algorithm lists it, and has no dates of its
+                                    own.
+                                description: >-
+                                  reward_types are its reward types under the
+                                  algorithm: at least one.
+                            description: >-
+                              AlgorithmDistributionType is one distribution type
+                              as an algorithm lists
+
+                              it: the type has a distribution on the algorithm's
+                              dates, with these
+
+                              reward types (D-192).
+                          description: >-
+                            distribution_types are the types that have a
+                            distribution on its dates.
+                    limits_supported:
+                      type: boolean
+                      description: >-
+                        limits_supported is whether the network's limit rules
+                        give limits for
+
+                        the algorithm. They are read, as a vote reads them, for
+                        each
+
+                        distribution type it lists, on the algorithm's effective
+                        date.
+                    limits_reason:
+                      type: string
+                      description: >-
+                        limits_reason is empty when limits_supported is true,
+                        and otherwise
+
+                        why the first type that failed could not be read:
+
+                        unsupported_algorithm, error or panic (D-150).
+                    limits_detail:
+                      type: string
+                      description: >-
+                        limits_detail is the algorithm number for
+                        unsupported_algorithm, the
+
+                        error's message for error, and empty for panic.
+                    limits_distribution_type:
+                      type: string
+                      description: >-
+                        limits_distribution_type and limits_day are the type and
+                        date whose
+
+                        read failed, when limits_supported is false.
+                    limits_day:
+                      type: string
+                      description: limits_day is a YYYY-MM-DD date.
                   description: >-
-                    AlgorithmVersion is a registered algorithm version (D-82,
-                    D-83, D-170,
+                    AlgorithmEntry is one algorithm from the running code, with
+                    whether the
 
-                    D-173): a number and an effective date. It names no tree
-                    format: each
+                    network's limit rules support it (D-150, D-192).
+                description: >-
+                  entries are the algorithms in the running code, in number
+                  order. The
 
-                    network's code sets which SDK Tree Format version a date
-                    uses.
-
-                    Key version. Version N applies to the dates from its
-                    effective_day until
-
-                    the next version's. It has no status. It can be updated or
-                    removed only
-
-                    before it takes effect: while its effective_day is on or
-                    after the date of
-
-                    the block. What the version changes, and why, is in the
-                    governance
-
-                    proposal that registers it; who registered it and when is in
-                    its event.
-                description: algorithm_versions are the records, in version order.
-              pagination:
-                description: pagination is the page response.
-                type: object
-                properties:
-                  next_key:
-                    type: string
-                    format: byte
-                    description: |-
-                      next_key is the key to be passed to PageRequest.key to
-                      query the next page most efficiently. It will be empty if
-                      there are no more results.
-                  total:
-                    type: string
-                    format: uint64
-                    title: >-
-                      total is total number of results available if
-                      PageRequest.count_total
-
-                      was set, its value is undefined otherwise
-            description: >-
-              QueryAlgorithmVersionsResponse is the response type for
-              Query/AlgorithmVersions.
+                  list is fixed in code and bounded, so it is not paginated.
+            description: QueryAlgorithmsResponse is the response type for Query/Algorithms.
         default:
           description: An unexpected error response.
           schema:
@@ -5494,111 +5752,183 @@ paths:
                     value:
                       type: string
                       format: byte
-      parameters:
-        - name: pagination.key
-          description: |-
-            key is a value returned in PageResponse.next_key to begin
-            querying the next page most efficiently. Only one of offset or key
-            should be set.
-          in: query
-          required: false
-          type: string
-          format: byte
-        - name: pagination.offset
-          description: >-
-            offset is a numeric offset that can be used when key is unavailable.
-
-            It is less efficient than using key. Only one of offset or key
-            should
-
-            be set.
-          in: query
-          required: false
-          type: string
-          format: uint64
-        - name: pagination.limit
-          description: >-
-            limit is the total number of results to be returned in the result
-            page.
-
-            If left empty it will default to a value to be set by each app.
-          in: query
-          required: false
-          type: string
-          format: uint64
-        - name: pagination.count_total
-          description: >-
-            count_total is set to true  to indicate that the result set should
-            include
-
-            a count of the total number of items available for pagination in
-            UIs.
-
-            count_total is only respected when offset is used. It is ignored
-            when key
-
-            is set.
-          in: query
-          required: false
-          type: boolean
-        - name: pagination.reverse
-          description: >-
-            reverse is set to true if results are to be returned in the
-            descending order.
-          in: query
-          required: false
-          type: boolean
       tags:
         - Query
-  /nodelabs/distro/algorithm_versions/{version}:
+  /nodelabs/distro/algorithms/{number}:
     get:
-      summary: AlgorithmVersion queries one algorithm version.
-      operationId: AlgorithmVersion
+      summary: |-
+        Algorithm queries one algorithm in the running code (D-192), and
+        whether its limit rules support it (D-150). It fails with
+        ErrAlgorithmNotFound for a number the code does not define.
+      operationId: Algorithm
       responses:
         '200':
           description: A successful response.
           schema:
             type: object
             properties:
-              algorithm_version:
+              entry:
                 type: object
                 properties:
-                  version:
-                    type: integer
-                    format: int64
-                    description: version is greater than every earlier version.
-                  effective_day:
-                    type: integer
-                    format: int64
+                  algorithm:
                     description: >-
-                      effective_day is the first Unix day the version applies
-                      to.
+                      algorithm is the algorithm: its number, its effective
+                      date, and its
+
+                      distribution types with their reward types and attribute
+                      fields, in id
+
+                      order.
+                    type: object
+                    properties:
+                      number:
+                        type: integer
+                        format: int64
+                        description: >-
+                          number is at least 1. Numbers and effective dates both
+                          strictly
+
+                          increase.
+                      effective_day:
+                        type: integer
+                        format: int64
+                        description: >-
+                          effective_day is the first Unix day the algorithm
+                          applies to.
+                      distribution_types:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: >-
+                                id matches [a-z0-9_]{1,32}, for example
+                                "network".
+                            reward_types:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  id:
+                                    type: string
+                                    description: >-
+                                      id starts with its distribution type's id
+                                      and a dot, and matches
+
+                                      [a-z0-9._]{1,64}, for example
+                                      "network.node.lite". It is at most 32
+
+                                      bytes unless the network's config allows
+                                      longer ones
+
+                                      (limits.allow_long_reward_type_ids).
+                                  attribute_fields:
+                                    type: array
+                                    items:
+                                      type: object
+                                      properties:
+                                        name:
+                                          type: string
+                                          description: name is unique within the reward type.
+                                        kind:
+                                          description: kind is the field's kind.
+                                          type: string
+                                          enum:
+                                            - ATTRIBUTE_KIND_UNSPECIFIED
+                                            - ATTRIBUTE_KIND_DATE
+                                            - ATTRIBUTE_KIND_UINT
+                                            - ATTRIBUTE_KIND_ADDRESS
+                                            - ATTRIBUTE_KIND_BYTES32
+                                          default: ATTRIBUTE_KIND_UNSPECIFIED
+                                        optional:
+                                          type: boolean
+                                          description: >-
+                                            optional is whether a reward may have no
+                                            value for the field (D-185).
+
+                                            False unless set. No value is not zero:
+                                            it hashes as 32 zero bytes
+
+                                            (Tree format 4.1).
+                                      description: >-
+                                        AttributeField is one attribute field of
+                                        a reward type.
+                                    description: >-
+                                      attribute_fields are the ordered attribute
+                                      fields of its leaves.
+                                description: >-
+                                  AlgorithmRewardType is a reward type as one
+                                  algorithm lists it in a
+
+                                  network's code, within its distribution type
+                                  (D-4, D-192). Its id is the
+
+                                  same in every algorithm that lists it; a later
+                                  algorithm may give it other
+
+                                  attribute fields, or other optional ones. It
+                                  applies on the dates whose
+
+                                  algorithm lists it, and has no dates of its
+                                  own.
+                              description: >-
+                                reward_types are its reward types under the
+                                algorithm: at least one.
+                          description: >-
+                            AlgorithmDistributionType is one distribution type
+                            as an algorithm lists
+
+                            it: the type has a distribution on the algorithm's
+                            dates, with these
+
+                            reward types (D-192).
+                        description: >-
+                          distribution_types are the types that have a
+                          distribution on its dates.
+                  limits_supported:
+                    type: boolean
+                    description: >-
+                      limits_supported is whether the network's limit rules give
+                      limits for
+
+                      the algorithm. They are read, as a vote reads them, for
+                      each
+
+                      distribution type it lists, on the algorithm's effective
+                      date.
+                  limits_reason:
+                    type: string
+                    description: >-
+                      limits_reason is empty when limits_supported is true, and
+                      otherwise
+
+                      why the first type that failed could not be read:
+
+                      unsupported_algorithm, error or panic (D-150).
+                  limits_detail:
+                    type: string
+                    description: >-
+                      limits_detail is the algorithm number for
+                      unsupported_algorithm, the
+
+                      error's message for error, and empty for panic.
+                  limits_distribution_type:
+                    type: string
+                    description: >-
+                      limits_distribution_type and limits_day are the type and
+                      date whose
+
+                      read failed, when limits_supported is false.
+                  limits_day:
+                    type: string
+                    description: limits_day is a YYYY-MM-DD date.
                 description: >-
-                  AlgorithmVersion is a registered algorithm version (D-82,
-                  D-83, D-170,
+                  AlgorithmEntry is one algorithm from the running code, with
+                  whether the
 
-                  D-173): a number and an effective date. It names no tree
-                  format: each
-
-                  network's code sets which SDK Tree Format version a date uses.
-
-                  Key version. Version N applies to the dates from its
-                  effective_day until
-
-                  the next version's. It has no status. It can be updated or
-                  removed only
-
-                  before it takes effect: while its effective_day is on or after
-                  the date of
-
-                  the block. What the version changes, and why, is in the
-                  governance
-
-                  proposal that registers it; who registered it and when is in
-                  its event.
-            description: >-
-              QueryAlgorithmVersionResponse is the response type for
-              Query/AlgorithmVersion.
+                  network's limit rules support it (D-150, D-192).
+            description: QueryAlgorithmResponse is the response type for Query/Algorithm.
         default:
           description: An unexpected error response.
           schema:
@@ -5622,64 +5952,68 @@ paths:
                       type: string
                       format: byte
       parameters:
-        - name: version
-          description: version is the version number.
+        - name: number
+          description: number is the algorithm's number.
           in: path
           required: true
           type: integer
           format: int64
       tags:
         - Query
-  /nodelabs/distro/algorithm_versions_in_use:
+  /nodelabs/distro/algorithms_in_use:
     get:
       summary: |-
-        AlgorithmVersionsInUse queries the algorithm versions used by
-        distributions that are not closed, and whether the running code defines
-        each, so a release can be checked before it drops one (FB-6).
-      operationId: AlgorithmVersionsInUse
+        AlgorithmsInUse queries the algorithms used by distributions that are
+        not closed, and whether the running code still defines each, so a
+        release can be checked before it drops one (D-192).
+      operationId: AlgorithmsInUse
       responses:
         '200':
           description: A successful response.
           schema:
             type: object
             properties:
-              versions:
+              algorithms:
                 type: array
                 items:
                   type: object
                   properties:
-                    algorithm_version:
+                    algorithm:
                       type: integer
                       format: int64
-                      description: algorithm_version is the version number.
+                      description: algorithm is the algorithm's number.
                     defined:
                       type: boolean
                       description: >-
-                        defined is whether the running code defines the
-                        version's reward types.
+                        defined is whether the running code still defines it. A
+                        node does not
 
-                        While it is false, votes and claims under it fail with
+                        start while an approved, or a finalized and not closed,
+                        distribution
 
-                        ErrUnsupportedAlgorithmVersion (FB-6).
+                        names one it does not define, or one other than the
+                        code's for its
+
+                        date (D-194).
                   description: >-
-                    AlgorithmVersionInUse is one algorithm version used by
-                    distributions that
+                    AlgorithmInUse is one algorithm used by distributions that
+                    are not
 
-                    are not closed.
+                    closed.
                 description: >-
-                  versions are the versions in use, each once, in ascending
+                  algorithms are the algorithms in use, each once, in ascending
                   order. A
 
                   distribution that is not closed counts under the algorithm
-                  version
+                  named in its
 
-                  stored with its approved summary, or, while it has none, under
+                  approved summary, or, while it has none, under the algorithm
                   the
 
-                  version active for its date, if one is.
+                  running code gives its date, if one does.
             description: |-
-              QueryAlgorithmVersionsInUseResponse is the response type for
-              Query/AlgorithmVersionsInUse.
+              QueryAlgorithmsInUseResponse is the response type for
+              Query/AlgorithmsInUse.
         default:
           description: An unexpected error response.
           schema:
@@ -6406,6 +6740,40 @@ paths:
                         description: >-
                           max_prune_per_block is records pruned in one block; 0
                           disables pruning.
+                      prune_claim_chunks:
+                        type: boolean
+                        description: >-
+                          prune_claim_chunks is whether a CLOSED distribution's
+                          claim chunks are
+
+                          pruned (Technical reference 8.6, D-188). Off, the
+                          default, they are kept
+
+                          for good; the module still queues each distribution
+                          that closes with
+
+                          every reward and its whole total paid, so turning it
+                          on later prunes the
+
+                          earlier ones too. On, a queued distribution's chunks
+                          are pruned only if,
+
+                          read again first, it is CLOSED with leaves_claimed
+                          equal to R and
+
+                          amount_claimed equal to its summary's reward_total;
+                          otherwise they are
+
+                          kept, the date leaves the queue and is not tried
+                          again, and
+
+                          EventClaimChunksKept says why. A distribution that
+                          closes with less than
+
+                          its total paid is never queued, and the claim that
+                          closes it emits
+
+                          EventClaimChunksKept.
                   supply:
                     description: supply is the supply check at each claim (D-164).
                     type: object
@@ -6435,6 +6803,22 @@ paths:
 
                           genesis supply; 0 if they include all of it. At least
                           0; default 0.
+                      max_supply:
+                        type: string
+                        description: >-
+                          max_supply is the most of the reward coin that can
+                          ever be in supply, in
+
+                          base units (D-189): a claim fails with
+                          ErrMaxSupplyExceeded if the reward
+
+                          coin's total supply plus what it pays would pass it.
+                          It counts every coin
+
+                          in supply, whoever minted it. 0, the default, means no
+                          maximum. At least
+
+                          0.
                   voting:
                     description: voting is the voter groups (D-176, D-178).
                     type: object
@@ -7339,8 +7723,8 @@ paths:
   /nodelabs/distro/distribution_types:
     get:
       summary: |-
-        DistributionTypes queries every distribution type defined in code, with
-        its state.
+        DistributionTypes queries every distribution type an algorithm in code
+        lists, with its state.
       operationId: DistributionTypes
       responses:
         '200':
@@ -7354,32 +7738,36 @@ paths:
                   type: object
                   properties:
                     distribution_type:
-                      description: distribution_type is the definition from code.
+                      description: >-
+                        distribution_type is the type with its first and last
+                        dates.
                       type: object
                       properties:
                         id:
                           type: string
                           description: id matches [a-z0-9_]{1,32}, for example "network".
-                        description:
-                          type: string
-                          description: description is free text.
                         start_day:
                           type: integer
                           format: int64
                           description: >-
                             start_day is the type's first date, as a Unix day
-                            number, 1 or later.
+                            number: the effective
 
-                            It cannot change once the type has distributions.
+                            date of the first algorithm that lists it. It cannot
+                            change once the
+
+                            type has distributions.
                         end_day:
                           type: integer
                           format: int64
                           description: >-
-                            end_day, when not 0, is the type's last date: no
-                            distribution is created
+                            end_day, when not 0, is the type's last date: the
+                            day before the first
 
-                            after it, and its existing dates carry on. At least
-                            start_day.
+                            later algorithm that leaves it out. No distribution
+                            is created after it,
+
+                            and its existing dates carry on.
                     state:
                       description: >-
                         state is the type's state: the last finalized date and
@@ -7396,16 +7784,18 @@ paths:
                           format: int64
                           description: >-
                             last_finalized_day is the type's last finalized
-                            date. It starts at
+                            date. It starts at the
 
-                            start_day - 1 and is set to each date as it is
-                            finalized. The block
+                            day before the type's first date and is set to each
+                            date as it is
 
-                            step walks the type's dates from the day after it.
-                            Every date from
+                            finalized. The block step walks the type's dates
+                            from the day after it.
 
-                            start_day to it is FINALIZED or CLOSED, and no later
-                            date is.
+                            Every date from the first date to it is FINALIZED or
+                            CLOSED, and no
+
+                            later date is.
                         pause:
                           description: >-
                             pause is the type's current pause, unset when the
@@ -7440,11 +7830,11 @@ paths:
                           type: integer
                           format: int64
                           description: >-
-                            start_day is the type's first date in code when this
-                            record was
+                            start_day is the type's first date, worked out from
+                            the algorithms in
 
-                            written, or rewritten after the first date moved
-                            before the type had a
+                            code, when this record was written, or rewritten
+                            after the first date moved before the type had a
 
                             distribution. While the chain runs it equals the
                             first date in code. The
@@ -7501,10 +7891,10 @@ paths:
                             record. Added by this plan; the design's record has
                             no such field.
                   description: >-
-                    DistributionTypeEntry is a distribution type's definition
-                    from code with
+                    DistributionTypeEntry is a distribution type, with its first
+                    and last
 
-                    its state.
+                    dates worked out from the algorithms in code, and its state.
                 description: >-
                   entries are the types with their states, in id order. The list
                   is
@@ -7540,10 +7930,10 @@ paths:
   /nodelabs/distro/distribution_types/{id}:
     get:
       summary: |-
-        DistributionType queries one distribution type: its definition from code
-        (first and last dates) and its state (the last finalized date and the
-        pause). Its reward types are defined per algorithm version
-        (Query/RewardTypes).
+        DistributionType queries one distribution type: its first and last
+        dates, worked out from the algorithms in code (D-192), and its state
+        (the last finalized date and the pause). Its reward types are listed by
+        each algorithm (Query/RewardTypes).
       operationId: DistributionType
       responses:
         '200':
@@ -7555,32 +7945,36 @@ paths:
                 type: object
                 properties:
                   distribution_type:
-                    description: distribution_type is the definition from code.
+                    description: >-
+                      distribution_type is the type with its first and last
+                      dates.
                     type: object
                     properties:
                       id:
                         type: string
                         description: id matches [a-z0-9_]{1,32}, for example "network".
-                      description:
-                        type: string
-                        description: description is free text.
                       start_day:
                         type: integer
                         format: int64
                         description: >-
                           start_day is the type's first date, as a Unix day
-                          number, 1 or later.
+                          number: the effective
 
-                          It cannot change once the type has distributions.
+                          date of the first algorithm that lists it. It cannot
+                          change once the
+
+                          type has distributions.
                       end_day:
                         type: integer
                         format: int64
                         description: >-
-                          end_day, when not 0, is the type's last date: no
-                          distribution is created
+                          end_day, when not 0, is the type's last date: the day
+                          before the first
 
-                          after it, and its existing dates carry on. At least
-                          start_day.
+                          later algorithm that leaves it out. No distribution is
+                          created after it,
+
+                          and its existing dates carry on.
                   state:
                     description: >-
                       state is the type's state: the last finalized date and the
@@ -7597,16 +7991,18 @@ paths:
                         format: int64
                         description: >-
                           last_finalized_day is the type's last finalized date.
-                          It starts at
+                          It starts at the
 
-                          start_day - 1 and is set to each date as it is
-                          finalized. The block
+                          day before the type's first date and is set to each
+                          date as it is
 
-                          step walks the type's dates from the day after it.
-                          Every date from
+                          finalized. The block step walks the type's dates from
+                          the day after it.
 
-                          start_day to it is FINALIZED or CLOSED, and no later
-                          date is.
+                          Every date from the first date to it is FINALIZED or
+                          CLOSED, and no
+
+                          later date is.
                       pause:
                         description: >-
                           pause is the type's current pause, unset when the type
@@ -7641,11 +8037,11 @@ paths:
                         type: integer
                         format: int64
                         description: >-
-                          start_day is the type's first date in code when this
-                          record was
+                          start_day is the type's first date, worked out from
+                          the algorithms in
 
-                          written, or rewritten after the first date moved
-                          before the type had a
+                          code, when this record was written, or rewritten after
+                          the first date moved before the type had a
 
                           distribution. While the chain runs it equals the first
                           date in code. The
@@ -7702,10 +8098,10 @@ paths:
                           record. Added by this plan; the design's record has no
                           such field.
                 description: >-
-                  DistributionTypeEntry is a distribution type's definition from
-                  code with
+                  DistributionTypeEntry is a distribution type, with its first
+                  and last
 
-                  its state.
+                  dates worked out from the algorithms in code, and its state.
             description: >-
               QueryDistributionTypeResponse is the response type for
               Query/DistributionType.
@@ -7880,14 +8276,20 @@ paths:
 
                             the leaf hashes them sorted by the reward type ID
                             strings' UTF-8 bytes.
-                        algorithm_version:
+                        algorithm:
                           type: integer
                           format: int64
                           description: >-
-                            algorithm_version is the version the tree was
-                            calculated with. A vote's
+                            algorithm is the number of the algorithm the tree
+                            was calculated with
 
-                            must be the version active for its date (D-82).
+                            (D-190). It must be the algorithm the network's code
+                            gives for the date
+
+                            (D-194): checked at each vote, at the tally, at
+                            finalization and at each
+
+                            claim.
                         snapshot_height:
                           type: string
                           format: int64
@@ -8332,14 +8734,20 @@ paths:
 
                           the leaf hashes them sorted by the reward type ID
                           strings' UTF-8 bytes.
-                      algorithm_version:
+                      algorithm:
                         type: integer
                         format: int64
                         description: >-
-                          algorithm_version is the version the tree was
-                          calculated with. A vote's
+                          algorithm is the number of the algorithm the tree was
+                          calculated with
 
-                          must be the version active for its date (D-82).
+                          (D-190). It must be the algorithm the network's code
+                          gives for the date
+
+                          (D-194): checked at each vote, at the tally, at
+                          finalization and at each
+
+                          claim.
                       snapshot_height:
                         type: string
                         format: int64
@@ -8929,22 +9337,7 @@ paths:
                       base_decimals is the number of decimals of the reward
                       denom's base unit,
 
-                      from 0 to 36. No algorithm version's precision may exceed
-                      it.
-                  supply_cap:
-                    type: string
-                    description: >-
-                      supply_cap, when set, bounds emitted_before + minted_total
-                      across every
-
-                      type, in base units. Unset means no cap.
-                  emitted_before:
-                    type: string
-                    description: >-
-                      emitted_before is what was emitted outside this module,
-                      for example by a
-
-                      mechanism it replaced, in base units.
+                      from 0 to 36. No algorithm's precision may exceed it.
             description: >-
               QueryEmissionSettingsResponse is the response type for
               Query/EmissionSettings.
@@ -9421,8 +9814,8 @@ paths:
       summary: |-
         Limits queries the limits the network's code gives a type's date now:
         the maximum and each reward-type group (D-148). Nothing about them is
-        stored. It fails with ErrUnsupportedAlgorithmVersion or
-        ErrLimitUnavailable when they cannot be read (D-150).
+        stored. It fails with ErrUnsupportedAlgorithm or ErrLimitUnavailable
+        when they cannot be read (D-150).
       operationId: Limits
       responses:
         '200':
@@ -9436,7 +9829,7 @@ paths:
                   allocation is the maximum, in base units, already truncated to
                   the
 
-                  algorithm version's precision.
+                  algorithm's precision.
               reward_type_limits:
                 type: array
                 items:
@@ -9470,14 +9863,14 @@ paths:
 
                     truncation to a precision (D-170). It is never stored.
                 description: reward_type_limits are the reward-type groups within it.
-              algorithm_version:
+              algorithm:
                 type: integer
                 format: int64
                 description: >-
-                  algorithm_version is the version in effect for the date, which
-                  the
+                  algorithm is the number of the algorithm the running code
+                  gives the
 
-                  limits were read for (D-149).
+                  date, which the limits were read for (D-149).
             description: >-
               QueryLimitsResponse is the response type for Query/Limits: the
               limits the
@@ -9919,11 +10312,11 @@ paths:
                       format: byte
       tags:
         - Query
-  /nodelabs/distro/reward_types/{algorithm_version}:
+  /nodelabs/distro/reward_types/{algorithm}:
     get:
       summary: |-
-        RewardTypes queries the reward types an algorithm version defines in the
-        running code, optionally of one distribution type (FB-6).
+        RewardTypes queries the reward types an algorithm in the running code
+        lists, optionally of one distribution type (D-192).
       operationId: RewardTypes
       responses:
         '200':
@@ -9948,9 +10341,6 @@ paths:
                         bytes unless the network's config allows longer ones
 
                         (limits.allow_long_reward_type_ids).
-                    description:
-                      type: string
-                      description: description is free text.
                     attribute_fields:
                       type: array
                       items:
@@ -9986,34 +10376,24 @@ paths:
                         attribute_fields are the ordered attribute fields of its
                         leaves.
                   description: >-
-                    RewardType is a reward type as one algorithm version defines
+                    AlgorithmRewardType is a reward type as one algorithm lists
                     it in a
 
-                    network's code, within its distribution type (D-4, D-137,
-                    FB-6). Its id
+                    network's code, within its distribution type (D-4, D-192).
+                    Its id is the
 
-                    and description are the same in every version that lists it;
-                    a later
+                    same in every algorithm that lists it; a later algorithm may
+                    give it other
 
-                    version may give it other attribute fields, or other
-                    optional ones. It
+                    attribute fields, or other optional ones. It applies on the
+                    dates whose
 
-                    applies on the dates whose algorithm version lists it.
+                    algorithm lists it, and has no dates of its own.
                 description: >-
-                  reward_types are the version's definitions, in id order. The
+                  reward_types are the algorithm's definitions, in id order. The
                   list is
 
                   fixed in code and bounded, so it is not paginated.
-              fingerprint:
-                type: string
-                format: byte
-                description: >-
-                  fingerprint is the version's fingerprint, of every
-                  distribution type's
-
-                  reward types whatever distribution_type selects
-
-                  (types.AlgorithmVersionFingerprint).
             description: >-
               QueryRewardTypesResponse is the response type for
               Query/RewardTypes.
@@ -10040,15 +10420,12 @@ paths:
                       type: string
                       format: byte
       parameters:
-        - name: algorithm_version
+        - name: algorithm
           description: >-
-            algorithm_version is the algorithm version whose definitions are
-            read.
+            algorithm is the number of the algorithm whose definitions are read.
 
-            Required: 0 is an invalid request. The version need not be
-            registered
-
-            on chain: the answer is from the running code.
+            Required: 0 is an invalid request. The answer is from the running
+            code.
           in: path
           required: true
           type: integer
@@ -10060,11 +10437,11 @@ paths:
           type: string
       tags:
         - Query
-  /nodelabs/distro/reward_types/{algorithm_version}/{id}:
+  /nodelabs/distro/reward_types/{algorithm}/{id}:
     get:
       summary: |-
-        RewardType queries one reward type as an algorithm version defines it
-        in the running code (FB-6).
+        RewardType queries one reward type as an algorithm in the running code
+        lists it (D-192).
       operationId: RewardType
       responses:
         '200':
@@ -10092,9 +10469,6 @@ paths:
                       bytes unless the network's config allows longer ones
 
                       (limits.allow_long_reward_type_ids).
-                  description:
-                    type: string
-                    description: description is free text.
                   attribute_fields:
                     type: array
                     items:
@@ -10128,28 +10502,19 @@ paths:
                       attribute_fields are the ordered attribute fields of its
                       leaves.
                 description: >-
-                  RewardType is a reward type as one algorithm version defines
-                  it in a
+                  AlgorithmRewardType is a reward type as one algorithm lists it
+                  in a
 
-                  network's code, within its distribution type (D-4, D-137,
-                  FB-6). Its id
+                  network's code, within its distribution type (D-4, D-192). Its
+                  id is the
 
-                  and description are the same in every version that lists it; a
-                  later
+                  same in every algorithm that lists it; a later algorithm may
+                  give it other
 
-                  version may give it other attribute fields, or other optional
-                  ones. It
+                  attribute fields, or other optional ones. It applies on the
+                  dates whose
 
-                  applies on the dates whose algorithm version lists it.
-              fingerprint:
-                type: string
-                format: byte
-                description: >-
-                  fingerprint is the version's fingerprint: SHA-256 of its
-                  reward types,
-
-                  attribute fields, with which are optional
-                  (types.AlgorithmVersionFingerprint).
+                  algorithm lists it, and has no dates of its own.
             description: QueryRewardTypeResponse is the response type for Query/RewardType.
         default:
           description: An unexpected error response.
@@ -10174,15 +10539,12 @@ paths:
                       type: string
                       format: byte
       parameters:
-        - name: algorithm_version
+        - name: algorithm
           description: >-
-            algorithm_version is the algorithm version whose definitions are
-            read.
+            algorithm is the number of the algorithm whose definitions are read.
 
-            Required: 0 is an invalid request. The version need not be
-            registered
-
-            on chain: the answer is from the running code.
+            Required: 0 is an invalid request. The answer is from the running
+            code.
           in: path
           required: true
           type: integer
@@ -10826,221 +11188,6 @@ paths:
           type: string
       tags:
         - Query
-  /nodelabs/distro/supported_algorithm_versions:
-    get:
-      summary: |-
-        SupportedAlgorithmVersions queries, for each registered algorithm
-        version, whether the network's limit rules support it (D-150) and
-        whether the running code defines its reward types (FB-6).
-      operationId: SupportedAlgorithmVersions
-      responses:
-        '200':
-          description: A successful response.
-          schema:
-            type: object
-            properties:
-              versions:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    algorithm_version:
-                      type: object
-                      properties:
-                        version:
-                          type: integer
-                          format: int64
-                          description: version is greater than every earlier version.
-                        effective_day:
-                          type: integer
-                          format: int64
-                          description: >-
-                            effective_day is the first Unix day the version
-                            applies to.
-                      description: >-
-                        AlgorithmVersion is a registered algorithm version
-                        (D-82, D-83, D-170,
-
-                        D-173): a number and an effective date. It names no tree
-                        format: each
-
-                        network's code sets which SDK Tree Format version a date
-                        uses.
-
-                        Key version. Version N applies to the dates from its
-                        effective_day until
-
-                        the next version's. It has no status. It can be updated
-                        or removed only
-
-                        before it takes effect: while its effective_day is on or
-                        after the date of
-
-                        the block. What the version changes, and why, is in the
-                        governance
-
-                        proposal that registers it; who registered it and when
-                        is in its event.
-                    limits_supported:
-                      type: boolean
-                      description: >-
-                        limits_supported is whether the network's limit rules
-                        give limits for
-
-                        the version. They are read, as a vote reads them, for
-                        each
-
-                        distribution type on the first date the type has under
-                        the version; a
-
-                        type with no date under it is skipped, and a version no
-                        type has a
-
-                        date under is reported as supported.
-                    limits_reason:
-                      type: string
-                      description: >-
-                        limits_reason is empty when limits_supported is true,
-                        and otherwise
-
-                        why the first type that failed could not be read:
-                        unsupported_version,
-
-                        error or panic (D-150).
-                    limits_detail:
-                      type: string
-                      description: >-
-                        limits_detail is the version number for
-                        unsupported_version, the
-
-                        error's message for error, and empty for panic.
-                    limits_distribution_type:
-                      type: string
-                      description: >-
-                        limits_distribution_type and limits_day are the type and
-                        date whose
-
-                        read failed, when limits_supported is false.
-                    limits_day:
-                      type: string
-                      description: limits_day is a YYYY-MM-DD date.
-                    reward_types_defined:
-                      type: boolean
-                      description: >-
-                        reward_types_defined is whether the running code defines
-                        the version's
-
-                        reward types. While it is false, registering the
-                        version, and votes and
-
-                        claims under it, fail with
-                        ErrUnsupportedAlgorithmVersion (FB-6).
-                  description: >-
-                    AlgorithmVersionSupport says whether the running code
-                    supports one
-
-                    registered algorithm version.
-                description: versions are the registered versions, in version order.
-              pagination:
-                description: pagination is the page response.
-                type: object
-                properties:
-                  next_key:
-                    type: string
-                    format: byte
-                    description: |-
-                      next_key is the key to be passed to PageRequest.key to
-                      query the next page most efficiently. It will be empty if
-                      there are no more results.
-                  total:
-                    type: string
-                    format: uint64
-                    title: >-
-                      total is total number of results available if
-                      PageRequest.count_total
-
-                      was set, its value is undefined otherwise
-            description: |-
-              QuerySupportedAlgorithmVersionsResponse is the response type for
-              Query/SupportedAlgorithmVersions.
-        default:
-          description: An unexpected error response.
-          schema:
-            type: object
-            properties:
-              error:
-                type: string
-              code:
-                type: integer
-                format: int32
-              message:
-                type: string
-              details:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    type_url:
-                      type: string
-                    value:
-                      type: string
-                      format: byte
-      parameters:
-        - name: pagination.key
-          description: |-
-            key is a value returned in PageResponse.next_key to begin
-            querying the next page most efficiently. Only one of offset or key
-            should be set.
-          in: query
-          required: false
-          type: string
-          format: byte
-        - name: pagination.offset
-          description: >-
-            offset is a numeric offset that can be used when key is unavailable.
-
-            It is less efficient than using key. Only one of offset or key
-            should
-
-            be set.
-          in: query
-          required: false
-          type: string
-          format: uint64
-        - name: pagination.limit
-          description: >-
-            limit is the total number of results to be returned in the result
-            page.
-
-            If left empty it will default to a value to be set by each app.
-          in: query
-          required: false
-          type: string
-          format: uint64
-        - name: pagination.count_total
-          description: >-
-            count_total is set to true  to indicate that the result set should
-            include
-
-            a count of the total number of items available for pagination in
-            UIs.
-
-            count_total is only respected when offset is used. It is ignored
-            when key
-
-            is set.
-          in: query
-          required: false
-          type: boolean
-        - name: pagination.reverse
-          description: >-
-            reverse is set to true if results are to be returned in the
-            descending order.
-          in: query
-          required: false
-          type: boolean
-      tags:
-        - Query
   /nodelabs/distro/totals:
     get:
       summary: |-
@@ -11111,6 +11258,14 @@ paths:
                   it can.
 
                   A claim in this state fails with ErrLimitUnavailable (D-150).
+              max_supply:
+                type: string
+                description: >-
+                  max_supply is the coded supply.max_supply, which the reward
+                  coin's
+
+                  supply may not pass (D-189). Unset when it is 0, meaning no
+                  maximum.
             description: >-
               QueryTotalsResponse is the response type for Query/Totals.
               "Yesterday" is
@@ -11778,9 +11933,7 @@ paths:
                     summary:
                       description: >-
                         summary is the distribution summary values, the
-                        algorithm version
-
-                        included.
+                        algorithm included.
                       type: object
                       properties:
                         tree_format_version:
@@ -11838,14 +11991,20 @@ paths:
 
                             the leaf hashes them sorted by the reward type ID
                             strings' UTF-8 bytes.
-                        algorithm_version:
+                        algorithm:
                           type: integer
                           format: int64
                           description: >-
-                            algorithm_version is the version the tree was
-                            calculated with. A vote's
+                            algorithm is the number of the algorithm the tree
+                            was calculated with
 
-                            must be the version active for its date (D-82).
+                            (D-190). It must be the algorithm the network's code
+                            gives for the date
+
+                            (D-194): checked at each vote, at the tally, at
+                            finalization and at each
+
+                            claim.
                         snapshot_height:
                           type: string
                           format: int64
@@ -12003,7 +12162,7 @@ paths:
         Votes queries the full vote records of a distribution, every round's
         until it is finalized (D-169), optionally of one round, root or
         implementation id, for analysis off chain. A vote's
-        algorithm version is in its root's VotedRoot record (VotedRoots).
+        algorithm is in its root's VotedRoot record (VotedRoots).
       operationId: Votes
       responses:
         '200':
@@ -12105,7 +12264,7 @@ paths:
                     authorizing it again does not bring the vote back. A vote's
                     algorithm
 
-                    version is in its root's VotedRoot record.
+                    is in its root's VotedRoot record.
                 description: >-
                   votes are the vote records, in (round, operator address)
                   order.
@@ -12344,7 +12503,7 @@ paths:
                   authorizing it again does not bring the vote back. A vote's
                   algorithm
 
-                  version is in its root's VotedRoot record.
+                  is in its root's VotedRoot record.
               current_round:
                 type: integer
                 format: int64
@@ -13146,11 +13305,10 @@ paths:
                         attributes are the leaf's attribute values as text
                         (D-184), one entry
 
-                        for each attribute field that the algorithm version
-                        stored with the
+                        for each attribute field that the algorithm named in the
+                        distribution's
 
-                        distribution's approved summary gives the reward type,
-                        in that order,
+                        approved summary gives the reward type, in that order,
 
                         each in its kind's one text form (Tree format section
                         6). "" means an
@@ -13175,33 +13333,34 @@ paths:
 
                     builds the leaf from them (D-77).
                 description: >-
-                  items are the leaves claimed: 1 to limits.max_claims_per_msg,
-                  no two for
+                  items are the leaves claimed: at least one (ErrNoClaims), at
+                  most
 
-                  the same (type, date, index).
-              skip_already_paid:
-                type: boolean
+                  limits.max_claims_per_msg (ErrTooManyClaims), no two for the
+                  same (type,
+
+                  date, index) (ErrDuplicateClaim).
+              skip:
+                type: array
+                items:
+                  type: string
                 description: >-
-                  skip_already_paid skips the rewards already paid, instead of
-                  failing the
+                  skip are the reasons for which a reward is skipped instead of
+                  failing
 
-                  message with ErrRewardsAlreadyPaid (D-180). A reward is
-                  already paid if
+                  the message (D-180): claim.already_paid, claim.wallet_hold, or
+                  one the
 
-                  its bit is set or its distribution is CLOSED. Default false.
-              skip_ineligible:
-                type: boolean
-                description: >-
-                  skip_ineligible skips the rewards that cannot be paid now,
-                  instead of
+                  network's claim check lists. A reward is skipped only if every
+                  one of
 
-                  failing the message with ErrRewardsIneligible (D-180): a
-                  recipient on
+                  its reasons is here. Each is listed once; an unknown or
+                  repeated one
 
-                  hold, a paused date, or a refusal by the network's claim
-                  check. Default
+                  fails the message with ErrInvalidSkipReason. Empty, the
+                  default, means
 
-                  false.
+                  every reward must be paid.
             description: MsgClaim is the Msg/Claim request type.
       tags:
         - Msg
@@ -13624,74 +13783,6 @@ paths:
             description: MsgPauseDistributions is the Msg/PauseDistributions request type.
       tags:
         - Msg
-  /nodelabs/distro/tx/register_algorithm_version:
-    post:
-      summary: |-
-        RegisterAlgorithmVersion records an algorithm version: a number above
-        every registered one and an effective date on or after the date of the
-        block and after the previous version's (D-82, D-83). It names no
-        precision (D-170) and no tree format, which each network's code sets by
-        date (D-173). The running code must define the version's reward types
-        (FB-6, ErrUnsupportedAlgorithmVersion); nothing about them is recorded.
-        Signer must be the module authority.
-      operationId: RegisterAlgorithmVersion
-      responses:
-        '200':
-          description: A successful response.
-          schema:
-            type: object
-            description: >-
-              MsgRegisterAlgorithmVersionResponse is the
-              Msg/RegisterAlgorithmVersion response type.
-        default:
-          description: An unexpected error response.
-          schema:
-            type: object
-            properties:
-              error:
-                type: string
-              code:
-                type: integer
-                format: int32
-              message:
-                type: string
-              details:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    type_url:
-                      type: string
-                    value:
-                      type: string
-                      format: byte
-      parameters:
-        - name: body
-          in: body
-          required: true
-          schema:
-            type: object
-            properties:
-              authority:
-                type: string
-                description: authority is the module authority.
-              version:
-                type: integer
-                format: int64
-                description: version is greater than every registered version.
-              effective_day:
-                type: string
-                description: >-
-                  effective_day is the first date the version applies to,
-                  YYYY-MM-DD, on
-
-                  or after the date of the block and after the previous
-                  version's.
-            description: >-
-              MsgRegisterAlgorithmVersion is the Msg/RegisterAlgorithmVersion
-              request type.
-      tags:
-        - Msg
   /nodelabs/distro/tx/reject_challenge:
     post:
       summary: |-
@@ -13830,66 +13921,6 @@ paths:
                 type: string
                 description: reason is why, at most limits.max_reason_bytes. Optional.
             description: MsgReleaseWallets is the Msg/ReleaseWallets request type.
-      tags:
-        - Msg
-  /nodelabs/distro/tx/remove_algorithm_version:
-    post:
-      summary: |-
-        RemoveAlgorithmVersion removes the latest version, if it has not taken
-        effect; the version before it carries on. Signer must be the module
-        authority.
-      operationId: RemoveAlgorithmVersion
-      responses:
-        '200':
-          description: A successful response.
-          schema:
-            type: object
-            description: >-
-              MsgRemoveAlgorithmVersionResponse is the
-              Msg/RemoveAlgorithmVersion response type.
-        default:
-          description: An unexpected error response.
-          schema:
-            type: object
-            properties:
-              error:
-                type: string
-              code:
-                type: integer
-                format: int32
-              message:
-                type: string
-              details:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    type_url:
-                      type: string
-                    value:
-                      type: string
-                      format: byte
-      parameters:
-        - name: body
-          in: body
-          required: true
-          schema:
-            type: object
-            properties:
-              authority:
-                type: string
-                description: authority is the module authority.
-              version:
-                type: integer
-                format: int64
-                description: >-
-                  version is the version to remove: the latest, with an
-                  effective date on
-
-                  or after the date of the block.
-            description: >-
-              MsgRemoveAlgorithmVersion is the Msg/RemoveAlgorithmVersion
-              request type.
       tags:
         - Msg
   /nodelabs/distro/tx/remove_trusted_members:
@@ -14449,74 +14480,6 @@ paths:
             description: MsgTransferOwnership is the Msg/TransferOwnership request type.
       tags:
         - Msg
-  /nodelabs/distro/tx/update_algorithm_version:
-    post:
-      summary: |-
-        UpdateAlgorithmVersion changes the effective date of a version that has
-        not taken effect: its effective date is on or after the date of the
-        block. Signer must be the module authority.
-      operationId: UpdateAlgorithmVersion
-      responses:
-        '200':
-          description: A successful response.
-          schema:
-            type: object
-            description: >-
-              MsgUpdateAlgorithmVersionResponse is the
-              Msg/UpdateAlgorithmVersion response type.
-        default:
-          description: An unexpected error response.
-          schema:
-            type: object
-            properties:
-              error:
-                type: string
-              code:
-                type: integer
-                format: int32
-              message:
-                type: string
-              details:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    type_url:
-                      type: string
-                    value:
-                      type: string
-                      format: byte
-      parameters:
-        - name: body
-          in: body
-          required: true
-          schema:
-            type: object
-            properties:
-              authority:
-                type: string
-                description: authority is the module authority.
-              version:
-                type: integer
-                format: int64
-                description: >-
-                  version is the version to change. Its effective date must be
-                  on or
-
-                  after the date of the block.
-              effective_day:
-                type: string
-                description: >-
-                  effective_day is its new first date, YYYY-MM-DD: on or after
-                  the date of
-
-                  the block, after the previous version's and before the next
-                  one's.
-            description: >-
-              MsgUpdateAlgorithmVersion is the Msg/UpdateAlgorithmVersion
-              request type.
-      tags:
-        - Msg
   /nodelabs/distro/tx/update_params:
     post:
       summary: >-
@@ -14858,8 +14821,10 @@ paths:
                   summary is the distribution summary values, exactly as stored.
                   Its
 
-                  algorithm_version must be the version active for the day
-                  (D-82).
+                  algorithm must be the algorithm the network's code gives for
+                  the day,
+
+                  and the code must define it (D-194).
                 type: object
                 properties:
                   tree_format_version:
@@ -14917,14 +14882,20 @@ paths:
 
                       the leaf hashes them sorted by the reward type ID strings'
                       UTF-8 bytes.
-                  algorithm_version:
+                  algorithm:
                     type: integer
                     format: int64
                     description: >-
-                      algorithm_version is the version the tree was calculated
-                      with. A vote's
+                      algorithm is the number of the algorithm the tree was
+                      calculated with
 
-                      must be the version active for its date (D-82).
+                      (D-190). It must be the algorithm the network's code gives
+                      for the date
+
+                      (D-194): checked at each vote, at the tally, at
+                      finalization and at each
+
+                      claim.
                   snapshot_height:
                     type: string
                     format: int64
@@ -18475,97 +18446,303 @@ definitions:
       treats every field as opaque: what a node populates is node-software
       policy, and the payload is emitted as a node_status event rather than
       stored in state.
-  distro.v2.AlgorithmVersion:
+  distro.v2.Algorithm:
     type: object
     properties:
-      version:
+      number:
         type: integer
         format: int64
-        description: version is greater than every earlier version.
+        description: |-
+          number is at least 1. Numbers and effective dates both strictly
+          increase.
       effective_day:
         type: integer
         format: int64
-        description: effective_day is the first Unix day the version applies to.
-    description: |-
-      AlgorithmVersion is a registered algorithm version (D-82, D-83, D-170,
-      D-173): a number and an effective date. It names no tree format: each
-      network's code sets which SDK Tree Format version a date uses.
-      Key version. Version N applies to the dates from its effective_day until
-      the next version's. It has no status. It can be updated or removed only
-      before it takes effect: while its effective_day is on or after the date of
-      the block. What the version changes, and why, is in the governance
-      proposal that registers it; who registered it and when is in its event.
-  distro.v2.AlgorithmVersionInUse:
-    type: object
-    properties:
-      algorithm_version:
-        type: integer
-        format: int64
-        description: algorithm_version is the version number.
-      defined:
-        type: boolean
+        description: effective_day is the first Unix day the algorithm applies to.
+      distribution_types:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+              description: id matches [a-z0-9_]{1,32}, for example "network".
+            reward_types:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    description: >-
+                      id starts with its distribution type's id and a dot, and
+                      matches
+
+                      [a-z0-9._]{1,64}, for example "network.node.lite". It is
+                      at most 32
+
+                      bytes unless the network's config allows longer ones
+
+                      (limits.allow_long_reward_type_ids).
+                  attribute_fields:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                          description: name is unique within the reward type.
+                        kind:
+                          description: kind is the field's kind.
+                          type: string
+                          enum:
+                            - ATTRIBUTE_KIND_UNSPECIFIED
+                            - ATTRIBUTE_KIND_DATE
+                            - ATTRIBUTE_KIND_UINT
+                            - ATTRIBUTE_KIND_ADDRESS
+                            - ATTRIBUTE_KIND_BYTES32
+                          default: ATTRIBUTE_KIND_UNSPECIFIED
+                        optional:
+                          type: boolean
+                          description: >-
+                            optional is whether a reward may have no value for
+                            the field (D-185).
+
+                            False unless set. No value is not zero: it hashes as
+                            32 zero bytes
+
+                            (Tree format 4.1).
+                      description: AttributeField is one attribute field of a reward type.
+                    description: >-
+                      attribute_fields are the ordered attribute fields of its
+                      leaves.
+                description: >-
+                  AlgorithmRewardType is a reward type as one algorithm lists it
+                  in a
+
+                  network's code, within its distribution type (D-4, D-192). Its
+                  id is the
+
+                  same in every algorithm that lists it; a later algorithm may
+                  give it other
+
+                  attribute fields, or other optional ones. It applies on the
+                  dates whose
+
+                  algorithm lists it, and has no dates of its own.
+              description: >-
+                reward_types are its reward types under the algorithm: at least
+                one.
+          description: >-
+            AlgorithmDistributionType is one distribution type as an algorithm
+            lists
+
+            it: the type has a distribution on the algorithm's dates, with these
+
+            reward types (D-192).
         description: >-
-          defined is whether the running code defines the version's reward
-          types.
-
-          While it is false, votes and claims under it fail with
-
-          ErrUnsupportedAlgorithmVersion (FB-6).
+          distribution_types are the types that have a distribution on its
+          dates.
     description: |-
-      AlgorithmVersionInUse is one algorithm version used by distributions that
-      are not closed.
-  distro.v2.AlgorithmVersionSupport:
+      Algorithm is one algorithm as a network defines it in its code (D-190,
+      D-191, D-192): a number, the date it takes effect from, and the
+      distribution types that have a distribution on its dates, each with its
+      reward types. It is never stored, and changes only in a software upgrade.
+      The algorithm for a date is the one with the latest effective date on or
+      before it; a date before the first algorithm has none.
+  distro.v2.AlgorithmDistributionType:
     type: object
     properties:
-      algorithm_version:
+      id:
+        type: string
+        description: id matches [a-z0-9_]{1,32}, for example "network".
+      reward_types:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+              description: >-
+                id starts with its distribution type's id and a dot, and matches
+
+                [a-z0-9._]{1,64}, for example "network.node.lite". It is at most
+                32
+
+                bytes unless the network's config allows longer ones
+
+                (limits.allow_long_reward_type_ids).
+            attribute_fields:
+              type: array
+              items:
+                type: object
+                properties:
+                  name:
+                    type: string
+                    description: name is unique within the reward type.
+                  kind:
+                    description: kind is the field's kind.
+                    type: string
+                    enum:
+                      - ATTRIBUTE_KIND_UNSPECIFIED
+                      - ATTRIBUTE_KIND_DATE
+                      - ATTRIBUTE_KIND_UINT
+                      - ATTRIBUTE_KIND_ADDRESS
+                      - ATTRIBUTE_KIND_BYTES32
+                    default: ATTRIBUTE_KIND_UNSPECIFIED
+                  optional:
+                    type: boolean
+                    description: >-
+                      optional is whether a reward may have no value for the
+                      field (D-185).
+
+                      False unless set. No value is not zero: it hashes as 32
+                      zero bytes
+
+                      (Tree format 4.1).
+                description: AttributeField is one attribute field of a reward type.
+              description: attribute_fields are the ordered attribute fields of its leaves.
+          description: >-
+            AlgorithmRewardType is a reward type as one algorithm lists it in a
+
+            network's code, within its distribution type (D-4, D-192). Its id is
+            the
+
+            same in every algorithm that lists it; a later algorithm may give it
+            other
+
+            attribute fields, or other optional ones. It applies on the dates
+            whose
+
+            algorithm lists it, and has no dates of its own.
+        description: 'reward_types are its reward types under the algorithm: at least one.'
+    description: |-
+      AlgorithmDistributionType is one distribution type as an algorithm lists
+      it: the type has a distribution on the algorithm's dates, with these
+      reward types (D-192).
+  distro.v2.AlgorithmEntry:
+    type: object
+    properties:
+      algorithm:
+        description: |-
+          algorithm is the algorithm: its number, its effective date, and its
+          distribution types with their reward types and attribute fields, in id
+          order.
         type: object
         properties:
-          version:
+          number:
             type: integer
             format: int64
-            description: version is greater than every earlier version.
+            description: |-
+              number is at least 1. Numbers and effective dates both strictly
+              increase.
           effective_day:
             type: integer
             format: int64
-            description: effective_day is the first Unix day the version applies to.
-        description: >-
-          AlgorithmVersion is a registered algorithm version (D-82, D-83, D-170,
+            description: effective_day is the first Unix day the algorithm applies to.
+          distribution_types:
+            type: array
+            items:
+              type: object
+              properties:
+                id:
+                  type: string
+                  description: id matches [a-z0-9_]{1,32}, for example "network".
+                reward_types:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        description: >-
+                          id starts with its distribution type's id and a dot,
+                          and matches
 
-          D-173): a number and an effective date. It names no tree format: each
+                          [a-z0-9._]{1,64}, for example "network.node.lite". It
+                          is at most 32
 
-          network's code sets which SDK Tree Format version a date uses.
+                          bytes unless the network's config allows longer ones
 
-          Key version. Version N applies to the dates from its effective_day
-          until
+                          (limits.allow_long_reward_type_ids).
+                      attribute_fields:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            name:
+                              type: string
+                              description: name is unique within the reward type.
+                            kind:
+                              description: kind is the field's kind.
+                              type: string
+                              enum:
+                                - ATTRIBUTE_KIND_UNSPECIFIED
+                                - ATTRIBUTE_KIND_DATE
+                                - ATTRIBUTE_KIND_UINT
+                                - ATTRIBUTE_KIND_ADDRESS
+                                - ATTRIBUTE_KIND_BYTES32
+                              default: ATTRIBUTE_KIND_UNSPECIFIED
+                            optional:
+                              type: boolean
+                              description: >-
+                                optional is whether a reward may have no value
+                                for the field (D-185).
 
-          the next version's. It has no status. It can be updated or removed
-          only
+                                False unless set. No value is not zero: it
+                                hashes as 32 zero bytes
 
-          before it takes effect: while its effective_day is on or after the
-          date of
+                                (Tree format 4.1).
+                          description: >-
+                            AttributeField is one attribute field of a reward
+                            type.
+                        description: >-
+                          attribute_fields are the ordered attribute fields of
+                          its leaves.
+                    description: >-
+                      AlgorithmRewardType is a reward type as one algorithm
+                      lists it in a
 
-          the block. What the version changes, and why, is in the governance
+                      network's code, within its distribution type (D-4, D-192).
+                      Its id is the
 
-          proposal that registers it; who registered it and when is in its
-          event.
+                      same in every algorithm that lists it; a later algorithm
+                      may give it other
+
+                      attribute fields, or other optional ones. It applies on
+                      the dates whose
+
+                      algorithm lists it, and has no dates of its own.
+                  description: >-
+                    reward_types are its reward types under the algorithm: at
+                    least one.
+              description: >-
+                AlgorithmDistributionType is one distribution type as an
+                algorithm lists
+
+                it: the type has a distribution on the algorithm's dates, with
+                these
+
+                reward types (D-192).
+            description: >-
+              distribution_types are the types that have a distribution on its
+              dates.
       limits_supported:
         type: boolean
         description: |-
           limits_supported is whether the network's limit rules give limits for
-          the version. They are read, as a vote reads them, for each
-          distribution type on the first date the type has under the version; a
-          type with no date under it is skipped, and a version no type has a
-          date under is reported as supported.
+          the algorithm. They are read, as a vote reads them, for each
+          distribution type it lists, on the algorithm's effective date.
       limits_reason:
         type: string
         description: |-
           limits_reason is empty when limits_supported is true, and otherwise
-          why the first type that failed could not be read: unsupported_version,
-          error or panic (D-150).
+          why the first type that failed could not be read:
+          unsupported_algorithm, error or panic (D-150).
       limits_detail:
         type: string
         description: |-
-          limits_detail is the version number for unsupported_version, the
+          limits_detail is the algorithm number for unsupported_algorithm, the
           error's message for error, and empty for panic.
       limits_distribution_type:
         type: string
@@ -18575,18 +18752,72 @@ definitions:
       limits_day:
         type: string
         description: limits_day is a YYYY-MM-DD date.
-      reward_types_defined:
-        type: boolean
-        description: >-
-          reward_types_defined is whether the running code defines the version's
-
-          reward types. While it is false, registering the version, and votes
-          and
-
-          claims under it, fail with ErrUnsupportedAlgorithmVersion (FB-6).
     description: |-
-      AlgorithmVersionSupport says whether the running code supports one
-      registered algorithm version.
+      AlgorithmEntry is one algorithm from the running code, with whether the
+      network's limit rules support it (D-150, D-192).
+  distro.v2.AlgorithmInUse:
+    type: object
+    properties:
+      algorithm:
+        type: integer
+        format: int64
+        description: algorithm is the algorithm's number.
+      defined:
+        type: boolean
+        description: |-
+          defined is whether the running code still defines it. A node does not
+          start while an approved, or a finalized and not closed, distribution
+          names one it does not define, or one other than the code's for its
+          date (D-194).
+    description: |-
+      AlgorithmInUse is one algorithm used by distributions that are not
+      closed.
+  distro.v2.AlgorithmRewardType:
+    type: object
+    properties:
+      id:
+        type: string
+        description: |-
+          id starts with its distribution type's id and a dot, and matches
+          [a-z0-9._]{1,64}, for example "network.node.lite". It is at most 32
+          bytes unless the network's config allows longer ones
+          (limits.allow_long_reward_type_ids).
+      attribute_fields:
+        type: array
+        items:
+          type: object
+          properties:
+            name:
+              type: string
+              description: name is unique within the reward type.
+            kind:
+              description: kind is the field's kind.
+              type: string
+              enum:
+                - ATTRIBUTE_KIND_UNSPECIFIED
+                - ATTRIBUTE_KIND_DATE
+                - ATTRIBUTE_KIND_UINT
+                - ATTRIBUTE_KIND_ADDRESS
+                - ATTRIBUTE_KIND_BYTES32
+              default: ATTRIBUTE_KIND_UNSPECIFIED
+            optional:
+              type: boolean
+              description: >-
+                optional is whether a reward may have no value for the field
+                (D-185).
+
+                False unless set. No value is not zero: it hashes as 32 zero
+                bytes
+
+                (Tree format 4.1).
+          description: AttributeField is one attribute field of a reward type.
+        description: attribute_fields are the ordered attribute fields of its leaves.
+    description: |-
+      AlgorithmRewardType is a reward type as one algorithm lists it in a
+      network's code, within its distribution type (D-4, D-192). Its id is the
+      same in every algorithm that lists it; a later algorithm may give it other
+      attribute fields, or other optional ones. It applies on the dates whose
+      algorithm lists it, and has no dates of its own.
   distro.v2.ApprovalConfig:
     type: object
     properties:
@@ -19504,6 +19735,37 @@ definitions:
             description: >-
               max_prune_per_block is records pruned in one block; 0 disables
               pruning.
+          prune_claim_chunks:
+            type: boolean
+            description: >-
+              prune_claim_chunks is whether a CLOSED distribution's claim chunks
+              are
+
+              pruned (Technical reference 8.6, D-188). Off, the default, they
+              are kept
+
+              for good; the module still queues each distribution that closes
+              with
+
+              every reward and its whole total paid, so turning it on later
+              prunes the
+
+              earlier ones too. On, a queued distribution's chunks are pruned
+              only if,
+
+              read again first, it is CLOSED with leaves_claimed equal to R and
+
+              amount_claimed equal to its summary's reward_total; otherwise they
+              are
+
+              kept, the date leaves the queue and is not tried again, and
+
+              EventClaimChunksKept says why. A distribution that closes with
+              less than
+
+              its total paid is never queued, and the claim that closes it emits
+
+              EventClaimChunksKept.
       supply:
         description: supply is the supply check at each claim (D-164).
         type: object
@@ -19531,6 +19793,22 @@ definitions:
               of the reward coin the schedule's totals do not include, such as a
 
               genesis supply; 0 if they include all of it. At least 0; default
+              0.
+          max_supply:
+            type: string
+            description: >-
+              max_supply is the most of the reward coin that can ever be in
+              supply, in
+
+              base units (D-189): a claim fails with ErrMaxSupplyExceeded if the
+              reward
+
+              coin's total supply plus what it pays would pass it. It counts
+              every coin
+
+              in supply, whoever minted it. 0, the default, means no maximum. At
+              least
+
               0.
       voting:
         description: voting is the voter groups (D-176, D-178).
@@ -19788,14 +20066,20 @@ definitions:
 
               the leaf hashes them sorted by the reward type ID strings' UTF-8
               bytes.
-          algorithm_version:
+          algorithm:
             type: integer
             format: int64
             description: >-
-              algorithm_version is the version the tree was calculated with. A
-              vote's
+              algorithm is the number of the algorithm the tree was calculated
+              with
 
-              must be the version active for its date (D-82).
+              (D-190). It must be the algorithm the network's code gives for the
+              date
+
+              (D-194): checked at each vote, at the tally, at finalization and
+              at each
+
+              claim.
           snapshot_height:
             type: string
             format: int64
@@ -20354,14 +20638,19 @@ definitions:
 
           the leaf hashes them sorted by the reward type ID strings' UTF-8
           bytes.
-      algorithm_version:
+      algorithm:
         type: integer
         format: int64
         description: >-
-          algorithm_version is the version the tree was calculated with. A
-          vote's
+          algorithm is the number of the algorithm the tree was calculated with
 
-          must be the version active for its date (D-82).
+          (D-190). It must be the algorithm the network's code gives for the
+          date
+
+          (D-194): checked at each vote, at the tally, at finalization and at
+          each
+
+          claim.
       snapshot_height:
         type: string
         format: int64
@@ -20380,7 +20669,7 @@ definitions:
       (D-76, D-172; Tree Format section 5) other than the leaf type and the
       fields the chain supplies (the chain ID, the distribution type and the
       date). The leaf's order is not the field numbers' order: the leaf holds
-      tree_format_version, then the chain's fields, then algorithm_version,
+      tree_format_version, then the chain's fields, then algorithm,
       snapshot_height, reward_denom, reward_count, reward_total, the hash of
       reward_type_totals and summary_leaf_count. It is also MsgVote's summary:
       a vote sends exactly the values that are stored.
@@ -20390,59 +20679,64 @@ definitions:
       id:
         type: string
         description: id matches [a-z0-9_]{1,32}, for example "network".
-      description:
-        type: string
-        description: description is free text.
       start_day:
         type: integer
         format: int64
-        description: |-
-          start_day is the type's first date, as a Unix day number, 1 or later.
-          It cannot change once the type has distributions.
+        description: >-
+          start_day is the type's first date, as a Unix day number: the
+          effective
+
+          date of the first algorithm that lists it. It cannot change once the
+
+          type has distributions.
       end_day:
         type: integer
         format: int64
         description: >-
-          end_day, when not 0, is the type's last date: no distribution is
-          created
+          end_day, when not 0, is the type's last date: the day before the first
 
-          after it, and its existing dates carry on. At least start_day.
+          later algorithm that leaves it out. No distribution is created after
+          it,
+
+          and its existing dates carry on.
     description: |-
-      DistributionType is a distribution type as a network defines it in its
-      code (D-136, D-137). The app passes its types to the keeper when it is
-      built; they are never stored, and change only in a software upgrade. Its
-      emission limits are the network's limit rules (D-61). Its reward types are
-      not part of it: each algorithm version the network's code defines lists
-      the reward types of each distribution type (FB-6).
+      DistributionType is a distribution type as the algorithms in a network's
+      code give it (D-137, D-192): its id, and its first and last dates worked
+      out from the algorithms. It is never stored, and changes only in a
+      software upgrade. Its emission limits are the network's limit rules
+      (D-61). Its reward types are listed by each algorithm that lists it.
   distro.v2.DistributionTypeEntry:
     type: object
     properties:
       distribution_type:
-        description: distribution_type is the definition from code.
+        description: distribution_type is the type with its first and last dates.
         type: object
         properties:
           id:
             type: string
             description: id matches [a-z0-9_]{1,32}, for example "network".
-          description:
-            type: string
-            description: description is free text.
           start_day:
             type: integer
             format: int64
             description: >-
-              start_day is the type's first date, as a Unix day number, 1 or
-              later.
+              start_day is the type's first date, as a Unix day number: the
+              effective
 
-              It cannot change once the type has distributions.
+              date of the first algorithm that lists it. It cannot change once
+              the
+
+              type has distributions.
           end_day:
             type: integer
             format: int64
             description: >-
-              end_day, when not 0, is the type's last date: no distribution is
-              created
+              end_day, when not 0, is the type's last date: the day before the
+              first
 
-              after it, and its existing dates carry on. At least start_day.
+              later algorithm that leaves it out. No distribution is created
+              after it,
+
+              and its existing dates carry on.
       state:
         description: >-
           state is the type's state: the last finalized date and the pause. It
@@ -20459,13 +20753,17 @@ definitions:
             format: int64
             description: >-
               last_finalized_day is the type's last finalized date. It starts at
+              the
 
-              start_day - 1 and is set to each date as it is finalized. The
-              block
+              day before the type's first date and is set to each date as it is
 
-              step walks the type's dates from the day after it. Every date from
+              finalized. The block step walks the type's dates from the day
+              after it.
 
-              start_day to it is FINALIZED or CLOSED, and no later date is.
+              Every date from the first date to it is FINALIZED or CLOSED, and
+              no
+
+              later date is.
           pause:
             description: >-
               pause is the type's current pause, unset when the type is not
@@ -20496,10 +20794,11 @@ definitions:
             type: integer
             format: int64
             description: >-
-              start_day is the type's first date in code when this record was
+              start_day is the type's first date, worked out from the algorithms
+              in
 
-              written, or rewritten after the first date moved before the type
-              had a
+              code, when this record was written, or rewritten after the first
+              date moved before the type had a
 
               distribution. While the chain runs it equals the first date in
               code. The
@@ -20555,8 +20854,8 @@ definitions:
 
               record. Added by this plan; the design's record has no such field.
     description: |-
-      DistributionTypeEntry is a distribution type's definition from code with
-      its state.
+      DistributionTypeEntry is a distribution type, with its first and last
+      dates worked out from the algorithms in code, and its state.
   distro.v2.DistributionTypePause:
     type: object
     properties:
@@ -20590,11 +20889,17 @@ definitions:
       last_finalized_day:
         type: integer
         format: int64
-        description: |-
-          last_finalized_day is the type's last finalized date. It starts at
-          start_day - 1 and is set to each date as it is finalized. The block
-          step walks the type's dates from the day after it. Every date from
-          start_day to it is FINALIZED or CLOSED, and no later date is.
+        description: >-
+          last_finalized_day is the type's last finalized date. It starts at the
+
+          day before the type's first date and is set to each date as it is
+
+          finalized. The block step walks the type's dates from the day after
+          it.
+
+          Every date from the first date to it is FINALIZED or CLOSED, and no
+
+          later date is.
       pause:
         description: pause is the type's current pause, unset when the type is not paused.
         type: object
@@ -20623,9 +20928,10 @@ definitions:
         type: integer
         format: int64
         description: >-
-          start_day is the type's first date in code when this record was
+          start_day is the type's first date, worked out from the algorithms in
 
-          written, or rewritten after the first date moved before the type had a
+          code, when this record was written, or rewritten after the first date
+          moved before the type had a
 
           distribution. While the chain runs it equals the first date in code.
           The
@@ -20688,21 +20994,7 @@ definitions:
           base_decimals is the number of decimals of the reward denom's base
           unit,
 
-          from 0 to 36. No algorithm version's precision may exceed it.
-      supply_cap:
-        type: string
-        description: >-
-          supply_cap, when set, bounds emitted_before + minted_total across
-          every
-
-          type, in base units. Unset means no cap.
-      emitted_before:
-        type: string
-        description: >-
-          emitted_before is what was emitted outside this module, for example by
-          a
-
-          mechanism it replaced, in base units.
+          from 0 to 36. No algorithm's precision may exceed it.
     description: |-
       EmissionSettings are the module-wide emission values a network sets at
       genesis or in the upgrade that adds the module. No message changes them:
@@ -21074,6 +21366,34 @@ definitions:
         description: >-
           max_prune_per_block is records pruned in one block; 0 disables
           pruning.
+      prune_claim_chunks:
+        type: boolean
+        description: >-
+          prune_claim_chunks is whether a CLOSED distribution's claim chunks are
+
+          pruned (Technical reference 8.6, D-188). Off, the default, they are
+          kept
+
+          for good; the module still queues each distribution that closes with
+
+          every reward and its whole total paid, so turning it on later prunes
+          the
+
+          earlier ones too. On, a queued distribution's chunks are pruned only
+          if,
+
+          read again first, it is CLOSED with leaves_claimed equal to R and
+
+          amount_claimed equal to its summary's reward_total; otherwise they are
+
+          kept, the date leaves the queue and is not tried again, and
+
+          EventClaimChunksKept says why. A distribution that closes with less
+          than
+
+          its total paid is never queued, and the claim that closes it emits
+
+          EventClaimChunksKept.
     description: PerformanceConfig are limits on work per block.
   distro.v2.QueryActionsResponse:
     type: object
@@ -21091,24 +21411,162 @@ definitions:
           unscoped is the subset granted module-wide, with an empty scope. Every
           other action names a distribution type.
     description: QueryActionsResponse is the response type for Query/Actions.
-  distro.v2.QueryActiveAlgorithmVersionResponse:
+  distro.v2.QueryActiveAlgorithmResponse:
     type: object
     properties:
-      algorithm_version:
-        description: algorithm_version is the active version's record.
+      entry:
+        description: entry is the algorithm, with whether the limit rules support it.
         type: object
         properties:
-          version:
-            type: integer
-            format: int64
-            description: version is greater than every earlier version.
-          effective_day:
-            type: integer
-            format: int64
-            description: effective_day is the first Unix day the version applies to.
+          algorithm:
+            description: >-
+              algorithm is the algorithm: its number, its effective date, and
+              its
+
+              distribution types with their reward types and attribute fields,
+              in id
+
+              order.
+            type: object
+            properties:
+              number:
+                type: integer
+                format: int64
+                description: >-
+                  number is at least 1. Numbers and effective dates both
+                  strictly
+
+                  increase.
+              effective_day:
+                type: integer
+                format: int64
+                description: effective_day is the first Unix day the algorithm applies to.
+              distribution_types:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      description: id matches [a-z0-9_]{1,32}, for example "network".
+                    reward_types:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                            description: >-
+                              id starts with its distribution type's id and a
+                              dot, and matches
+
+                              [a-z0-9._]{1,64}, for example "network.node.lite".
+                              It is at most 32
+
+                              bytes unless the network's config allows longer
+                              ones
+
+                              (limits.allow_long_reward_type_ids).
+                          attribute_fields:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                name:
+                                  type: string
+                                  description: name is unique within the reward type.
+                                kind:
+                                  description: kind is the field's kind.
+                                  type: string
+                                  enum:
+                                    - ATTRIBUTE_KIND_UNSPECIFIED
+                                    - ATTRIBUTE_KIND_DATE
+                                    - ATTRIBUTE_KIND_UINT
+                                    - ATTRIBUTE_KIND_ADDRESS
+                                    - ATTRIBUTE_KIND_BYTES32
+                                  default: ATTRIBUTE_KIND_UNSPECIFIED
+                                optional:
+                                  type: boolean
+                                  description: >-
+                                    optional is whether a reward may have no
+                                    value for the field (D-185).
+
+                                    False unless set. No value is not zero: it
+                                    hashes as 32 zero bytes
+
+                                    (Tree format 4.1).
+                              description: >-
+                                AttributeField is one attribute field of a
+                                reward type.
+                            description: >-
+                              attribute_fields are the ordered attribute fields
+                              of its leaves.
+                        description: >-
+                          AlgorithmRewardType is a reward type as one algorithm
+                          lists it in a
+
+                          network's code, within its distribution type (D-4,
+                          D-192). Its id is the
+
+                          same in every algorithm that lists it; a later
+                          algorithm may give it other
+
+                          attribute fields, or other optional ones. It applies
+                          on the dates whose
+
+                          algorithm lists it, and has no dates of its own.
+                      description: >-
+                        reward_types are its reward types under the algorithm:
+                        at least one.
+                  description: >-
+                    AlgorithmDistributionType is one distribution type as an
+                    algorithm lists
+
+                    it: the type has a distribution on the algorithm's dates,
+                    with these
+
+                    reward types (D-192).
+                description: >-
+                  distribution_types are the types that have a distribution on
+                  its dates.
+          limits_supported:
+            type: boolean
+            description: >-
+              limits_supported is whether the network's limit rules give limits
+              for
+
+              the algorithm. They are read, as a vote reads them, for each
+
+              distribution type it lists, on the algorithm's effective date.
+          limits_reason:
+            type: string
+            description: >-
+              limits_reason is empty when limits_supported is true, and
+              otherwise
+
+              why the first type that failed could not be read:
+
+              unsupported_algorithm, error or panic (D-150).
+          limits_detail:
+            type: string
+            description: >-
+              limits_detail is the algorithm number for unsupported_algorithm,
+              the
+
+              error's message for error, and empty for panic.
+          limits_distribution_type:
+            type: string
+            description: >-
+              limits_distribution_type and limits_day are the type and date
+              whose
+
+              read failed, when limits_supported is false.
+          limits_day:
+            type: string
+            description: limits_day is a YYYY-MM-DD date.
     description: |-
-      QueryActiveAlgorithmVersionResponse is the response type for
-      Query/ActiveAlgorithmVersion: the version active for the day. Its
+      QueryActiveAlgorithmResponse is the response type for
+      Query/ActiveAlgorithm: the algorithm the running code gives the date. Its
       precision is in the network's code, not on chain (D-170), and so is the
       date's tree format version (Query/TreeFormatVersion, D-173).
   distro.v2.QueryAgentChangesResponse:
@@ -21127,138 +21585,369 @@ definitions:
         format: int64
         description: limit is voting.agents.max_changes_per_day.
     description: QueryAgentChangesResponse is the response type for Query/AgentChanges.
-  distro.v2.QueryAlgorithmVersionResponse:
+  distro.v2.QueryAlgorithmResponse:
     type: object
     properties:
-      algorithm_version:
+      entry:
         type: object
         properties:
-          version:
-            type: integer
-            format: int64
-            description: version is greater than every earlier version.
-          effective_day:
-            type: integer
-            format: int64
-            description: effective_day is the first Unix day the version applies to.
+          algorithm:
+            description: >-
+              algorithm is the algorithm: its number, its effective date, and
+              its
+
+              distribution types with their reward types and attribute fields,
+              in id
+
+              order.
+            type: object
+            properties:
+              number:
+                type: integer
+                format: int64
+                description: >-
+                  number is at least 1. Numbers and effective dates both
+                  strictly
+
+                  increase.
+              effective_day:
+                type: integer
+                format: int64
+                description: effective_day is the first Unix day the algorithm applies to.
+              distribution_types:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      description: id matches [a-z0-9_]{1,32}, for example "network".
+                    reward_types:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                            description: >-
+                              id starts with its distribution type's id and a
+                              dot, and matches
+
+                              [a-z0-9._]{1,64}, for example "network.node.lite".
+                              It is at most 32
+
+                              bytes unless the network's config allows longer
+                              ones
+
+                              (limits.allow_long_reward_type_ids).
+                          attribute_fields:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                name:
+                                  type: string
+                                  description: name is unique within the reward type.
+                                kind:
+                                  description: kind is the field's kind.
+                                  type: string
+                                  enum:
+                                    - ATTRIBUTE_KIND_UNSPECIFIED
+                                    - ATTRIBUTE_KIND_DATE
+                                    - ATTRIBUTE_KIND_UINT
+                                    - ATTRIBUTE_KIND_ADDRESS
+                                    - ATTRIBUTE_KIND_BYTES32
+                                  default: ATTRIBUTE_KIND_UNSPECIFIED
+                                optional:
+                                  type: boolean
+                                  description: >-
+                                    optional is whether a reward may have no
+                                    value for the field (D-185).
+
+                                    False unless set. No value is not zero: it
+                                    hashes as 32 zero bytes
+
+                                    (Tree format 4.1).
+                              description: >-
+                                AttributeField is one attribute field of a
+                                reward type.
+                            description: >-
+                              attribute_fields are the ordered attribute fields
+                              of its leaves.
+                        description: >-
+                          AlgorithmRewardType is a reward type as one algorithm
+                          lists it in a
+
+                          network's code, within its distribution type (D-4,
+                          D-192). Its id is the
+
+                          same in every algorithm that lists it; a later
+                          algorithm may give it other
+
+                          attribute fields, or other optional ones. It applies
+                          on the dates whose
+
+                          algorithm lists it, and has no dates of its own.
+                      description: >-
+                        reward_types are its reward types under the algorithm:
+                        at least one.
+                  description: >-
+                    AlgorithmDistributionType is one distribution type as an
+                    algorithm lists
+
+                    it: the type has a distribution on the algorithm's dates,
+                    with these
+
+                    reward types (D-192).
+                description: >-
+                  distribution_types are the types that have a distribution on
+                  its dates.
+          limits_supported:
+            type: boolean
+            description: >-
+              limits_supported is whether the network's limit rules give limits
+              for
+
+              the algorithm. They are read, as a vote reads them, for each
+
+              distribution type it lists, on the algorithm's effective date.
+          limits_reason:
+            type: string
+            description: >-
+              limits_reason is empty when limits_supported is true, and
+              otherwise
+
+              why the first type that failed could not be read:
+
+              unsupported_algorithm, error or panic (D-150).
+          limits_detail:
+            type: string
+            description: >-
+              limits_detail is the algorithm number for unsupported_algorithm,
+              the
+
+              error's message for error, and empty for panic.
+          limits_distribution_type:
+            type: string
+            description: >-
+              limits_distribution_type and limits_day are the type and date
+              whose
+
+              read failed, when limits_supported is false.
+          limits_day:
+            type: string
+            description: limits_day is a YYYY-MM-DD date.
         description: >-
-          AlgorithmVersion is a registered algorithm version (D-82, D-83, D-170,
+          AlgorithmEntry is one algorithm from the running code, with whether
+          the
 
-          D-173): a number and an effective date. It names no tree format: each
-
-          network's code sets which SDK Tree Format version a date uses.
-
-          Key version. Version N applies to the dates from its effective_day
-          until
-
-          the next version's. It has no status. It can be updated or removed
-          only
-
-          before it takes effect: while its effective_day is on or after the
-          date of
-
-          the block. What the version changes, and why, is in the governance
-
-          proposal that registers it; who registered it and when is in its
-          event.
-    description: >-
-      QueryAlgorithmVersionResponse is the response type for
-      Query/AlgorithmVersion.
-  distro.v2.QueryAlgorithmVersionsInUseResponse:
+          network's limit rules support it (D-150, D-192).
+    description: QueryAlgorithmResponse is the response type for Query/Algorithm.
+  distro.v2.QueryAlgorithmsInUseResponse:
     type: object
     properties:
-      versions:
+      algorithms:
         type: array
         items:
           type: object
           properties:
-            algorithm_version:
+            algorithm:
               type: integer
               format: int64
-              description: algorithm_version is the version number.
+              description: algorithm is the algorithm's number.
             defined:
               type: boolean
               description: >-
-                defined is whether the running code defines the version's reward
-                types.
+                defined is whether the running code still defines it. A node
+                does not
 
-                While it is false, votes and claims under it fail with
+                start while an approved, or a finalized and not closed,
+                distribution
 
-                ErrUnsupportedAlgorithmVersion (FB-6).
-          description: >-
-            AlgorithmVersionInUse is one algorithm version used by distributions
-            that
+                names one it does not define, or one other than the code's for
+                its
 
-            are not closed.
-        description: |-
-          versions are the versions in use, each once, in ascending order. A
-          distribution that is not closed counts under the algorithm version
-          stored with its approved summary, or, while it has none, under the
-          version active for its date, if one is.
+                date (D-194).
+          description: |-
+            AlgorithmInUse is one algorithm used by distributions that are not
+            closed.
+        description: >-
+          algorithms are the algorithms in use, each once, in ascending order. A
+
+          distribution that is not closed counts under the algorithm named in
+          its
+
+          approved summary, or, while it has none, under the algorithm the
+
+          running code gives its date, if one does.
     description: |-
-      QueryAlgorithmVersionsInUseResponse is the response type for
-      Query/AlgorithmVersionsInUse.
-  distro.v2.QueryAlgorithmVersionsResponse:
+      QueryAlgorithmsInUseResponse is the response type for
+      Query/AlgorithmsInUse.
+  distro.v2.QueryAlgorithmsResponse:
     type: object
     properties:
-      algorithm_versions:
+      entries:
         type: array
         items:
           type: object
           properties:
-            version:
-              type: integer
-              format: int64
-              description: version is greater than every earlier version.
-            effective_day:
-              type: integer
-              format: int64
-              description: effective_day is the first Unix day the version applies to.
+            algorithm:
+              description: >-
+                algorithm is the algorithm: its number, its effective date, and
+                its
+
+                distribution types with their reward types and attribute fields,
+                in id
+
+                order.
+              type: object
+              properties:
+                number:
+                  type: integer
+                  format: int64
+                  description: >-
+                    number is at least 1. Numbers and effective dates both
+                    strictly
+
+                    increase.
+                effective_day:
+                  type: integer
+                  format: int64
+                  description: >-
+                    effective_day is the first Unix day the algorithm applies
+                    to.
+                distribution_types:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        description: id matches [a-z0-9_]{1,32}, for example "network".
+                      reward_types:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: >-
+                                id starts with its distribution type's id and a
+                                dot, and matches
+
+                                [a-z0-9._]{1,64}, for example
+                                "network.node.lite". It is at most 32
+
+                                bytes unless the network's config allows longer
+                                ones
+
+                                (limits.allow_long_reward_type_ids).
+                            attribute_fields:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  name:
+                                    type: string
+                                    description: name is unique within the reward type.
+                                  kind:
+                                    description: kind is the field's kind.
+                                    type: string
+                                    enum:
+                                      - ATTRIBUTE_KIND_UNSPECIFIED
+                                      - ATTRIBUTE_KIND_DATE
+                                      - ATTRIBUTE_KIND_UINT
+                                      - ATTRIBUTE_KIND_ADDRESS
+                                      - ATTRIBUTE_KIND_BYTES32
+                                    default: ATTRIBUTE_KIND_UNSPECIFIED
+                                  optional:
+                                    type: boolean
+                                    description: >-
+                                      optional is whether a reward may have no
+                                      value for the field (D-185).
+
+                                      False unless set. No value is not zero: it
+                                      hashes as 32 zero bytes
+
+                                      (Tree format 4.1).
+                                description: >-
+                                  AttributeField is one attribute field of a
+                                  reward type.
+                              description: >-
+                                attribute_fields are the ordered attribute
+                                fields of its leaves.
+                          description: >-
+                            AlgorithmRewardType is a reward type as one
+                            algorithm lists it in a
+
+                            network's code, within its distribution type (D-4,
+                            D-192). Its id is the
+
+                            same in every algorithm that lists it; a later
+                            algorithm may give it other
+
+                            attribute fields, or other optional ones. It applies
+                            on the dates whose
+
+                            algorithm lists it, and has no dates of its own.
+                        description: >-
+                          reward_types are its reward types under the algorithm:
+                          at least one.
+                    description: >-
+                      AlgorithmDistributionType is one distribution type as an
+                      algorithm lists
+
+                      it: the type has a distribution on the algorithm's dates,
+                      with these
+
+                      reward types (D-192).
+                  description: >-
+                    distribution_types are the types that have a distribution on
+                    its dates.
+            limits_supported:
+              type: boolean
+              description: >-
+                limits_supported is whether the network's limit rules give
+                limits for
+
+                the algorithm. They are read, as a vote reads them, for each
+
+                distribution type it lists, on the algorithm's effective date.
+            limits_reason:
+              type: string
+              description: >-
+                limits_reason is empty when limits_supported is true, and
+                otherwise
+
+                why the first type that failed could not be read:
+
+                unsupported_algorithm, error or panic (D-150).
+            limits_detail:
+              type: string
+              description: >-
+                limits_detail is the algorithm number for unsupported_algorithm,
+                the
+
+                error's message for error, and empty for panic.
+            limits_distribution_type:
+              type: string
+              description: >-
+                limits_distribution_type and limits_day are the type and date
+                whose
+
+                read failed, when limits_supported is false.
+            limits_day:
+              type: string
+              description: limits_day is a YYYY-MM-DD date.
           description: >-
-            AlgorithmVersion is a registered algorithm version (D-82, D-83,
-            D-170,
+            AlgorithmEntry is one algorithm from the running code, with whether
+            the
 
-            D-173): a number and an effective date. It names no tree format:
-            each
-
-            network's code sets which SDK Tree Format version a date uses.
-
-            Key version. Version N applies to the dates from its effective_day
-            until
-
-            the next version's. It has no status. It can be updated or removed
-            only
-
-            before it takes effect: while its effective_day is on or after the
-            date of
-
-            the block. What the version changes, and why, is in the governance
-
-            proposal that registers it; who registered it and when is in its
-            event.
-        description: algorithm_versions are the records, in version order.
-      pagination:
-        description: pagination is the page response.
-        type: object
-        properties:
-          next_key:
-            type: string
-            format: byte
-            description: |-
-              next_key is the key to be passed to PageRequest.key to
-              query the next page most efficiently. It will be empty if
-              there are no more results.
-          total:
-            type: string
-            format: uint64
-            title: >-
-              total is total number of results available if
-              PageRequest.count_total
-
-              was set, its value is undefined otherwise
-    description: >-
-      QueryAlgorithmVersionsResponse is the response type for
-      Query/AlgorithmVersions.
+            network's limit rules support it (D-150, D-192).
+        description: |-
+          entries are the algorithms in the running code, in number order. The
+          list is fixed in code and bounded, so it is not paginated.
+    description: QueryAlgorithmsResponse is the response type for Query/Algorithms.
   distro.v2.QueryCanResponse:
     type: object
     properties:
@@ -21864,6 +22553,39 @@ definitions:
                 description: >-
                   max_prune_per_block is records pruned in one block; 0 disables
                   pruning.
+              prune_claim_chunks:
+                type: boolean
+                description: >-
+                  prune_claim_chunks is whether a CLOSED distribution's claim
+                  chunks are
+
+                  pruned (Technical reference 8.6, D-188). Off, the default,
+                  they are kept
+
+                  for good; the module still queues each distribution that
+                  closes with
+
+                  every reward and its whole total paid, so turning it on later
+                  prunes the
+
+                  earlier ones too. On, a queued distribution's chunks are
+                  pruned only if,
+
+                  read again first, it is CLOSED with leaves_claimed equal to R
+                  and
+
+                  amount_claimed equal to its summary's reward_total; otherwise
+                  they are
+
+                  kept, the date leaves the queue and is not tried again, and
+
+                  EventClaimChunksKept says why. A distribution that closes with
+                  less than
+
+                  its total paid is never queued, and the claim that closes it
+                  emits
+
+                  EventClaimChunksKept.
           supply:
             description: supply is the supply check at each claim (D-164).
             type: object
@@ -21893,6 +22615,22 @@ definitions:
 
                   genesis supply; 0 if they include all of it. At least 0;
                   default 0.
+              max_supply:
+                type: string
+                description: >-
+                  max_supply is the most of the reward coin that can ever be in
+                  supply, in
+
+                  base units (D-189): a claim fails with ErrMaxSupplyExceeded if
+                  the reward
+
+                  coin's total supply plus what it pays would pass it. It counts
+                  every coin
+
+                  in supply, whoever minted it. 0, the default, means no
+                  maximum. At least
+
+                  0.
           voting:
             description: voting is the voter groups (D-176, D-178).
             type: object
@@ -22163,14 +22901,20 @@ definitions:
 
                   the leaf hashes them sorted by the reward type ID strings'
                   UTF-8 bytes.
-              algorithm_version:
+              algorithm:
                 type: integer
                 format: int64
                 description: >-
-                  algorithm_version is the version the tree was calculated with.
-                  A vote's
+                  algorithm is the number of the algorithm the tree was
+                  calculated with
 
-                  must be the version active for its date (D-82).
+                  (D-190). It must be the algorithm the network's code gives for
+                  the date
+
+                  (D-194): checked at each vote, at the tally, at finalization
+                  and at each
+
+                  claim.
               snapshot_height:
                 type: string
                 format: int64
@@ -23066,31 +23810,34 @@ definitions:
         type: object
         properties:
           distribution_type:
-            description: distribution_type is the definition from code.
+            description: distribution_type is the type with its first and last dates.
             type: object
             properties:
               id:
                 type: string
                 description: id matches [a-z0-9_]{1,32}, for example "network".
-              description:
-                type: string
-                description: description is free text.
               start_day:
                 type: integer
                 format: int64
                 description: >-
-                  start_day is the type's first date, as a Unix day number, 1 or
-                  later.
+                  start_day is the type's first date, as a Unix day number: the
+                  effective
 
-                  It cannot change once the type has distributions.
+                  date of the first algorithm that lists it. It cannot change
+                  once the
+
+                  type has distributions.
               end_day:
                 type: integer
                 format: int64
                 description: >-
-                  end_day, when not 0, is the type's last date: no distribution
-                  is created
+                  end_day, when not 0, is the type's last date: the day before
+                  the first
 
-                  after it, and its existing dates carry on. At least start_day.
+                  later algorithm that leaves it out. No distribution is created
+                  after it,
+
+                  and its existing dates carry on.
           state:
             description: >-
               state is the type's state: the last finalized date and the pause.
@@ -23107,15 +23854,18 @@ definitions:
                 format: int64
                 description: >-
                   last_finalized_day is the type's last finalized date. It
-                  starts at
+                  starts at the
 
-                  start_day - 1 and is set to each date as it is finalized. The
-                  block
+                  day before the type's first date and is set to each date as it
+                  is
 
-                  step walks the type's dates from the day after it. Every date
-                  from
+                  finalized. The block step walks the type's dates from the day
+                  after it.
 
-                  start_day to it is FINALIZED or CLOSED, and no later date is.
+                  Every date from the first date to it is FINALIZED or CLOSED,
+                  and no
+
+                  later date is.
               pause:
                 description: >-
                   pause is the type's current pause, unset when the type is not
@@ -23146,11 +23896,11 @@ definitions:
                 type: integer
                 format: int64
                 description: >-
-                  start_day is the type's first date in code when this record
-                  was
+                  start_day is the type's first date, worked out from the
+                  algorithms in
 
-                  written, or rewritten after the first date moved before the
-                  type had a
+                  code, when this record was written, or rewritten after the
+                  first date moved before the type had a
 
                   distribution. While the chain runs it equals the first date in
                   code. The
@@ -23206,11 +23956,9 @@ definitions:
 
                   record. Added by this plan; the design's record has no such
                   field.
-        description: >-
-          DistributionTypeEntry is a distribution type's definition from code
-          with
-
-          its state.
+        description: |-
+          DistributionTypeEntry is a distribution type, with its first and last
+          dates worked out from the algorithms in code, and its state.
     description: >-
       QueryDistributionTypeResponse is the response type for
       Query/DistributionType.
@@ -23223,32 +23971,34 @@ definitions:
           type: object
           properties:
             distribution_type:
-              description: distribution_type is the definition from code.
+              description: distribution_type is the type with its first and last dates.
               type: object
               properties:
                 id:
                   type: string
                   description: id matches [a-z0-9_]{1,32}, for example "network".
-                description:
-                  type: string
-                  description: description is free text.
                 start_day:
                   type: integer
                   format: int64
                   description: >-
-                    start_day is the type's first date, as a Unix day number, 1
-                    or later.
+                    start_day is the type's first date, as a Unix day number:
+                    the effective
 
-                    It cannot change once the type has distributions.
+                    date of the first algorithm that lists it. It cannot change
+                    once the
+
+                    type has distributions.
                 end_day:
                   type: integer
                   format: int64
                   description: >-
-                    end_day, when not 0, is the type's last date: no
-                    distribution is created
+                    end_day, when not 0, is the type's last date: the day before
+                    the first
 
-                    after it, and its existing dates carry on. At least
-                    start_day.
+                    later algorithm that leaves it out. No distribution is
+                    created after it,
+
+                    and its existing dates carry on.
             state:
               description: >-
                 state is the type's state: the last finalized date and the
@@ -23265,16 +24015,18 @@ definitions:
                   format: int64
                   description: >-
                     last_finalized_day is the type's last finalized date. It
-                    starts at
+                    starts at the
 
-                    start_day - 1 and is set to each date as it is finalized.
-                    The block
+                    day before the type's first date and is set to each date as
+                    it is
 
-                    step walks the type's dates from the day after it. Every
-                    date from
+                    finalized. The block step walks the type's dates from the
+                    day after it.
 
-                    start_day to it is FINALIZED or CLOSED, and no later date
-                    is.
+                    Every date from the first date to it is FINALIZED or CLOSED,
+                    and no
+
+                    later date is.
                 pause:
                   description: >-
                     pause is the type's current pause, unset when the type is
@@ -23305,11 +24057,11 @@ definitions:
                   type: integer
                   format: int64
                   description: >-
-                    start_day is the type's first date in code when this record
-                    was
+                    start_day is the type's first date, worked out from the
+                    algorithms in
 
-                    written, or rewritten after the first date moved before the
-                    type had a
+                    code, when this record was written, or rewritten after the
+                    first date moved before the type had a
 
                     distribution. While the chain runs it equals the first date
                     in code. The
@@ -23366,10 +24118,10 @@ definitions:
                     record. Added by this plan; the design's record has no such
                     field.
           description: >-
-            DistributionTypeEntry is a distribution type's definition from code
-            with
+            DistributionTypeEntry is a distribution type, with its first and
+            last
 
-            its state.
+            dates worked out from the algorithms in code, and its state.
         description: |-
           entries are the types with their states, in id order. The list is
           fixed in code and bounded, so it is not paginated.
@@ -23501,14 +24253,20 @@ definitions:
 
                     the leaf hashes them sorted by the reward type ID strings'
                     UTF-8 bytes.
-                algorithm_version:
+                algorithm:
                   type: integer
                   format: int64
                   description: >-
-                    algorithm_version is the version the tree was calculated
-                    with. A vote's
+                    algorithm is the number of the algorithm the tree was
+                    calculated with
 
-                    must be the version active for its date (D-82).
+                    (D-190). It must be the algorithm the network's code gives
+                    for the date
+
+                    (D-194): checked at each vote, at the tally, at finalization
+                    and at each
+
+                    claim.
                 snapshot_height:
                   type: string
                   format: int64
@@ -23692,21 +24450,7 @@ definitions:
               base_decimals is the number of decimals of the reward denom's base
               unit,
 
-              from 0 to 36. No algorithm version's precision may exceed it.
-          supply_cap:
-            type: string
-            description: >-
-              supply_cap, when set, bounds emitted_before + minted_total across
-              every
-
-              type, in base units. Unset means no cap.
-          emitted_before:
-            type: string
-            description: >-
-              emitted_before is what was emitted outside this module, for
-              example by a
-
-              mechanism it replaced, in base units.
+              from 0 to 36. No algorithm's precision may exceed it.
     description: >-
       QueryEmissionSettingsResponse is the response type for
       Query/EmissionSettings.
@@ -23884,7 +24628,7 @@ definitions:
         type: string
         description: |-
           allocation is the maximum, in base units, already truncated to the
-          algorithm version's precision.
+          algorithm's precision.
       reward_type_limits:
         type: array
         items:
@@ -23917,12 +24661,12 @@ definitions:
 
             truncation to a precision (D-170). It is never stored.
         description: reward_type_limits are the reward-type groups within it.
-      algorithm_version:
+      algorithm:
         type: integer
         format: int64
         description: |-
-          algorithm_version is the version in effect for the date, which the
-          limits were read for (D-149).
+          algorithm is the number of the algorithm the running code gives the
+          date, which the limits were read for (D-149).
     description: |-
       QueryLimitsResponse is the response type for Query/Limits: the limits the
       network's code gives the date now. The date need not have a distribution
@@ -24091,9 +24835,6 @@ definitions:
               bytes unless the network's config allows longer ones
 
               (limits.allow_long_reward_type_ids).
-          description:
-            type: string
-            description: description is free text.
           attribute_fields:
             type: array
             items:
@@ -24125,24 +24866,18 @@ definitions:
               description: AttributeField is one attribute field of a reward type.
             description: attribute_fields are the ordered attribute fields of its leaves.
         description: >-
-          RewardType is a reward type as one algorithm version defines it in a
+          AlgorithmRewardType is a reward type as one algorithm lists it in a
 
-          network's code, within its distribution type (D-4, D-137, FB-6). Its
-          id
+          network's code, within its distribution type (D-4, D-192). Its id is
+          the
 
-          and description are the same in every version that lists it; a later
+          same in every algorithm that lists it; a later algorithm may give it
+          other
 
-          version may give it other attribute fields, or other optional ones. It
+          attribute fields, or other optional ones. It applies on the dates
+          whose
 
-          applies on the dates whose algorithm version lists it.
-      fingerprint:
-        type: string
-        format: byte
-        description: >-
-          fingerprint is the version's fingerprint: SHA-256 of its reward types,
-
-          attribute fields, with which are optional
-          (types.AlgorithmVersionFingerprint).
+          algorithm lists it, and has no dates of its own.
     description: QueryRewardTypeResponse is the response type for Query/RewardType.
   distro.v2.QueryRewardTypesResponse:
     type: object
@@ -24163,9 +24898,6 @@ definitions:
                 bytes unless the network's config allows longer ones
 
                 (limits.allow_long_reward_type_ids).
-            description:
-              type: string
-              description: description is free text.
             attribute_fields:
               type: array
               items:
@@ -24197,27 +24929,21 @@ definitions:
                 description: AttributeField is one attribute field of a reward type.
               description: attribute_fields are the ordered attribute fields of its leaves.
           description: >-
-            RewardType is a reward type as one algorithm version defines it in a
+            AlgorithmRewardType is a reward type as one algorithm lists it in a
 
-            network's code, within its distribution type (D-4, D-137, FB-6). Its
-            id
+            network's code, within its distribution type (D-4, D-192). Its id is
+            the
 
-            and description are the same in every version that lists it; a later
+            same in every algorithm that lists it; a later algorithm may give it
+            other
 
-            version may give it other attribute fields, or other optional ones.
-            It
+            attribute fields, or other optional ones. It applies on the dates
+            whose
 
-            applies on the dates whose algorithm version lists it.
+            algorithm lists it, and has no dates of its own.
         description: |-
-          reward_types are the version's definitions, in id order. The list is
+          reward_types are the algorithm's definitions, in id order. The list is
           fixed in code and bounded, so it is not paginated.
-      fingerprint:
-        type: string
-        format: byte
-        description: |-
-          fingerprint is the version's fingerprint, of every distribution type's
-          reward types whatever distribution_type selects
-          (types.AlgorithmVersionFingerprint).
     description: QueryRewardTypesResponse is the response type for Query/RewardTypes.
   distro.v2.QueryRootTalliesResponse:
     type: object
@@ -24605,125 +25331,6 @@ definitions:
 
               was set, its value is undefined otherwise
     description: QuerySnapshotsResponse is the response type for Query/Snapshots.
-  distro.v2.QuerySupportedAlgorithmVersionsResponse:
-    type: object
-    properties:
-      versions:
-        type: array
-        items:
-          type: object
-          properties:
-            algorithm_version:
-              type: object
-              properties:
-                version:
-                  type: integer
-                  format: int64
-                  description: version is greater than every earlier version.
-                effective_day:
-                  type: integer
-                  format: int64
-                  description: effective_day is the first Unix day the version applies to.
-              description: >-
-                AlgorithmVersion is a registered algorithm version (D-82, D-83,
-                D-170,
-
-                D-173): a number and an effective date. It names no tree format:
-                each
-
-                network's code sets which SDK Tree Format version a date uses.
-
-                Key version. Version N applies to the dates from its
-                effective_day until
-
-                the next version's. It has no status. It can be updated or
-                removed only
-
-                before it takes effect: while its effective_day is on or after
-                the date of
-
-                the block. What the version changes, and why, is in the
-                governance
-
-                proposal that registers it; who registered it and when is in its
-                event.
-            limits_supported:
-              type: boolean
-              description: >-
-                limits_supported is whether the network's limit rules give
-                limits for
-
-                the version. They are read, as a vote reads them, for each
-
-                distribution type on the first date the type has under the
-                version; a
-
-                type with no date under it is skipped, and a version no type has
-                a
-
-                date under is reported as supported.
-            limits_reason:
-              type: string
-              description: >-
-                limits_reason is empty when limits_supported is true, and
-                otherwise
-
-                why the first type that failed could not be read:
-                unsupported_version,
-
-                error or panic (D-150).
-            limits_detail:
-              type: string
-              description: |-
-                limits_detail is the version number for unsupported_version, the
-                error's message for error, and empty for panic.
-            limits_distribution_type:
-              type: string
-              description: >-
-                limits_distribution_type and limits_day are the type and date
-                whose
-
-                read failed, when limits_supported is false.
-            limits_day:
-              type: string
-              description: limits_day is a YYYY-MM-DD date.
-            reward_types_defined:
-              type: boolean
-              description: >-
-                reward_types_defined is whether the running code defines the
-                version's
-
-                reward types. While it is false, registering the version, and
-                votes and
-
-                claims under it, fail with ErrUnsupportedAlgorithmVersion
-                (FB-6).
-          description: |-
-            AlgorithmVersionSupport says whether the running code supports one
-            registered algorithm version.
-        description: versions are the registered versions, in version order.
-      pagination:
-        description: pagination is the page response.
-        type: object
-        properties:
-          next_key:
-            type: string
-            format: byte
-            description: |-
-              next_key is the key to be passed to PageRequest.key to
-              query the next page most efficiently. It will be empty if
-              there are no more results.
-          total:
-            type: string
-            format: uint64
-            title: >-
-              total is total number of results available if
-              PageRequest.count_total
-
-              was set, its value is undefined otherwise
-    description: |-
-      QuerySupportedAlgorithmVersionsResponse is the response type for
-      Query/SupportedAlgorithmVersions.
   distro.v2.QueryTotalsResponse:
     type: object
     properties:
@@ -24774,6 +25381,11 @@ definitions:
         description: |-
           schedule_error is why the schedule cannot be read, empty when it can.
           A claim in this state fails with ErrLimitUnavailable (D-150).
+      max_supply:
+        type: string
+        description: |-
+          max_supply is the coded supply.max_supply, which the reward coin's
+          supply may not pass (D-189). Unset when it is 0, meaning no maximum.
     description: |-
       QueryTotalsResponse is the response type for Query/Totals. "Yesterday" is
       the day before the queried block's UTC date, the last day a claim in that
@@ -25111,7 +25723,7 @@ definitions:
 
           authorizing it again does not bring the vote back. A vote's algorithm
 
-          version is in its root's VotedRoot record.
+          is in its root's VotedRoot record.
       current_round:
         type: integer
         format: int64
@@ -25194,8 +25806,6 @@ definitions:
             summary:
               description: >-
                 summary is the distribution summary values, the algorithm
-                version
-
                 included.
               type: object
               properties:
@@ -25252,14 +25862,20 @@ definitions:
 
                     the leaf hashes them sorted by the reward type ID strings'
                     UTF-8 bytes.
-                algorithm_version:
+                algorithm:
                   type: integer
                   format: int64
                   description: >-
-                    algorithm_version is the version the tree was calculated
-                    with. A vote's
+                    algorithm is the number of the algorithm the tree was
+                    calculated with
 
-                    must be the version active for its date (D-82).
+                    (D-190). It must be the algorithm the network's code gives
+                    for the date
+
+                    (D-194): checked at each vote, at the tally, at finalization
+                    and at each
+
+                    claim.
                 snapshot_height:
                   type: string
                   format: int64
@@ -25412,7 +26028,7 @@ definitions:
             authorizing it again does not bring the vote back. A vote's
             algorithm
 
-            version is in its root's VotedRoot record.
+            is in its root's VotedRoot record.
         description: votes are the vote records, in (round, operator address) order.
       pagination:
         description: pagination is the page response.
@@ -25634,55 +26250,6 @@ definitions:
 
               was set, its value is undefined otherwise
     description: QueryWalletHoldsResponse is the response type for Query/WalletHolds.
-  distro.v2.RewardType:
-    type: object
-    properties:
-      id:
-        type: string
-        description: |-
-          id starts with its distribution type's id and a dot, and matches
-          [a-z0-9._]{1,64}, for example "network.node.lite". It is at most 32
-          bytes unless the network's config allows longer ones
-          (limits.allow_long_reward_type_ids).
-      description:
-        type: string
-        description: description is free text.
-      attribute_fields:
-        type: array
-        items:
-          type: object
-          properties:
-            name:
-              type: string
-              description: name is unique within the reward type.
-            kind:
-              description: kind is the field's kind.
-              type: string
-              enum:
-                - ATTRIBUTE_KIND_UNSPECIFIED
-                - ATTRIBUTE_KIND_DATE
-                - ATTRIBUTE_KIND_UINT
-                - ATTRIBUTE_KIND_ADDRESS
-                - ATTRIBUTE_KIND_BYTES32
-              default: ATTRIBUTE_KIND_UNSPECIFIED
-            optional:
-              type: boolean
-              description: >-
-                optional is whether a reward may have no value for the field
-                (D-185).
-
-                False unless set. No value is not zero: it hashes as 32 zero
-                bytes
-
-                (Tree format 4.1).
-          description: AttributeField is one attribute field of a reward type.
-        description: attribute_fields are the ordered attribute fields of its leaves.
-    description: |-
-      RewardType is a reward type as one algorithm version defines it in a
-      network's code, within its distribution type (D-4, D-137, FB-6). Its id
-      and description are the same in every version that lists it; a later
-      version may give it other attribute fields, or other optional ones. It
-      applies on the dates whose algorithm version lists it.
   distro.v2.RewardTypeAmount:
     type: object
     properties:
@@ -25836,7 +26403,23 @@ definitions:
           base is the supply the schedule starts from, in base units: any supply
           of the reward coin the schedule's totals do not include, such as a
           genesis supply; 0 if they include all of it. At least 0; default 0.
-    description: SupplyConfig is the supply check at each claim (D-164).
+      max_supply:
+        type: string
+        description: >-
+          max_supply is the most of the reward coin that can ever be in supply,
+          in
+
+          base units (D-189): a claim fails with ErrMaxSupplyExceeded if the
+          reward
+
+          coin's total supply plus what it pays would pass it. It counts every
+          coin
+
+          in supply, whoever minted it. 0, the default, means no maximum. At
+          least
+
+          0.
+    description: SupplyConfig is the supply checks at each claim (D-164, D-189).
   distro.v2.TallyRecord:
     type: object
     properties:
@@ -26289,7 +26872,7 @@ definitions:
       agent of the vote's operator, authorized no later than the vote, and the
       agent is an active node of the operator (P-20): revoking the agent and
       authorizing it again does not bring the vote back. A vote's algorithm
-      version is in its root's VotedRoot record.
+      is in its root's VotedRoot record.
   distro.v2.VotedRoot:
     type: object
     properties:
@@ -26317,9 +26900,7 @@ definitions:
         format: byte
         description: rewards_root is the rewards subtree root.
       summary:
-        description: |-
-          summary is the distribution summary values, the algorithm version
-          included.
+        description: summary is the distribution summary values, the algorithm included.
         type: object
         properties:
           tree_format_version:
@@ -26372,14 +26953,20 @@ definitions:
 
               the leaf hashes them sorted by the reward type ID strings' UTF-8
               bytes.
-          algorithm_version:
+          algorithm:
             type: integer
             format: int64
             description: >-
-              algorithm_version is the version the tree was calculated with. A
-              vote's
+              algorithm is the number of the algorithm the tree was calculated
+              with
 
-              must be the version active for its date (D-82).
+              (D-190). It must be the algorithm the network's code gives for the
+              date
+
+              (D-194): checked at each vote, at the tally, at finalization and
+              at each
+
+              claim.
           snapshot_height:
             type: string
             format: int64
@@ -26835,12 +27422,18 @@ definitions:
         type: array
         items:
           type: string
-        description: |-
+        description: >-
           attributes are the leaf's attribute values as text (D-184), one entry
-          for each attribute field that the algorithm version stored with the
-          distribution's approved summary gives the reward type, in that order,
+
+          for each attribute field that the algorithm named in the
+          distribution's
+
+          approved summary gives the reward type, in that order,
+
           each in its kind's one text form (Tree format section 6). "" means an
+
           optional field has no value (D-185); a required field always has one.
+
           Empty only for a reward type with no attribute fields.
       proof:
         type: array
@@ -26985,11 +27578,10 @@ definitions:
                 attributes are the leaf's attribute values as text (D-184), one
                 entry
 
-                for each attribute field that the algorithm version stored with
-                the
+                for each attribute field that the algorithm named in the
+                distribution's
 
-                distribution's approved summary gives the reward type, in that
-                order,
+                approved summary gives the reward type, in that order,
 
                 each in its kind's one text form (Tree format section 6). ""
                 means an
@@ -27012,31 +27604,23 @@ definitions:
 
             builds the leaf from them (D-77).
         description: >-
-          items are the leaves claimed: 1 to limits.max_claims_per_msg, no two
-          for
+          items are the leaves claimed: at least one (ErrNoClaims), at most
 
-          the same (type, date, index).
-      skip_already_paid:
-        type: boolean
-        description: >-
-          skip_already_paid skips the rewards already paid, instead of failing
-          the
+          limits.max_claims_per_msg (ErrTooManyClaims), no two for the same
+          (type,
 
-          message with ErrRewardsAlreadyPaid (D-180). A reward is already paid
-          if
-
-          its bit is set or its distribution is CLOSED. Default false.
-      skip_ineligible:
-        type: boolean
-        description: >-
-          skip_ineligible skips the rewards that cannot be paid now, instead of
-
-          failing the message with ErrRewardsIneligible (D-180): a recipient on
-
-          hold, a paused date, or a refusal by the network's claim check.
-          Default
-
-          false.
+          date, index) (ErrDuplicateClaim).
+      skip:
+        type: array
+        items:
+          type: string
+        description: |-
+          skip are the reasons for which a reward is skipped instead of failing
+          the message (D-180): claim.already_paid, claim.wallet_hold, or one the
+          network's claim check lists. A reward is skipped only if every one of
+          its reasons is here. Each is listed once; an unknown or repeated one
+          fails the message with ErrInvalidSkipReason. Empty, the default, means
+          every reward must be paid.
     description: MsgClaim is the Msg/Claim request type.
   distro.v2.MsgClaimResponse:
     type: object
@@ -27273,29 +27857,6 @@ definitions:
   distro.v2.MsgPauseDistributionsResponse:
     type: object
     description: MsgPauseDistributionsResponse is the Msg/PauseDistributions response type.
-  distro.v2.MsgRegisterAlgorithmVersion:
-    type: object
-    properties:
-      authority:
-        type: string
-        description: authority is the module authority.
-      version:
-        type: integer
-        format: int64
-        description: version is greater than every registered version.
-      effective_day:
-        type: string
-        description: |-
-          effective_day is the first date the version applies to, YYYY-MM-DD, on
-          or after the date of the block and after the previous version's.
-    description: >-
-      MsgRegisterAlgorithmVersion is the Msg/RegisterAlgorithmVersion request
-      type.
-  distro.v2.MsgRegisterAlgorithmVersionResponse:
-    type: object
-    description: >-
-      MsgRegisterAlgorithmVersionResponse is the Msg/RegisterAlgorithmVersion
-      response type.
   distro.v2.MsgRejectChallenge:
     type: object
     properties:
@@ -27346,26 +27907,6 @@ definitions:
   distro.v2.MsgReleaseWalletsResponse:
     type: object
     description: MsgReleaseWalletsResponse is the Msg/ReleaseWallets response type.
-  distro.v2.MsgRemoveAlgorithmVersion:
-    type: object
-    properties:
-      authority:
-        type: string
-        description: authority is the module authority.
-      version:
-        type: integer
-        format: int64
-        description: >-
-          version is the version to remove: the latest, with an effective date
-          on
-
-          or after the date of the block.
-    description: MsgRemoveAlgorithmVersion is the Msg/RemoveAlgorithmVersion request type.
-  distro.v2.MsgRemoveAlgorithmVersionResponse:
-    type: object
-    description: >-
-      MsgRemoveAlgorithmVersionResponse is the Msg/RemoveAlgorithmVersion
-      response type.
   distro.v2.MsgRemoveTrustedMembers:
     type: object
     properties:
@@ -27540,31 +28081,6 @@ definitions:
   distro.v2.MsgTransferOwnershipResponse:
     type: object
     description: MsgTransferOwnershipResponse is the Msg/TransferOwnership response type.
-  distro.v2.MsgUpdateAlgorithmVersion:
-    type: object
-    properties:
-      authority:
-        type: string
-        description: authority is the module authority.
-      version:
-        type: integer
-        format: int64
-        description: |-
-          version is the version to change. Its effective date must be on or
-          after the date of the block.
-      effective_day:
-        type: string
-        description: >-
-          effective_day is its new first date, YYYY-MM-DD: on or after the date
-          of
-
-          the block, after the previous version's and before the next one's.
-    description: MsgUpdateAlgorithmVersion is the Msg/UpdateAlgorithmVersion request type.
-  distro.v2.MsgUpdateAlgorithmVersionResponse:
-    type: object
-    description: >-
-      MsgUpdateAlgorithmVersionResponse is the Msg/UpdateAlgorithmVersion
-      response type.
   distro.v2.MsgUpdateParams:
     type: object
     properties:
@@ -27768,7 +28284,8 @@ definitions:
       summary:
         description: |-
           summary is the distribution summary values, exactly as stored. Its
-          algorithm_version must be the version active for the day (D-82).
+          algorithm must be the algorithm the network's code gives for the day,
+          and the code must define it (D-194).
         type: object
         properties:
           tree_format_version:
@@ -27821,14 +28338,20 @@ definitions:
 
               the leaf hashes them sorted by the reward type ID strings' UTF-8
               bytes.
-          algorithm_version:
+          algorithm:
             type: integer
             format: int64
             description: >-
-              algorithm_version is the version the tree was calculated with. A
-              vote's
+              algorithm is the number of the algorithm the tree was calculated
+              with
 
-              must be the version active for its date (D-82).
+              (D-190). It must be the algorithm the network's code gives for the
+              date
+
+              (D-194): checked at each vote, at the tally, at finalization and
+              at each
+
+              claim.
           snapshot_height:
             type: string
             format: int64

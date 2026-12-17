@@ -33,9 +33,8 @@ import (
 )
 
 // The gasless env's blocks start on 2026-12-01 (gaslessTestBlockTime), the
-// day the v4.3 tests upgrade on, so the distro types start the day after.
-// Both are after 2026-07-04, when algorithm version 2, the only one the
-// upgrade registers, takes effect.
+// day the v4.3 tests upgrade on, so the distro types start the day after,
+// the day TSC's algorithm 2 takes effect on these chains.
 const (
 	v4_3UpgradeDate = "2026-12-01"
 	v4_3FirstDate   = "2026-12-02"
@@ -215,11 +214,10 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.Nil(t, ctx.KVStore(chainApp.GetKey(distrotypes.StoreKey)).Get(removedDistroParamsKey))
 	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
 	require.NoError(t, err)
-	require.Equal(t, uint32(18), es.BaseDecimals)
-	require.NotNil(t, es.SupplyCap)
-	require.Equal(t, "21000000000000000000000000", es.SupplyCap.String())
+	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es, "base_decimals alone: nothing of the supply is stored")
 	require.Equal(t, oldLimit.String(), chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String(), "the supply is the schedule's total")
-	require.Equal(t, oldLimit.String(), es.EmittedBefore.String(), "emitted_before is the supply after the remainder mint")
+	// The maximum supply, 21,000,000 TSC, is coded config, on every chain.
+	require.Equal(t, "21000000000000000000000000", chainApp.DistroKeeper.GetConfig().Supply.MaxSupply.String())
 	totals, err := chainApp.DistroKeeper.GetModuleTotals(ctx)
 	require.NoError(t, err)
 	require.True(t, totals.MintedTotal.IsZero())
@@ -243,24 +241,29 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.Equal(t, 48*time.Hour, params.Finalization.ChallengePeriod)
 	require.Equal(t, uint32(5), params.Voting.Agents.MaxVotesPerRound)
 	require.Equal(t, uint32(10), params.Voting.Agents.MaxChangesPerDay)
-	// Algorithm version 2 from 2026-07-04, defined in the app's code, tree
-	// format version 1 (now in code, DistroTreeFormats, not on the
-	// version), and no version 1.
-	v2, err := chainApp.DistroKeeper.AlgorithmVersions.Get(ctx, 2)
-	require.NoError(t, err)
-	require.Equal(t, distrotypes.AlgorithmVersion{Version: 2, EffectiveDay: dayOf(t, "2026-07-04")}, v2)
+	// Algorithm 2 from the first date, in the app's code, with its limits
+	// supported; no algorithm 1, and none before the first date. Tree format
+	// version 1, in code (DistroTreeFormats).
 	dq := distrokeeper.NewQuerier(chainApp.DistroKeeper)
-	tf, err := dq.TreeFormatVersion(ctx, &distrotypes.QueryTreeFormatVersionRequest{Day: "2026-07-04"})
+	algs, err := dq.Algorithms(ctx, &distrotypes.QueryAlgorithmsRequest{})
+	require.NoError(t, err)
+	require.Len(t, algs.Entries, 1)
+	require.Equal(t, distrotypes.NormalizeAlgorithms(DistroAlgorithms(firstDay)), []distrotypes.Algorithm{algs.Entries[0].Algorithm}, "TSC's algorithm in code, in id order")
+	require.True(t, algs.Entries[0].LimitsSupported, algs.Entries[0].LimitsDetail)
+	active, err := dq.ActiveAlgorithm(ctx, &distrotypes.QueryActiveAlgorithmRequest{Day: v4_3FirstDate})
+	require.NoError(t, err)
+	require.Equal(t, uint32(2), active.Entry.Algorithm.Number)
+	_, err = dq.ActiveAlgorithm(ctx, &distrotypes.QueryActiveAlgorithmRequest{Day: distrotypes.DateFromDay(firstDay - 1)})
+	require.Error(t, err, "no algorithm before the first date")
+	_, err = dq.Algorithm(ctx, &distrotypes.QueryAlgorithmRequest{Number: 1})
+	require.Error(t, err, "no algorithm 1")
+	tf, err := dq.TreeFormatVersion(ctx, &distrotypes.QueryTreeFormatVersionRequest{Day: v4_3FirstDate})
 	require.NoError(t, err)
 	require.Equal(t, uint32(1), tf.TreeFormatVersion)
 	require.True(t, tf.Supported)
-	rts, err := dq.RewardTypes(ctx, &distrotypes.QueryRewardTypesRequest{AlgorithmVersion: 2})
+	rts, err := dq.RewardTypes(ctx, &distrotypes.QueryRewardTypesRequest{Algorithm: 2})
 	require.NoError(t, err)
-	require.Len(t, rts.RewardTypes, 5, "algorithm version 2 defines TSC's five reward types")
-	has1, err := chainApp.DistroKeeper.AlgorithmVersions.Has(ctx, 1)
-	require.NoError(t, err)
-	require.False(t, has1, "no algorithm version 1")
-	require.Len(t, exported.AlgorithmVersions, 1)
+	require.Len(t, rts.RewardTypes, 5, "algorithm 2 defines TSC's five reward types")
 	// The supply check is off on a chain not in the table with no build-time
 	// value.
 	require.False(t, chainApp.DistroKeeper.GetConfig().Supply.Check)
@@ -343,7 +346,7 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 
 	// A zero-fee vote from the authorized agent is admitted; with a memo it
 	// is refused.
-	vote := votetest.New(env.node.String(), DistroTypeNetwork, v4_3FirstDate, 1, DistroAlgorithmVersion, snap.Height, "tsc",
+	vote := votetest.New(env.node.String(), DistroTypeNetwork, v4_3FirstDate, 1, DistroAlgorithm, snap.Height, "tsc",
 		votetest.Total(DistroRewardNodeTrust, 700), votetest.Total(DistroRewardNodeNano, 300))
 	vote.Summary.RewardDenom = DistroRewardDenom
 	votetest.Seal(vote, gaslessTestChainID, 3)

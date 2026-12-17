@@ -75,8 +75,8 @@ func eventAttr(e sdk.Event, key string) string {
 // The upgrade mints the rest of TSC's schedule through the day before the
 // first date, the schedule's own total (ScheduledEmissionThrough) less the
 // supply, to the old receiving address, as MsgMint did (through the distro
-// module account, which keeps nothing), and emitted_before is the supply
-// after it. The removed module's own limit through the same day is a little
+// module account, which keeps nothing); the new module stores nothing of
+// the supply. The removed module's own limit through the same day is a little
 // higher, and is not what is minted.
 func TestV4_3MintsTheRemainder(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
@@ -107,7 +107,7 @@ func TestV4_3MintsTheRemainder(t *testing.T) {
 	require.Equal(t, moduleBefore, chainApp.BankKeeper.GetAllBalances(ctx, maddr))
 	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
 	require.NoError(t, err)
-	require.Equal(t, limit.String(), es.EmittedBefore.String())
+	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es)
 
 	evs := remainderMintEvents(ctx)
 	require.Len(t, evs, 1)
@@ -131,7 +131,7 @@ func TestV4_3FirstDateSeveralDaysLater(t *testing.T) {
 	require.Equal(t, want, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String())
 	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
 	require.NoError(t, err)
-	require.Equal(t, want, es.EmittedBefore.String())
+	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es)
 	evs := remainderMintEvents(ctx)
 	require.Len(t, evs, 1)
 	require.Equal(t, "2026-12-04", eventAttr(evs[0], "through_date"))
@@ -142,7 +142,7 @@ func TestV4_3FirstDateSeveralDaysLater(t *testing.T) {
 }
 
 // With the supply at or above the schedule's total, nothing is minted
-// (testnet's case), and emitted_before is the supply as it was.
+// (testnet's case), and the supply is as it was.
 func TestV4_3MintsNothingAtOrAboveTheLimit(t *testing.T) {
 	for _, over := range []int64{0, 1, 1_000_000} {
 		env, ctx, _ := setupV4_3(t)
@@ -161,7 +161,7 @@ func TestV4_3MintsNothingAtOrAboveTheLimit(t *testing.T) {
 		require.Equal(t, recvBefore, chainApp.BankKeeper.GetBalance(ctx, receivingAddress(t), BaseDenom), "over %d", over)
 		es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
 		require.NoError(t, err)
-		require.Equal(t, supply.String(), es.EmittedBefore.String(), "over %d", over)
+		require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es, "over %d", over)
 		require.Empty(t, remainderMintEvents(ctx), "over %d", over)
 	}
 }
@@ -384,8 +384,7 @@ func TestV4_3LeavesLicensesAsTheyAre(t *testing.T) {
 
 // A first date on the upgrade day is accepted: the remainder runs through
 // the day before, 2026-11-30 (612 days of the first cycle at
-// 7,186.85831622 TSC), emitted_before is the supply after it, and the
-// module takes the upgrade day as its first date with no snapshot seeded.
+// 7,186.85831622 TSC), and the module takes the upgrade day as its first date with no snapshot seeded.
 // After the next midnight the first block records that date's snapshot and
 // creates and opens its distributions.
 func TestV4_3FirstDateOnUpgradeDay(t *testing.T) {
@@ -404,7 +403,7 @@ func TestV4_3FirstDateOnUpgradeDay(t *testing.T) {
 	require.Equal(t, want, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String())
 	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
 	require.NoError(t, err)
-	require.Equal(t, want, es.EmittedBefore.String())
+	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es)
 	evs := remainderMintEvents(ctx)
 	require.Len(t, evs, 1)
 	require.Equal(t, "2026-11-30", eventAttr(evs[0], "through_date"))
@@ -460,7 +459,7 @@ func TestV4_3FirstDateOnUpgradeDay(t *testing.T) {
 // With the first date on the upgrade day and the old MsgMint used that
 // morning, the supply is already at the old limit through the upgrade day,
 // above the schedule's total through the day before:
-// the upgrade mints nothing, succeeds, and emitted_before is that supply.
+// the upgrade mints nothing and succeeds.
 // The upgrade day is then paid by both the old mint and the new module, the
 // accepted exposure (distro_first_dates.go).
 func TestV4_3FirstDateOnUpgradeDayAfterAnOldMint(t *testing.T) {
@@ -479,7 +478,7 @@ func TestV4_3FirstDateOnUpgradeDayAfterAnOldMint(t *testing.T) {
 	require.Empty(t, remainderMintEvents(ctx))
 	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
 	require.NoError(t, err)
-	require.Equal(t, limitThroughUpgradeDay.String(), es.EmittedBefore.String())
+	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es)
 	for _, dt := range chainApp.DistroKeeper.TypeDefinitions().List() {
 		require.Equal(t, dayOf(t, v4_3UpgradeDate), dt.StartDay, dt.Id)
 	}

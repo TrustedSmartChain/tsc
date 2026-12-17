@@ -61,6 +61,8 @@ func TestDistroParamsPin(t *testing.T) {
 // TestDistroConfigPin pins TSC's distro config, every field written out
 // here: changing a value means editing this test too.
 func TestDistroConfigPin(t *testing.T) {
+	maxSupply, ok := math.NewIntFromString("21000000000000000000000000")
+	require.True(t, ok)
 	want := distrotypes.Config{
 		RewardDenom: "aTSC",
 		Approval:    distrotypes.ApprovalConfig{VotingPeriodTolerance: 10 * time.Minute, Lockstep: false},
@@ -79,9 +81,12 @@ func TestDistroConfigPin(t *testing.T) {
 			MaxWalletsPerHoldMsg:     100,
 			AllowLongRewardTypeIds:   false,
 		},
-		Performance: distrotypes.PerformanceConfig{MaxFinalizationsPerBlock: 1, MaxPrunePerBlock: 500},
-		// Off here: DistroConfigFor sets it by network.
-		Supply: distrotypes.SupplyConfig{Check: false, Base: math.ZeroInt()},
+		// Claim chunks kept (the module's default, D-188).
+		Performance: distrotypes.PerformanceConfig{MaxFinalizationsPerBlock: 1, MaxPrunePerBlock: 500, PruneClaimChunks: false},
+		// The check off here: DistroConfigFor sets it by network. The
+		// maximum supply, 21,000,000 TSC, on every chain (the module's
+		// D-189).
+		Supply: distrotypes.SupplyConfig{Check: false, Base: math.ZeroInt(), MaxSupply: maxSupply},
 		Voting: distrotypes.VotingConfig{Groups: distrotypes.VoterGroups{
 			// TSC design decisions D-10, D-11 and D-12, confirmed by the
 			// owner on 2026-12-11; a disabled group's threshold is 0 (the
@@ -118,9 +123,10 @@ func TestDistroConfigPin(t *testing.T) {
 		c, err := DistroConfigFor(chainID)
 		require.NoError(t, err, chainID)
 		w := want
-		w.Supply = distrotypes.SupplyConfig{Check: check, Base: math.ZeroInt()}
+		w.Supply = distrotypes.SupplyConfig{Check: check, Base: math.ZeroInt(), MaxSupply: maxSupply}
 		require.Equal(t, w, c, chainID)
 		require.True(t, c.Supply.Base.IsZero(), chainID)
+		require.Equal(t, "21000000000000000000000000", c.Supply.MaxSupply.String(), chainID)
 	}
 }
 
@@ -137,6 +143,7 @@ var (
 	distroConfigZeroOnPurpose = map[string]string{
 		"Approval.Lockstep":                   "lockstep is deferred in the module and must be false",
 		"Limits.AllowLongRewardTypeIds":       "reward type ids longer than 32 bytes are refused (the module's FB-4 and its default); every TSC id fits",
+		"Performance.PruneClaimChunks":        "claim chunks are kept (the module's default, D-188; the TSC design's Technical reference, section 3)",
 		"Supply.Check":                        "differs by network; DistroConfigFor sets it (on for mainnet)",
 		"Supply.Base":                         "differs by network; DistroConfigFor sets it (0 on mainnet)",
 		"Voting.Groups.License.Enabled":       "disabled at launch (TSC design decision D-10); the weights are set so an upgrade can enable it",

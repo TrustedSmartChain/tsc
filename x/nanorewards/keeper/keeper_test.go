@@ -360,7 +360,7 @@ func TestCheckClaim(t *testing.T) {
 	require.NoError(t, f.k.Releases.Set(f.ctx, collectionsKey(op, early), types.NanoRewardRelease{
 		Operator: op.String(), HoldStartDate: early, ReleasedHeight: 1, ReleasedTime: fixtureTime, ReleasedBy: f.signer.String()}))
 	reward := func(rewardType string, recipient sdk.AccAddress, attrs map[string]string) distrotypes.ClaimReward {
-		return distrotypes.ClaimReward{DistributionType: "network", Day: day(t, "2026-12-01"), AlgorithmVersion: 2,
+		return distrotypes.ClaimReward{DistributionType: "network", Day: day(t, "2026-12-01"), Algorithm: 2,
 			RewardType: rewardType, Recipient: recipient, Amount: sdkmath.NewInt(5), Attributes: attrs}
 	}
 	date := func(d string) map[string]string { return map[string]string{types.HoldStartDateField: d} }
@@ -387,6 +387,7 @@ func TestCheckClaim(t *testing.T) {
 			got, err := f.k.CheckClaim(f.ctx, tc.r)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
+			require.Subset(t, f.k.Reasons(), got, "every reason given is listed in Reasons")
 			require.Equal(t, before, f.storeDump(), "the check writes nothing")
 		})
 	}
@@ -394,6 +395,15 @@ func TestCheckClaim(t *testing.T) {
 		_, err := f.k.CheckClaim(f.ctx, reward(types.NanoRewardType, op, date(bad)))
 		require.ErrorIs(t, err, types.ErrInvalidDate, "%q is an error, not a pass", bad)
 	}
+}
+
+// Section 8.4: the claim check lists exactly its two reasons, in the form
+// the distro keeper accepts (at least two parts, not in the claim category),
+// so a claim can name them in skip.
+func TestClaimCheckReasons(t *testing.T) {
+	f := newFixture(t)
+	require.Equal(t, []string{"tsc.claim.too_early", "tsc.claim.not_released"}, f.k.Reasons())
+	require.NoError(t, distrotypes.ValidateClaimReasons(f.k.Reasons()))
 }
 
 // Section 8.3: every release or one operator's, ordered by operator and

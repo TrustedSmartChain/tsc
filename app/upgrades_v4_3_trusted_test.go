@@ -287,7 +287,7 @@ func launchGroupsApprove(t *testing.T, nMembers, validators, trusted, holders in
 	voters = append(voters, licenseHolders[:holders]...)
 
 	ms := distrokeeper.NewMsgServerImpl(chainApp.DistroKeeper)
-	vote := votetest.New("", DistroTypeNetwork, upgradeDate, 1, DistroAlgorithmVersion, snap.Height, "tsc",
+	vote := votetest.New("", DistroTypeNetwork, upgradeDate, 1, DistroAlgorithm, snap.Height, "tsc",
 		votetest.Total(DistroRewardNodeTrust, 700), votetest.Total(DistroRewardNodeNano, 300))
 	for _, op := range voters {
 		agent := seedActiveAgentNode(t, env, op)
