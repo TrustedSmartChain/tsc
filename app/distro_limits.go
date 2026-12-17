@@ -86,8 +86,10 @@ func mustDistroPrecision(steps []limits.PrecisionStep, err error) []limits.Preci
 //     halves of its allocation: "standard" over staking.validator and
 //     staking.delegator, and "extended" over staking.extended.delegator.
 //
-// The rules are written in 18 decimals, which must equal the genesis
-// emission setting base_decimals (DistroGenesis sets it).
+// The rules are written in 18 decimals, the reward coin's (1 TSC = 10^18
+// aTSC). The chain records no decimals and nothing on chain checks them: the
+// network test (TestDistroNetworkCheck) states the reward coin's decimals and
+// the module's network check refuses rules written for others.
 //
 // Plain limits.Rules gives the same limits under every algorithm, so the app
 // gives the keeper these rules under TSC's algorithm only (DistroLimits).

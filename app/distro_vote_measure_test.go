@@ -53,8 +53,6 @@ import (
 // in the stored state that makes it cost most:
 //   - limit rules that give the date an allocation of 2^256 - 1 with 32
 //     reward-type limits, each with a 64-character id;
-//   - the emission settings, which hold only base_decimals, so their size
-//     does not vary;
 //   - algorithms in code at the largest numbers (2^32 - 2 for the date, and
 //     2^32 - 1 after it), with limit rules for each;
 //   - params with a 32-byte owner and a long challenge bond denom;
@@ -173,9 +171,6 @@ func (env *gaslessEnv) setMaxVoteState() {
 	t := env.t
 	t.Helper()
 	ctx, k := env.ctx, env.app.DistroKeeper
-
-	// The emission settings, which the vote reads with the limits, hold
-	// only base_decimals (the module's D-189): their size does not vary.
 
 	p, err := k.Params.Get(ctx)
 	require.NoError(t, err)

@@ -221,7 +221,7 @@ from_scratch () {
   update_test_genesis `printf '.app_state["license"]["params"]["owner"]="%s"' $KEY3_ADDR`
   update_test_genesis `printf '.app_state["network"]["params"]["owner"]="%s"' $KEY3_ADDR`
   # x/distro. Its genesis is tscd's default (app/distro_types.go): TSC's
-  # parameters and base_decimals 18, with no algorithm and no supply cap:
+  # parameters, with no algorithm, no supply cap and no decimals:
   # algorithm 2 and the 21,000,000 TSC maximum supply are in tscd's code. A
   # chain ID not in app/distro_first_dates.go (any local chain, including
   # this script's default tsc_8878788-1; the table holds only tsc_87878-1

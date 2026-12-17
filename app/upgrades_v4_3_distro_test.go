@@ -105,6 +105,21 @@ func storeKeys(t *testing.T, chainApp *ChainApp, ctx sdk.Context, storeKey strin
 	return out
 }
 
+// requireDistroStoresNoEmission checks that the distro module holds nothing
+// of the supply or of emission after the v4.3 upgrade: no entry under the
+// module's retired prefix 23, which held the emission settings before the
+// chain stopped recording decimals, and nothing counted as minted by the
+// module (the upgrade's remainder mint is not the module's).
+func requireDistroStoresNoEmission(t *testing.T, chainApp *ChainApp, ctx sdk.Context) {
+	t.Helper()
+	for k := range distroStoreKeys(t, chainApp, ctx) {
+		require.NotEqual(t, byte(23), k[0], "a key at the retired emission settings prefix: %x", k)
+	}
+	totals, err := chainApp.DistroKeeper.GetModuleTotals(ctx)
+	require.NoError(t, err)
+	require.True(t, totals.MintedTotal.IsZero(), "the module counts %s minted", totals.MintedTotal)
+}
+
 // setRemovedDistroState makes the distro store hold what the removed module
 // left: its params at prefix 0 and nothing else.
 func setRemovedDistroState(t *testing.T, chainApp *ChainApp, ctx sdk.Context, p legacydistro.Params) {
@@ -212,15 +227,10 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	// The removed module's params are gone; the new module's state is its
 	// genesis.
 	require.Nil(t, ctx.KVStore(chainApp.GetKey(distrotypes.StoreKey)).Get(removedDistroParamsKey))
-	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
-	require.NoError(t, err)
-	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es, "base_decimals alone: nothing of the supply is stored")
+	requireDistroStoresNoEmission(t, chainApp, ctx)
 	require.Equal(t, oldLimit.String(), chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String(), "the supply is the schedule's total")
 	// The maximum supply, 21,000,000 TSC, is coded config, on every chain.
 	require.Equal(t, "21000000000000000000000000", chainApp.DistroKeeper.GetConfig().Supply.MaxSupply.String())
-	totals, err := chainApp.DistroKeeper.GetModuleTotals(ctx)
-	require.NoError(t, err)
-	require.True(t, totals.MintedTotal.IsZero())
 	params, err := chainApp.DistroKeeper.GetParams(ctx)
 	require.NoError(t, err)
 	want := DistroParams()
@@ -415,7 +425,8 @@ func TestV4_3RefusesFirstDateBeforeUpgradeDay(t *testing.T) {
 }
 
 // ReplaceEarlierModule keeps refusing limit rules that fail on a type's
-// first date: here the staking type has no rules.
+// first date, with ErrInvalidLimitRule as the module's genesis import gives
+// it: here the staking type has no rules.
 func TestV4_3ReplaceRefusesBadLimitRules(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
 	// The keeper holds DistroLimitRules by value, but its Types map is
@@ -424,7 +435,7 @@ func TestV4_3ReplaceRefusesBadLimitRules(t *testing.T) {
 	t.Cleanup(func() { DistroLimitRules.Types[DistroTypeStaking] = staking })
 	delete(DistroLimitRules.Types, DistroTypeStaking)
 	err := requireV4_3Refused(t, env.app, ctx, "replace the distro module")
-	require.ErrorIs(t, err, distrotypes.ErrInvalidTypeConfig)
+	require.ErrorIs(t, err, distrotypes.ErrInvalidLimitRule)
 	require.ErrorContains(t, err, `no limit rules for distribution type "staking"`)
 	require.ErrorContains(t, err, "the limit rules do not cover distribution type \"staking\" on its first date not yet finalized, "+v4_3FirstDate)
 }

@@ -105,9 +105,7 @@ func TestV4_3MintsTheRemainder(t *testing.T) {
 	require.Equal(t, limit.String(), chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String())
 	require.Equal(t, recvBefore.Add(remainder).String(), chainApp.BankKeeper.GetBalance(ctx, recv, BaseDenom).Amount.String())
 	require.Equal(t, moduleBefore, chainApp.BankKeeper.GetAllBalances(ctx, maddr))
-	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
-	require.NoError(t, err)
-	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es)
+	requireDistroStoresNoEmission(t, chainApp, ctx)
 
 	evs := remainderMintEvents(ctx)
 	require.Len(t, evs, 1)
@@ -129,9 +127,7 @@ func TestV4_3FirstDateSeveralDaysLater(t *testing.T) {
 
 	want := "4427104722791520000000000"
 	require.Equal(t, want, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String())
-	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
-	require.NoError(t, err)
-	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es)
+	requireDistroStoresNoEmission(t, chainApp, ctx)
 	evs := remainderMintEvents(ctx)
 	require.Len(t, evs, 1)
 	require.Equal(t, "2026-12-04", eventAttr(evs[0], "through_date"))
@@ -159,9 +155,7 @@ func TestV4_3MintsNothingAtOrAboveTheLimit(t *testing.T) {
 
 		require.Equal(t, supply.String(), chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String(), "over %d", over)
 		require.Equal(t, recvBefore, chainApp.BankKeeper.GetBalance(ctx, receivingAddress(t), BaseDenom), "over %d", over)
-		es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
-		require.NoError(t, err)
-		require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es, "over %d", over)
+		requireDistroStoresNoEmission(t, chainApp, ctx)
 		require.Empty(t, remainderMintEvents(ctx), "over %d", over)
 	}
 }
@@ -401,9 +395,7 @@ func TestV4_3FirstDateOnUpgradeDay(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, limit.String())
 	require.Equal(t, want, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String())
-	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
-	require.NoError(t, err)
-	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es)
+	requireDistroStoresNoEmission(t, chainApp, ctx)
 	evs := remainderMintEvents(ctx)
 	require.Len(t, evs, 1)
 	require.Equal(t, "2026-11-30", eventAttr(evs[0], "through_date"))
@@ -476,9 +468,7 @@ func TestV4_3FirstDateOnUpgradeDayAfterAnOldMint(t *testing.T) {
 	require.Equal(t, limitThroughUpgradeDay, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount)
 	require.Equal(t, recvBefore, chainApp.BankKeeper.GetBalance(ctx, receivingAddress(t), BaseDenom))
 	require.Empty(t, remainderMintEvents(ctx))
-	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
-	require.NoError(t, err)
-	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es)
+	requireDistroStoresNoEmission(t, chainApp, ctx)
 	for _, dt := range chainApp.DistroKeeper.TypeDefinitions().List() {
 		require.Equal(t, dayOf(t, v4_3UpgradeDate), dt.StartDay, dt.Id)
 	}

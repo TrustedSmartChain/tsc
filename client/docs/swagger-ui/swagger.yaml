@@ -9316,55 +9316,6 @@ paths:
           type: string
       tags:
         - Query
-  /nodelabs/distro/emission_settings:
-    get:
-      summary: EmissionSettings queries the emission settings.
-      operationId: EmissionSettings
-      responses:
-        '200':
-          description: A successful response.
-          schema:
-            type: object
-            properties:
-              emission_settings:
-                description: emission_settings are the current emission settings.
-                type: object
-                properties:
-                  base_decimals:
-                    type: integer
-                    format: int64
-                    description: >-
-                      base_decimals is the number of decimals of the reward
-                      denom's base unit,
-
-                      from 0 to 36. No algorithm's precision may exceed it.
-            description: >-
-              QueryEmissionSettingsResponse is the response type for
-              Query/EmissionSettings.
-        default:
-          description: An unexpected error response.
-          schema:
-            type: object
-            properties:
-              error:
-                type: string
-              code:
-                type: integer
-                format: int32
-              message:
-                type: string
-              details:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    type_url:
-                      type: string
-                    value:
-                      type: string
-                      format: byte
-      tags:
-        - Query
   /nodelabs/distro/grants:
     get:
       summary: Grants queries every access grant.
@@ -20984,22 +20935,6 @@ definitions:
       DistributionTypeState is what changes about a distribution type while the
       chain runs: where its walk starts (D-125) and its pause (D-127). Key
       distribution_type. It is written when the module first sees the type.
-  distro.v2.EmissionSettings:
-    type: object
-    properties:
-      base_decimals:
-        type: integer
-        format: int64
-        description: >-
-          base_decimals is the number of decimals of the reward denom's base
-          unit,
-
-          from 0 to 36. No algorithm's precision may exceed it.
-    description: |-
-      EmissionSettings are the module-wide emission values a network sets at
-      genesis or in the upgrade that adds the module. No message changes them:
-      a limit must not change by a vote (D-61). How base precision is set is
-      Q-21, and what a switch-over needs is Q-7.
   distro.v2.EvidenceEntry:
     type: object
     properties:
@@ -24436,24 +24371,6 @@ definitions:
 
               was set, its value is undefined otherwise
     description: QueryDistributionsResponse is the response type for Query/Distributions.
-  distro.v2.QueryEmissionSettingsResponse:
-    type: object
-    properties:
-      emission_settings:
-        description: emission_settings are the current emission settings.
-        type: object
-        properties:
-          base_decimals:
-            type: integer
-            format: int64
-            description: >-
-              base_decimals is the number of decimals of the reward denom's base
-              unit,
-
-              from 0 to 36. No algorithm's precision may exceed it.
-    description: >-
-      QueryEmissionSettingsResponse is the response type for
-      Query/EmissionSettings.
   distro.v2.QueryGrantsByGranteeResponse:
     type: object
     properties:

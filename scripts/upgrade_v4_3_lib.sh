@@ -328,12 +328,12 @@ verify_upgrade() {
   [ "$(echo "$RECEIVER_AFTER - $RECEIVER_BEFORE" | bc)" = "$REMAINDER" ] || die "the receiving address rose by $(echo "$RECEIVER_AFTER - $RECEIVER_BEFORE" | bc), expected $REMAINDER"
   ok "receiving address $RECEIVER rose by exactly the remainder, $REMAINDER"
 
-  # The emission settings hold base_decimals alone: nothing of the supply is
-  # stored. The maximum supply, 21,000,000 TSC, is coded config.
-  ES=$(Q distro emission-settings)
-  echo "$ES" | jq -e '(.emission_settings | keys) == ["base_decimals"] and (.emission_settings.base_decimals | tostring) == "18"' > /dev/null \
-    || die "emission settings: $(echo "$ES" | jq -c .)"
-  ok "emission settings: $(echo "$ES" | jq -c .emission_settings)"
+  # Nothing of the supply or of emission is stored: the module has no
+  # emission settings, so their route is not served. The maximum supply,
+  # 21,000,000 TSC, is coded config.
+  ES_ROUTE=$(curl -s "http://127.0.0.1:$REST/nodelabs/distro/emission_settings")
+  echo "$ES_ROUTE" | jq -e '.code == 12' > /dev/null || die "the removed route /nodelabs/distro/emission_settings answered: $ES_ROUTE"
+  ok "REST /nodelabs/distro/emission_settings (removed): $(echo "$ES_ROUTE" | jq -c .)"
   MAXS=$(Q distro config | jq -r '.config.supply.max_supply')
   [ "$MAXS" = "21000000${E18}" ] || die "supply.max_supply is $MAXS, expected 21000000${E18}"
   ok "supply.max_supply: $MAXS"

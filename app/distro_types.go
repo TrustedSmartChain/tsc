@@ -328,25 +328,24 @@ func DistroParams() distrotypes.Params {
 	}
 }
 
-// DistroGenesis is TSC's distro genesis: TSC's parameters and base_decimals
-// 18 (the decimals DistroLimitRules is written in), on every chain. It holds
-// no algorithm: TSC's algorithms are in code (DistroAlgorithms), and nothing
-// about them is stored. Nor does it hold a supply cap: the maximum supply is
-// coded config (DistroMaxSupply). It is the default genesis of a new chain
-// and the genesis the v4.3 upgrade starts the module from.
+// DistroGenesis is TSC's distro genesis: the module's default genesis with
+// TSC's parameters, on every chain. It holds no algorithm: TSC's algorithms
+// are in code (DistroAlgorithms), and nothing about them is stored. Nor does
+// it hold a supply cap or the reward coin's decimals: the maximum supply is
+// coded config (DistroMaxSupply), and the decimals DistroLimitRules is written
+// in are checked only by the network test (TestDistroNetworkCheck). It is the
+// default genesis of a new chain and the genesis the v4.3 upgrade starts the
+// module from.
 func DistroGenesis() *distrotypes.GenesisState {
 	gs := distrotypes.DefaultGenesis()
 	gs.Params = distroGenesisParams()
-	gs.EmissionSettings = distrotypes.EmissionSettings{
-		BaseDecimals: DistroLimitRules.BaseDecimals,
-	}
 	return gs
 }
 
 // distroModuleBasic is the distro module as the basic manager holds it, with
-// DistroGenesis as its default genesis: the module's own default has
-// base_decimals 0, which TSC's limit rules refuse, so `tscd init` and
-// anything else that asks the basic manager for a default gets TSC's
+// DistroGenesis as its default genesis: the module's own default carries the
+// module's default parameters, so `tscd init` and anything else that asks
+// the basic manager for a default gets TSC's parameters (DistroParams)
 // instead. It embeds the app's distro module, so it reports the same
 // consensus version (distroConsensusVersionOffset).
 //

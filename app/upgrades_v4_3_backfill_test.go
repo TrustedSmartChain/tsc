@@ -275,9 +275,7 @@ func TestV4_3BackfillsDatesBeforeTheUpgradeDay(t *testing.T) {
 	require.Equal(t, limit, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount)
 	events := remainderMintEvents(ctx)
 	require.Len(t, events, 1)
-	es, err := chainApp.DistroKeeper.GetEmissionSettings(ctx)
-	require.NoError(t, err)
-	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, es, "nothing of the supply is stored")
+	requireDistroStoresNoEmission(t, chainApp, ctx)
 
 	// The params: DistroParams with the 1-hour voting period.
 	params, err := chainApp.DistroKeeper.GetParams(ctx)

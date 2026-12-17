@@ -77,8 +77,17 @@ func distroDefinitions(firstDay uint32) distrotypes.Definitions {
 	}
 }
 
+// distroRewardDecimals is the decimals of TSC's reward coin's base unit, aTSC
+// (1 TSC = 10^18 aTSC), as the network states them to the module's network
+// check. It is written out here, not read from DistroLimitRules, or the
+// check would compare the rules with themselves. TestDistroNetworkCheck
+// compares it with the bank denomination metadata, which the EVM coin info
+// is read from.
+const distroRewardDecimals uint32 = 18
+
 // The module's own network check (limits.CheckNetwork) on TSC's config,
-// algorithms, limit rules and default genesis, with the algorithms compared
+// algorithms, limit rules, the reward coin's decimals and default genesis,
+// with the algorithms compared
 // with the written-out copy (D-192). On mainnet the copy's effective date is
 // written as a number, 20819, 2027-01-01 (D-9), so the code's date for
 // mainnet is checked too. The other first dates (each set in distroNetworks,
@@ -87,7 +96,7 @@ func distroDefinitions(firstDay uint32) distrotypes.Definitions {
 func TestDistroNetworkCheck(t *testing.T) {
 	mainnetDay, err := distroFirstDay("tsc_87878-1", func() (time.Time, bool) { return time.Time{}, false }, time.Now())
 	require.NoError(t, err)
-	require.NoError(t, limits.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, DistroGenesis()))
+	require.NoError(t, limits.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, distroRewardDecimals, DistroGenesis()))
 
 	days := []uint32{dayOf(t, "2025-03-29"), dayOf(t, "2026-07-04"), dayOf(t, "2026-12-09"), dayOf(t, "2029-03-29"), dayOf(t, "2037-03-28"),
 		dayOf(t, "2037-03-29"), dayOf(t, "2040-01-01"), dayOf(t, "2101-03-29")}
@@ -97,8 +106,36 @@ func TestDistroNetworkCheck(t *testing.T) {
 		}
 	}
 	for _, day := range days {
-		require.NoError(t, limits.CheckNetwork(distroDefinitions(day), writtenDistroAlgorithms(day), DistroLimitRules, DistroGenesis()), distrotypes.DateFromDay(day))
+		require.NoError(t, limits.CheckNetwork(distroDefinitions(day), writtenDistroAlgorithms(day), DistroLimitRules, distroRewardDecimals, DistroGenesis()), distrotypes.DateFromDay(day))
 	}
+	// The decimals stated here are the reward coin's: the display unit's
+	// exponent in the bank denomination metadata TSC's genesis writes (the
+	// EVM coin info is read from it).
+	require.Equal(t, int64(distroRewardDecimals), BaseDenomUnit)
+	var displayExponent []uint32
+	for _, md := range NewBankGenesisState().DenomMetadata {
+		if md.Base != DistroRewardDenom {
+			continue
+		}
+		for _, u := range md.DenomUnits {
+			if u.Denom == md.Display {
+				displayExponent = append(displayExponent, u.Exponent)
+			}
+		}
+	}
+	require.Equal(t, []uint32{distroRewardDecimals}, displayExponent)
+
+	// Rules written for other decimals than the reward coin's are refused,
+	// whatever else holds: an amount in them is another number of tokens.
+	for _, d := range []uint32{0, 6, 17, 19} {
+		other := DistroLimitRules
+		other.BaseDecimals = d
+		err := limits.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), other, distroRewardDecimals, DistroGenesis())
+		require.ErrorContains(t, err, fmt.Sprintf("the limit rules are written for %d decimals, the reward coin has 18", d), "rules in %d decimals", d)
+		err = limits.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, d, nil)
+		require.ErrorContains(t, err, fmt.Sprintf("the limit rules are written for 18 decimals, the reward coin has %d", d), "reward coin in %d decimals", d)
+	}
+
 	require.NoError(t, DistroLimitRules.Validate())
 	require.NoError(t, DistroLimits().Validate())
 	require.NoError(t, DistroConfig().Validate())
@@ -131,7 +168,7 @@ func TestDistroNetworkCheck(t *testing.T) {
 		}),
 		"a type less": changed(func(a *distrotypes.Algorithm) { a.DistributionTypes = a.DistributionTypes[:1] }),
 	} {
-		require.Error(t, limits.CheckNetwork(distroDefinitions(mainnetDay), written, DistroLimitRules, DistroGenesis()), name)
+		require.Error(t, limits.CheckNetwork(distroDefinitions(mainnetDay), written, DistroLimitRules, distroRewardDecimals, DistroGenesis()), name)
 	}
 }
 
@@ -174,11 +211,13 @@ func TestDistroNetworkDefinition(t *testing.T) {
 	require.Equal(t, uint32(5), p.Voting.Agents.MaxVotesPerRound)
 	require.Equal(t, uint32(10), p.Voting.Agents.MaxChangesPerDay)
 
-	// The genesis holds base_decimals 18 and nothing else of emission: no
-	// algorithm (they are in code) and no supply cap (the maximum supply is
-	// coded config).
-	gs := DistroGenesis()
-	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, gs.EmissionSettings)
+	// The genesis is the module's default with TSC's parameters and nothing
+	// else: no algorithm (they are in code), no supply cap (the maximum
+	// supply is coded config) and no decimals (the chain records none; the
+	// network test states them).
+	want := distrotypes.DefaultGenesis()
+	want.Params = DistroParams()
+	require.Equal(t, want, DistroGenesis())
 	// Tree format version 1 for every date, in code (the module's D-173).
 	for _, date := range []string{"1970-01-01", "2026-07-04", "2027-01-01", "2101-03-29"} {
 		require.Equal(t, uint32(1), DistroTreeFormats.TreeFormatVersionForDate(dayOf(t, date)), date)
@@ -209,7 +248,6 @@ func TestDistroLimitsUnsupportedAlgorithm(t *testing.T) {
 		_, err = rules.RewardTypeLimits(ctx, DistroTypeStaking, day, n)
 		require.ErrorIs(t, err, distrotypes.ErrUnsupportedAlgorithm, "algorithm %d", n)
 	}
-	require.Equal(t, uint32(18), rules.Decimals())
 	s, err := rules.ScheduledEmission(ctx, day)
 	require.NoError(t, err)
 	require.Equal(t, "7186858316220000000000", s.String())
@@ -505,7 +543,11 @@ func TestDistroDefaultGenesisValidates(t *testing.T) {
 	gen := chainApp.BasicModuleManager.DefaultGenesis(chainApp.AppCodec())
 	var gs distrotypes.GenesisState
 	require.NoError(t, chainApp.AppCodec().UnmarshalJSON(gen[distrotypes.ModuleName], &gs))
-	require.Equal(t, distrotypes.EmissionSettings{BaseDecimals: 18}, gs.EmissionSettings)
+	// The written genesis has no emission_settings key: the chain records
+	// no decimals, and the module no longer parses one.
+	var keys map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(gen[distrotypes.ModuleName], &keys))
+	require.NotContains(t, keys, "emission_settings")
 	require.Equal(t, DistroParams(), gs.Params)
 	require.Empty(t, gs.TypeStates)
 	require.NoError(t, chainApp.BasicModuleManager.ValidateGenesis(chainApp.AppCodec(), chainApp.TxConfig(), gen))
