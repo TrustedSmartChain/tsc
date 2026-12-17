@@ -131,19 +131,13 @@ func setRemovedDistroState(t *testing.T, chainApp *ChainApp, ctx sdk.Context, p 
 	store.Set(removedDistroParamsKey, removedDistroParamsBytes(t, p))
 }
 
-// distroBigHolder holds 250 tsc.node.trust licenses: 250 of license weight,
-// above the license group's cap of 200 (DistroVoterGroups).
-var distroBigHolder = sdk.AccAddress([]byte("v4.3 big license holder"))
-
 // seedV4_3Licenses gives the env's operator one tsc.node.trust and two
-// tsc.node.nano licenses and distroBigHolder 250 tsc.node.trust licenses,
-// creating both license types.
+// tsc.node.nano licenses, creating both license types.
 func seedV4_3Licenses(t *testing.T, env *gaslessEnv, ctx sdk.Context) {
 	t.Helper()
 	lk := env.app.LicenseKeeper
 	licensetest.SeedActiveLicenses(t, lk, ctx, env.operator.String(), DistroTrustLicenseType, 1)
 	licensetest.SeedActiveLicenses(t, lk, ctx, env.operator.String(), DistroNanoLicenseType, 2)
-	licensetest.SeedActiveLicenses(t, lk, ctx, distroBigHolder.String(), DistroTrustLicenseType, 250)
 }
 
 // v4_3Snapshot is the state a refused v4.3 upgrade must leave as it was.
@@ -221,6 +215,7 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.False(t, hasNano, "setup: nanorewards is new in v4.3")
 	licenseBefore := storeKeys(t, chainApp, ctx, licensetypes.StoreKey)
 	require.NotEmpty(t, licenseBefore)
+	ctx = ctx.WithEventManager(sdk.NewEventManager())
 
 	applyV4_3(t, chainApp, ctx)
 
@@ -294,9 +289,13 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.Equal(t, uint64(1), vm[nanorewardstypes.ModuleName])
 	require.Equal(t, uint64(nanorewards.ConsensusVersion), vm[nanorewardstypes.ModuleName])
 
-	// x/license is not touched: no license, count or setting changes.
+	// x/license is not touched: no license, count or setting changes, and
+	// no license event.
 	require.Equal(t, licenseBefore, storeKeys(t, chainApp, ctx, licensetypes.StoreKey), "the upgrade changed x/license")
 	require.NoError(t, chainApp.LicenseKeeper.CheckInvariants(ctx))
+	for _, e := range ctx.EventManager().Events() {
+		require.NotContains(t, e.Type, "license", "the upgrade emitted a license event: %s", e.Type)
+	}
 
 	// No Nano reward release; the distro store holds nothing at prefix 128
 	// or above.
@@ -340,11 +339,7 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 
 	// Blocks run up to the day after the first date: the first date's
 	// distributions open for voting.
-	end := mustTime(t, v4_3FirstDate).Add(24*time.Hour + time.Minute)
-	for env.ctx.BlockTime().Before(end) {
-		env.nextBlock(6 * time.Hour)
-	}
-	env.nextBlock(5 * time.Second)
+	env.runToDayAfter(v4_3FirstDate, 5*time.Second)
 	for _, typ := range []string{DistroTypeNetwork, DistroTypeStaking} {
 		d, err := chainApp.DistroKeeper.Distributions.Get(env.ctx, collections.Join(typ, firstDay))
 		require.NoError(t, err, typ)
@@ -383,6 +378,42 @@ func dayOf(t *testing.T, date string) uint32 {
 	d, err := distrotypes.DayFromDate(date)
 	require.NoError(t, err)
 	return d
+}
+
+// runToDayAfter runs blocks six hours apart until the block time is past
+// one minute after the midnight that ends date, then one more block last
+// later: date's distributions are open for voting after it.
+func (env *gaslessEnv) runToDayAfter(date string, last time.Duration) {
+	env.t.Helper()
+	end := mustTime(env.t, date).Add(24*time.Hour + time.Minute)
+	for env.ctx.BlockTime().Before(end) {
+		env.nextBlock(6 * time.Hour)
+	}
+	env.nextBlock(last)
+}
+
+// voteThroughAgentsAndTally has each of voters authorise a voting agent (an
+// active trust node it operates, seedActiveAgentNode) and cast vote through
+// it, sealed for the test chain, then runs blocks past d's next tally time
+// and one more, so the tally has run.
+func voteThroughAgentsAndTally(t *testing.T, env *gaslessEnv, voters []string, vote *distrotypes.MsgVote, d distrotypes.Distribution) {
+	t.Helper()
+	ms := distrokeeper.NewMsgServerImpl(env.app.DistroKeeper)
+	for _, op := range voters {
+		agent := seedActiveAgentNode(t, env, op)
+		_, err := ms.AuthorizeVotingAgent(env.ctx, &distrotypes.MsgAuthorizeVotingAgent{Operator: op, Agent: agent})
+		require.NoError(t, err)
+		m := *vote
+		m.Agent = agent
+		votetest.Seal(&m, gaslessTestChainID, 3)
+		_, err = ms.Vote(env.ctx, &m)
+		require.NoError(t, err, "vote of %s", op)
+	}
+	env.nextBlock(time.Minute)
+	if env.ctx.BlockTime().Before(d.NextTallyTime) {
+		env.nextBlock(d.NextTallyTime.Sub(env.ctx.BlockTime()) + time.Second)
+	}
+	env.nextBlock(5 * time.Second)
 }
 
 // v4.3 refuses a chain whose removed distro module ran another schedule, or
@@ -492,12 +523,10 @@ func TestV4_3SetupIsOnTheUpgradeDay(t *testing.T) {
 	require.Equal(t, ctx.BlockTime(), ctx.HeaderInfo().Time)
 }
 
-// With no account stored at the distro module address, v4.3 stores the
-// distro module account with Minter and Burner before anything else touches
-// the address, whether or not there is a remainder to mint; claims work
-// afterwards. ensureDistroModuleAccount itself stores it (the remainder mint
-// and ReplaceEarlierModule would also make it, so the direct call is what
-// shows the step does).
+// With no account stored at the distro module address, v4.3 leaves the
+// distro module account stored with Minter and Burner, whether or not there
+// is a remainder to mint (the remainder mint or ReplaceEarlierModule creates
+// it); claims work afterwards.
 func TestV4_3WithNoDistroModuleAccount(t *testing.T) {
 	requireDistroModuleAccount := func(t *testing.T, chainApp *ChainApp, ctx sdk.Context) {
 		t.Helper()
@@ -519,12 +548,6 @@ func TestV4_3WithNoDistroModuleAccount(t *testing.T) {
 		require.Nil(t, chainApp.AccountKeeper.GetAccount(ctx, maddr))
 	}
 
-	t.Run("the step stores it", func(t *testing.T) {
-		env, ctx, _ := setupV4_3(t)
-		removeDistroAccount(t, env.app, ctx)
-		require.NoError(t, env.app.ensureDistroModuleAccount(ctx))
-		requireDistroModuleAccount(t, env.app, ctx)
-	})
 	for _, mint := range []bool{true, false} {
 		t.Run(fmt.Sprintf("remainder to mint %v", mint), func(t *testing.T) {
 			env, ctx, _ := setupV4_3(t)

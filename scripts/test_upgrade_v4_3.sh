@@ -109,11 +109,6 @@ export FIRST_DAY_OFFSET=${FIRST_DAY_OFFSET:-"2"}
 export WRONG_DATE_CHECK=${WRONG_DATE_CHECK:-"true"}
 WRONG_BINARY=${WRONG_BINARY:-""}
 
-# The fee floor (feemarket min_gas_price), as on a real network, so that
-# "without a fee" means refused.
-GAS_PRICE=1000000000
-FEES="--gas 400000 --gas-prices ${GAS_PRICE}${DENOM}"
-
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(dirname "$SCRIPT_DIR")
 WORK_DIR=${WORK_DIR:-"$REPO_ROOT/build/upgrade-test-v4.3"}
@@ -166,7 +161,6 @@ shape_genesis
 
 # 2,000,000 TSC in all: under the 21,000,000 cap and under what the old
 # schedule allows by now, so the upgrade has a remainder to mint.
-E18=000000000000000000
 OLD genesis add-genesis-account validator 1000000${E18}$DENOM --keyring-backend $KEYRING --home "$HOME_DIR" --append
 OLD genesis add-genesis-account owner      900000${E18}$DENOM --keyring-backend $KEYRING --home "$HOME_DIR" --append
 OLD genesis add-genesis-account operator    99000${E18}$DENOM --keyring-backend $KEYRING --home "$HOME_DIR" --append
@@ -222,12 +216,7 @@ propose_upgrade
 # ---------------------------------------------------------------------------
 step "Waiting for v4.2.0 to halt at height $UPGRADE_HEIGHT"
 
-waited=0
-while ! grep -qF "UPGRADE \"$UPGRADE_NAME\" NEEDED" "$OLD_LOG"; do
-  kill -0 "$NODE_PID" 2>/dev/null || die "the v4.2.0 node exited without UPGRADE \"$UPGRADE_NAME\" NEEDED"
-  [ $waited -ge 240 ] && die "no UPGRADE \"$UPGRADE_NAME\" NEEDED after 240s"
-  sleep 1; waited=$((waited+1))
-done
+wait_upgrade_needed "$OLD_LOG" 240 "the v4.2.0 node" kill -0 "$NODE_PID"
 ok "log: $(grep -m1 -oF "UPGRADE \"$UPGRADE_NAME\" NEEDED at height: $UPGRADE_HEIGHT" "$OLD_LOG" || grep -m1 -F "UPGRADE \"$UPGRADE_NAME\" NEEDED" "$OLD_LOG" | cut -c1-160)"
 # The old node still serves queries: the supply just before the upgrade.
 # The app's last committed height (abci_info) is the one before the plan

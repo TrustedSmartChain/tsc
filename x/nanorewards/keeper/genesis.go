@@ -9,6 +9,8 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
+
 	"github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
 )
 
@@ -35,7 +37,7 @@ func (k Keeper) InitGenesis(ctx context.Context, gs *types.GenesisState) error {
 			return err
 		}
 		if has {
-			return types.ErrInvalidGenesis.Wrapf("releases[%d]: %s is already released for %s", i, types.FormatDay(r.HoldStartDate), r.Operator)
+			return types.ErrInvalidGenesis.Wrapf("releases[%d]: %s is already released for %s", i, distrotypes.DateFromDay(r.HoldStartDate), r.Operator)
 		}
 		if err := k.Releases.Set(ctx, key, r); err != nil {
 			return err

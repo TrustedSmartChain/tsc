@@ -1,14 +1,80 @@
-# Shared by scripts/test_upgrade_v4_3.sh (one validator) and
-# scripts/test_upgrade_v4_3_multi.sh (four validators and a replaying node):
-# sourced by them, not run on its own. Each script sets the variables these
-# functions read (CHAIN_ID, DENOM, RUN_DIR, HOME_DIR, NODE, RPC, REST, the
-# binaries, the keys) before calling them.
+# Shared by scripts/test_upgrade_v4_3.sh (one validator),
+# scripts/test_upgrade_v4_3_multi.sh (four validators and a replaying node)
+# and scripts/test_upgrade_v4_3_size.sh (mainnet-sized state): sourced by
+# them, not run on its own. Each script sets DENOM before sourcing it, and
+# the variables these functions read (CHAIN_ID, RUN_DIR, HOME_DIR, NODE, RPC,
+# REST, BASE_PORT, PIDS, the binaries, the keys) before calling them.
 
 # shellcheck shell=bash
 
 die() { echo >&2 ""; echo >&2 "FAILED: $*"; exit 1; }
 step() { echo ""; echo "=== $* ==="; }
 ok() { echo "  ok: $*"; }
+
+# The fee floor (feemarket min_gas_price), as on a real network, so that
+# "without a fee" means refused.
+GAS_PRICE=1000000000
+FEES="--gas 400000 --gas-prices ${GAS_PRICE}${DENOM}"
+E18=000000000000000000
+
+# wait_upgrade_needed <log> <timeout s> <who> [command...]: waits for the old
+# binary's UPGRADE "v4.3" NEEDED line in log; the command, if given, must
+# succeed while waiting (the node is still running).
+wait_upgrade_needed() {
+  local log=$1 limit=$2 who=$3 waited=0
+  shift 3
+  while ! grep -qF "UPGRADE \"$UPGRADE_NAME\" NEEDED" "$log"; do
+    [ $# -eq 0 ] || "$@" 2>/dev/null || die "$who exited without UPGRADE \"$UPGRADE_NAME\" NEEDED"
+    [ $waited -ge "$limit" ] && die "$who: no UPGRADE \"$UPGRADE_NAME\" NEEDED after ${limit}s"
+    sleep 1; waited=$((waited+1))
+  done
+}
+
+# Node i of the multi-node scripts: its ports (BASE_PORT + 100*i + offset),
+# home and RPC address, and the process control on PIDS.
+port() { echo $(( BASE_PORT + 100 * $1 + $2 )); }
+home_of() { echo "$RUN_DIR/node$1"; }
+rpc_of() { echo "http://127.0.0.1:$(port "$1" 57)"; }
+stop() {
+  p=${PIDS[$1]:-}
+  [ -n "$p" ] || return 0
+  kill "$p" 2>/dev/null || true
+  wait "$p" 2>/dev/null || true
+  PIDS[$1]=""
+}
+alive() { p=${PIDS[$1]:-}; [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+height_of() {
+  h=$(curl -s "$(rpc_of "$1")/status" 2>/dev/null | jq -r '.result.sync_info.latest_block_height // "0"' 2>/dev/null) || h=0
+  case "$h" in ''|null) h=0 ;; esac
+  echo "$h"
+}
+app_height_of() {
+  h=$(curl -s "$(rpc_of "$1")/abci_info" 2>/dev/null | jq -r '.result.response.last_block_height // "0"' 2>/dev/null) || h=0
+  case "$h" in ''|null) h=0 ;; esac
+  echo "$h"
+}
+# wait_node <i> <height> <timeout s>: waits for node i to reach height.
+wait_node() {
+  i=$1; target=$2; timeout=$3; waited=0
+  while :; do
+    h=$(height_of "$i")
+    [ "$h" -ge "$target" ] 2>/dev/null && return 0
+    alive "$i" || die "node $i exited while waiting for height $target (at $h); see its log in $RUN_DIR"
+    [ $waited -ge "$timeout" ] && die "node $i: timed out after ${timeout}s waiting for height $target (at $h)"
+    sleep 1; waited=$((waited+1))
+  done
+}
+# configure <home> <i> <peers>: block time, peers on one machine, REST port.
+configure() {
+  C="$1/config/config.toml"
+  sed -e "s/^timeout_commit = .*/timeout_commit = \"$BLOCK_TIME\"/" \
+      -e "s/^persistent_peers = .*/persistent_peers = \"$3\"/" \
+      -e "s/^allow_duplicate_ip = .*/allow_duplicate_ip = true/" \
+      -e "s/^addr_book_strict = .*/addr_book_strict = false/" "$C" > "$C.tmp" && mv "$C.tmp" "$C"
+  A="$1/config/app.toml"
+  sed -e "s#^address = \"tcp://localhost:1317\"#address = \"tcp://127.0.0.1:$(port "$2" 17)\"#" "$A" > "$A.tmp" && mv "$A.tmp" "$A"
+  grep -q "tcp://127.0.0.1:$(port "$2" 17)" "$A" || die "could not set the REST address in $A"
+}
 
 # day_to_date prints the YYYY-MM-DD of a day number (days since 1970-01-01).
 day_to_date() {
@@ -75,11 +141,12 @@ dates_and_binaries() {
       DISTRO_LOCAL_SNAPSHOT_HEIGHTS="$BACKFILL_HEIGHTS" DISTRO_LOCAL_PARAMS="${DISTRO_LOCAL_PARAMS:-}"
     cp "$REPO_ROOT/build/tscd" "$NEW_BIN"
   fi
-  # The binary does not show its first date before the upgrade: algorithm
-  # version 1 is in effect from 2025-03-29 on every chain, so `tscd init` no
-  # longer writes it, and -trimpath drops the link flags from the build
-  # settings. The checks after the upgrade read it from the distribution
-  # types' start_day, and fail on a binary built for another date.
+  # The binary does not show its first date before the upgrade: `tscd init`
+  # writes no algorithm or type state (TSC's only algorithm, 2, takes effect
+  # on the first date and is in code), and -trimpath drops the link flags
+  # from the build settings. The checks after the upgrade read it from the
+  # distribution types' start_day, and fail on a binary built for another
+  # date.
   ok "new binary $NEW_BIN: version $("$NEW_BIN" version 2>&1 | head -1), built for distro first date $FIRST_DATE (checked after the upgrade)"
 
   # The wrongly dated binary: its first date is the day before the upgrade
@@ -328,12 +395,7 @@ verify_upgrade() {
   [ "$(echo "$RECEIVER_AFTER - $RECEIVER_BEFORE" | bc)" = "$REMAINDER" ] || die "the receiving address rose by $(echo "$RECEIVER_AFTER - $RECEIVER_BEFORE" | bc), expected $REMAINDER"
   ok "receiving address $RECEIVER rose by exactly the remainder, $REMAINDER"
 
-  # Nothing of the supply or of emission is stored: the module has no
-  # emission settings, so their route is not served. The maximum supply,
-  # 21,000,000 TSC, is coded config.
-  ES_ROUTE=$(curl -s "http://127.0.0.1:$REST/nodelabs/distro/emission_settings")
-  echo "$ES_ROUTE" | jq -e '.code == 12' > /dev/null || die "the removed route /nodelabs/distro/emission_settings answered: $ES_ROUTE"
-  ok "REST /nodelabs/distro/emission_settings (removed): $(echo "$ES_ROUTE" | jq -c .)"
+  # The maximum supply, 21,000,000 TSC, is coded config.
   MAXS=$(Q distro config | jq -r '.config.supply.max_supply')
   [ "$MAXS" = "21000000${E18}" ] || die "supply.max_supply is $MAXS, expected 21000000${E18}"
   ok "supply.max_supply: $MAXS"

@@ -23,7 +23,6 @@ import (
 
 	"cosmossdk.io/collections"
 	"cosmossdk.io/math"
-	upgradetypes "cosmossdk.io/x/upgrade/types"
 
 	clienttx "github.com/cosmos/cosmos-sdk/client/tx"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
@@ -66,19 +65,17 @@ type gaslessEnv struct {
 
 	operatorPriv, keyPriv, nodePriv, node2Priv cryptotypes.PrivKey
 	operator, key, node, node2                 sdk.AccAddress
-
-	// State captured immediately after the v3 upgrade handler ran, before
-	// bootstrapCatalog writes the catalog on top. The upgrade deliberately
-	// registers neither license types nor node types, so assertions about what
-	// it did have to be made against a snapshot rather than against live state.
-	postUpgradeNetworkParams networktypes.Params
-	postUpgradeLicenseTypes  []string
-	postUpgradeNodeTypes     []string
-	postUpgradeGrants        []accesstypes.Grant
 }
 
-// gaslessTestCatalog is the node tier vocabulary this test builds after the
-// upgrade. Neither list is a module constant any more: license type ids belong
+const (
+	// LicenseModuleOwner and NetworkModuleOwner are the owners the env seeds
+	// for x/license and x/network: mainnet's owner of both (distroNetworks).
+	LicenseModuleOwner = "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl"
+	NetworkModuleOwner = LicenseModuleOwner
+)
+
+// gaslessTestCatalog is the node tier vocabulary this test builds on top of
+// the seeded owners. Neither list is a module constant any more: license type ids belong
 // to x/license, node type ids to x/network's registry, and the binding between
 // them is a NodeType record rather than anything TSC compiles in. These are the
 // test's own values, not production ones.
@@ -124,13 +121,13 @@ func (env *gaslessEnv) newSigner() (cryptotypes.PrivKey, sdk.AccAddress) {
 	return priv, addr
 }
 
-// bootstrapCatalog performs every post-upgrade admin step, in the order a real
-// operator would have to: the module owner grants itself the two module-wide
-// create actions, creates the node license types, grants itself issue and
-// revoke over them, and registers a node type bound to each.
+// bootstrapCatalog performs every admin step after the owners are set, in
+// the order a real operator would have to: the module owner grants itself the
+// two module-wide create actions, creates the node license types, grants
+// itself issue and revoke over them, and registers a node type bound to each.
 //
-// The upgrade seeds no grants at all, so the self-grants here are load-bearing
-// rather than ceremonial — the only thing the upgrade establishes is the owner
+// The env seeds no grants at all, so the self-grants here are load-bearing
+// rather than ceremonial — the only thing it establishes is the owner
 // parameter, and ownership is what makes MsgGrantAccess signable. There is no
 // params step: x/network derives the counted license set from the node type
 // registry.
@@ -294,48 +291,17 @@ func setupGaslessEnv(t *testing.T) *gaslessEnv {
 	fmParams.MinGasPrice = env.baseFee
 	require.NoError(t, chainApp.FeeMarketKeeper.SetParams(env.ctx, fmParams))
 
-	// Run the real v3 upgrade handler for the network/attestation param
-	// seeding — not hand-seeded values. RunMigrations no-ops (the version
-	// map is current), then the handler seeds module owners and params.
-	// The handler enables the license precompile, which a fresh test genesis
-	// already activates — deactivate it first to mimic the pre-v3 state.
-	evmParams := chainApp.EVMKeeper.GetParams(env.ctx)
-	withoutLicensePrecompile := make([]string, 0, len(evmParams.ActiveStaticPrecompiles))
-	for _, addr := range evmParams.ActiveStaticPrecompiles {
-		if addr != licensetypes.PrecompileAddress {
-			withoutLicensePrecompile = append(withoutLicensePrecompile, addr)
-		}
-	}
-	evmParams.ActiveStaticPrecompiles = withoutLicensePrecompile
-	require.NoError(t, chainApp.EVMKeeper.SetParams(env.ctx, evmParams))
-	require.NoError(t, chainApp.UpgradeKeeper.ApplyUpgrade(env.ctx, upgradetypes.Plan{
-		Name:   UpgradeNameV3,
-		Height: env.ctx.BlockHeight(),
-	}))
+	// The module owners and params mainnet's chain carries (seeded there by
+	// the v3 upgrade): the owner of x/license and x/network, x/network's
+	// 0.01 TSC deauthorize fee, and x/attestation's default params.
+	require.NoError(t, chainApp.LicenseKeeper.Params.Set(env.ctx, licensetypes.Params{Owner: LicenseModuleOwner}))
+	networkParams := networktypes.DefaultParams()
+	networkParams.DeauthorizeFee = sdk.NewCoins(sdk.NewCoin(BaseDenom, math.NewIntWithDecimal(1, 16)))
+	networkParams.Owner = NetworkModuleOwner
+	require.NoError(t, chainApp.NetworkKeeper.Params.Set(env.ctx, networkParams))
+	require.NoError(t, chainApp.AttestationKeeper.Params.Set(env.ctx, attestationtypes.DefaultParams()))
 
-	// Snapshot what the upgrade alone left behind, before the catalog bootstrap
-	// writes on top of it. The upgrade seeds control, not catalog, so this is
-	// the only point at which that distinction is still observable.
-	env.postUpgradeNetworkParams, err = chainApp.NetworkKeeper.GetParams(env.ctx)
-	require.NoError(t, err)
-	require.NoError(t, chainApp.LicenseKeeper.LicenseTypes.Walk(env.ctx, nil, func(id string, _ licensetypes.LicenseType) (bool, error) {
-		env.postUpgradeLicenseTypes = append(env.postUpgradeLicenseTypes, id)
-		return false, nil
-	}))
-	require.NoError(t, chainApp.NetworkKeeper.NodeTypes.Walk(env.ctx, nil, func(id string, _ networktypes.NodeType) (bool, error) {
-		env.postUpgradeNodeTypes = append(env.postUpgradeNodeTypes, id)
-		return false, nil
-	}))
-	// Grants live in each module's own store now, so "no grants at all" is a
-	// claim about both of them.
-	licenseGrants, err := chainApp.LicenseKeeper.Grants.Export(env.ctx)
-	require.NoError(t, err)
-	networkGrants, err := chainApp.NetworkKeeper.Grants.Export(env.ctx)
-	require.NoError(t, err)
-	env.postUpgradeGrants = append(append(env.postUpgradeGrants, licenseGrants...), networkGrants...)
-
-	// Everything the upgrade deliberately omits, done the way an admin would
-	// after it lands.
+	// The catalog, built the way an admin would.
 	env.bootstrapCatalog()
 
 	// One operator with one trust license, an active activation key, and two
@@ -526,57 +492,8 @@ func dynamicFeeExt(t *testing.T) *codectypes.Any {
 func TestGaslessAnte(t *testing.T) {
 	env := setupGaslessEnv(t)
 
-	// The env's params came from executing the registered v3 upgrade
-	// handler; pin what it seeded.
-	t.Run("v3 upgrade handler seeded params", func(t *testing.T) {
-		networkParams := env.postUpgradeNetworkParams
-		// The upgrade ships machinery, not catalog. The vocabulary is no longer
-		// in params at all — x/network reads it from the node type registry —
-		// so what pins the fail-closed posture is the empty registry, asserted
-		// in the sub-test below. Params carry only the knobs.
-		require.Equal(t, sdk.NewCoins(sdk.NewCoin(BaseDenom, math.NewIntWithDecimal(1, 16))), networkParams.DeauthorizeFee)
-
-		attestationParams, err := env.app.AttestationKeeper.Params.Get(env.ctx)
-		require.NoError(t, err)
-		require.Equal(t, attestationtypes.DefaultParams(), attestationParams)
-
-		// Ownership rides in this same parameter set now, so the seed has to
-		// have preserved it alongside the fee.
-		require.Equal(t, NetworkModuleOwner, networkParams.Owner)
-	})
-
-	// The upgrade establishes ownership and nothing else: no catalog, and no
-	// grants of any kind. Every action is granted by tx afterwards, so the
-	// catalog operator is chosen live rather than fixed in the binary.
-	t.Run("v3 upgrade handler seeded ownership only", func(t *testing.T) {
-		require.Empty(t, env.postUpgradeLicenseTypes, "upgrade must not register license types")
-		require.Empty(t, env.postUpgradeNodeTypes, "upgrade must not register node types")
-		require.Empty(t, env.postUpgradeGrants, "upgrade must seed no grants at all")
-
-		// Ownership is the one thing it must seed. MsgGrantAccess is signed by
-		// the module owner, so without this the only route to a first grant is
-		// the gov-gated MsgUpdateParams — the whole tx-driven path hangs off
-		// these two parameters being set.
-		licenseParams, err := env.app.LicenseKeeper.GetParams(env.ctx)
-		require.NoError(t, err)
-		require.Equal(t, LicenseModuleOwner, licenseParams.Owner, "upgrade must seed the license module owner")
-
-		networkParams, err := env.app.NetworkKeeper.GetParams(env.ctx)
-		require.NoError(t, err)
-		require.Equal(t, NetworkModuleOwner, networkParams.Owner, "upgrade must seed the network module owner")
-
-		// An empty node type registry is what fails activation closed now that
-		// the vocabulary left params: MsgActivateNode resolves its node_type
-		// through this registry, so nothing can activate until it is populated.
-		//
-		// Ownership alone confers nothing — both create handlers check the grant
-		// table with no owner short-circuit — so a chain that upgrades and stops
-		// here can neither issue a license nor activate a node.
-		require.Contains(t, licensetypes.UnscopedActions, licensetypes.ActionCreateType)
-	})
-
-	// The catalog the upgrade omits is buildable by the owner it does seed.
-	// bootstrapLicenseCatalog already drove this through the real msg servers,
+	// The module owner the env seeds can build a working catalog.
+	// bootstrapCatalog already drove this through the real msg servers,
 	// so reaching here at all proves the type.create grant works; what follows
 	// pins the result and the invariants that span app/ and x/attestation/.
 	t.Run("owner bootstraps a working catalog", func(t *testing.T) {

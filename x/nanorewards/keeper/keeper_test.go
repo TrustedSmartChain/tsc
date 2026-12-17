@@ -116,7 +116,7 @@ func item(op sdk.AccAddress, date string) types.NanoRewardReleaseItem {
 
 func day(t *testing.T, date string) uint32 {
 	t.Helper()
-	d, err := types.ParseDate(date)
+	d, err := distrotypes.DayFromDate(date)
 	require.NoError(t, err)
 	return d
 }
@@ -441,7 +441,7 @@ func TestQueryReleases(t *testing.T) {
 	require.Len(t, one.Releases, 3)
 	for i, r := range one.Releases {
 		require.Equal(t, ops[1].String(), r.Operator)
-		require.Equal(t, []string{"2026-07-04", "2026-08-02", "2026-09-07"}[i], types.FormatDay(r.HoldStartDate))
+		require.Equal(t, []string{"2026-07-04", "2026-08-02", "2026-09-07"}[i], distrotypes.DateFromDay(r.HoldStartDate))
 	}
 
 	// Pages of two, with the next key, then the rest.

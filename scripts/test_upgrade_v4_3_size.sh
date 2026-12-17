@@ -108,10 +108,6 @@ export FIRST_DAY_OFFSET=${FIRST_DAY_OFFSET:-"2"}
 export WRONG_DATE_CHECK=false
 AFTER_BLOCKS=${AFTER_BLOCKS:-"10"}
 
-GAS_PRICE=1000000000
-FEES="--gas 400000 --gas-prices ${GAS_PRICE}${DENOM}"
-E18=000000000000000000
-
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(dirname "$SCRIPT_DIR")
 WORK_DIR=${WORK_DIR:-"$REPO_ROOT/build/upgrade-test-v4.3-size"}
@@ -149,12 +145,9 @@ done
 [ -n "$OLD_BINARY" ] || die "set OLD_BINARY to a tscd built from v4.2.0 (see scripts/test_upgrade_v4_3.sh)"
 [ -x "$OLD_BINARY" ] || die "OLD_BINARY $OLD_BINARY is not an executable"
 
-port() { echo $(( BASE_PORT + 100 * $1 + $2 )); }
-home_of() { echo "$RUN_DIR/node$1"; }
 # vhome_of <i>: validator i's home: a node's for a running one, else one used
 # only for its keys and gentx.
 vhome_of() { if [ "$1" -lt "$RUNNING" ]; then home_of "$1"; else echo "$RUN_DIR/offline/val$1"; fi; }
-rpc_of() { echo "http://127.0.0.1:$(port "$1" 57)"; }
 rest_of() { echo "http://127.0.0.1:$(port "$1" 17)"; }
 now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 measure() { echo "$*" | tee -a "$OUT"; }
@@ -175,34 +168,6 @@ start() {
 sample() {
   perl -MTime::HiRes=time,sleep -e '$|=1; $p=shift; while (kill 0, $p) { $r=`ps -o rss= -p $p`; $r=~s/\s//g; printf "%.3f %s\n", time, $r if $r ne ""; sleep 0.2 }' "${PIDS[$1]}" >> "$2" < /dev/null &
   SAMPLERS[$1]=$!
-}
-stop() {
-  p=${PIDS[$1]:-}
-  [ -n "$p" ] || return 0
-  kill "$p" 2>/dev/null || true
-  wait "$p" 2>/dev/null || true
-  PIDS[$1]=""
-}
-alive() { p=${PIDS[$1]:-}; [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
-height_of() {
-  h=$(curl -s "$(rpc_of "$1")/status" 2>/dev/null | jq -r '.result.sync_info.latest_block_height // "0"' 2>/dev/null) || h=0
-  case "$h" in ''|null) h=0 ;; esac
-  echo "$h"
-}
-app_height_of() {
-  h=$(curl -s "$(rpc_of "$1")/abci_info" 2>/dev/null | jq -r '.result.response.last_block_height // "0"' 2>/dev/null) || h=0
-  case "$h" in ''|null) h=0 ;; esac
-  echo "$h"
-}
-wait_node() {
-  i=$1; target=$2; timeout=$3; waited=0
-  while :; do
-    h=$(height_of "$i")
-    [ "$h" -ge "$target" ] 2>/dev/null && return 0
-    alive "$i" || die "node $i exited while waiting for height $target (at $h); see its log in $RUN_DIR"
-    [ $waited -ge "$timeout" ] && die "node $i: timed out after ${timeout}s waiting for height $target (at $h)"
-    sleep 1; waited=$((waited+1))
-  done
 }
 # executed <i> <height>: node i's app hash for the block, from its log.
 executed() {
@@ -301,16 +266,6 @@ OLD genesis validate-genesis --home "$HOME_DIR" > /dev/null || die "v4.2.0 refus
 measure "genesis: $(size_of "$G"), generated and accepted by v4.2.0's validate-genesis in $(ms "$T0" "$(now)")"
 for i in $(rng 1 $(( RUNNING - 1 ))); do cp "$G" "$(home_of "$i")/config/genesis.json"; done
 
-configure() {
-  C="$1/config/config.toml"
-  sed -e "s/^timeout_commit = .*/timeout_commit = \"$BLOCK_TIME\"/" \
-      -e "s/^persistent_peers = .*/persistent_peers = \"$3\"/" \
-      -e "s/^allow_duplicate_ip = .*/allow_duplicate_ip = true/" \
-      -e "s/^addr_book_strict = .*/addr_book_strict = false/" "$C" > "$C.tmp" && mv "$C.tmp" "$C"
-  A="$1/config/app.toml"
-  sed -e "s#^address = \"tcp://localhost:1317\"#address = \"tcp://127.0.0.1:$(port "$2" 17)\"#" "$A" > "$A.tmp" && mv "$A.tmp" "$A"
-  grep -q "tcp://127.0.0.1:$(port "$2" 17)" "$A" || die "could not set the REST address in $A"
-}
 NODEID=()
 for i in $(rng 0 $(( RUNNING - 1 ))); do NODEID[$i]=$(OLD comet show-node-id --home "$(home_of "$i")"); done
 peers() {
@@ -395,12 +350,7 @@ propose_upgrade
 step "Waiting for v4.2.0 to halt at height $UPGRADE_HEIGHT"
 
 for i in $(rng 0 $(( RUNNING - 1 ))); do
-  waited=0
-  while ! grep -qF "UPGRADE \"$UPGRADE_NAME\" NEEDED" "$RUN_DIR/node$i-v4.2.0.log"; do
-    alive "$i" || die "validator $i exited without UPGRADE \"$UPGRADE_NAME\" NEEDED"
-    [ $waited -ge 600 ] && die "validator $i: no UPGRADE \"$UPGRADE_NAME\" NEEDED after 600s"
-    sleep 1; waited=$((waited+1))
-  done
+  wait_upgrade_needed "$RUN_DIR/node$i-v4.2.0.log" 600 "validator $i" alive "$i"
   [ "$(app_height_of "$i")" -eq $(( UPGRADE_HEIGHT - 1 )) ] || die "validator $i committed height $(app_height_of "$i"), expected $(( UPGRADE_HEIGHT - 1 ))"
 done
 SUPPLY_BEFORE=$(supply "$OLD_BINARY")
@@ -528,7 +478,7 @@ done
 ok "$n sampled holders' active counts (the largest, every n-th, the nano holders) match"
 NR=$(Q nanorewards releases | jq -c '.releases // []')
 [ "$NR" = "[]" ] || die "Nano reward releases after the upgrade: $NR"
-ok "no Nano reward release; the license group's eligible total, were it enabled: $(jq -r '.license_group_total' "$EXPECTED") (the generator's figure)"
+ok "no Nano reward release"
 CONFIG_GROUPS=$(Q distro config | jq -c '.config.voting.groups')
 GOT_GROUPS=$(echo "$CONFIG_GROUPS" | jq -c '{license:[(.license.enabled // false),.license.threshold],validator:[(.validator.enabled // false),.validator.threshold],stakeholder:[(.stakeholder.enabled // false),.stakeholder.threshold],trusted:[(.trusted.enabled // false),.trusted.threshold]}')
 [ "$GOT_GROUPS" = '{"license":[false,"0.000000000000000000"],"validator":[true,"0.510000000000000000"],"stakeholder":[false,"0.000000000000000000"],"trusted":[true,"0.750000000000000000"]}' ] || die "distro voter groups: $GOT_GROUPS"

@@ -17,7 +17,6 @@ import (
 	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	distrokeeper "github.com/nodelabs-sdk/nodelabs/x/distro/keeper"
 	"github.com/nodelabs-sdk/nodelabs/x/distro/merkle"
 	"github.com/nodelabs-sdk/nodelabs/x/distro/testutil/votetest"
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
@@ -100,11 +99,7 @@ func measureFullClaim(t *testing.T, rewardCount uint64, wantAunts int) (uint64, 
 	}
 
 	// Blocks run to the day after the date: its distributions open.
-	end := mustTime(t, measureVoteDate).Add(24*time.Hour + time.Minute)
-	for env.ctx.BlockTime().Before(end) {
-		env.nextBlock(6 * time.Hour)
-	}
-	env.nextBlock(time.Second)
+	env.runToDayAfter(measureVoteDate, time.Second)
 	key := collections.Join(DistroTypeNetwork, day)
 	d, err := chainApp.DistroKeeper.Distributions.Get(env.ctx, key)
 	require.NoError(t, err)
@@ -129,22 +124,7 @@ func measureFullClaim(t *testing.T, rewardCount uint64, wantAunts int) (uint64, 
 	vote.RewardsRoot = root.Bytes()
 	vote.Summary.RewardCount = rewardCount
 	vote.Summary.RewardDenom = DistroRewardDenom
-	ms := distrokeeper.NewMsgServerImpl(chainApp.DistroKeeper)
-	for _, op := range voters {
-		agent := seedActiveAgentNode(t, env, op)
-		_, err := ms.AuthorizeVotingAgent(env.ctx, &distrotypes.MsgAuthorizeVotingAgent{Operator: op, Agent: agent})
-		require.NoError(t, err)
-		m := *vote
-		m.Agent = agent
-		votetest.Seal(&m, gaslessTestChainID, 3)
-		_, err = ms.Vote(env.ctx, &m)
-		require.NoError(t, err, "vote of %s", op)
-	}
-	env.nextBlock(time.Minute)
-	if env.ctx.BlockTime().Before(d.NextTallyTime) {
-		env.nextBlock(d.NextTallyTime.Sub(env.ctx.BlockTime()) + time.Second)
-	}
-	env.nextBlock(5 * time.Second)
+	voteThroughAgentsAndTally(t, env, voters, vote, d)
 	d, err = chainApp.DistroKeeper.Distributions.Get(env.ctx, key)
 	require.NoError(t, err)
 	require.Equal(t, distrotypes.StatusApproved, d.Status)

@@ -272,10 +272,6 @@ func TestDistroDailyLimits(t *testing.T) {
 	ctx := env.ctx
 	q := distrokeeper.NewQuerier(env.app.DistroKeeper)
 
-	tsc := func(s string) math.Int {
-		d := math.LegacyMustNewDecFromStr(s)
-		return d.MulInt(math.NewIntWithDecimal(1, 18)).TruncateInt()
-	}
 	for _, tc := range []struct {
 		date                     string
 		network, staking, halves string
@@ -285,16 +281,16 @@ func TestDistroDailyLimits(t *testing.T) {
 	} {
 		net, err := q.Limits(ctx, &distrotypes.QueryLimitsRequest{DistributionType: DistroTypeNetwork, Day: tc.date})
 		require.NoError(t, err, tc.date)
-		require.Equal(t, tsc(tc.network).String(), net.Allocation.String(), tc.date)
+		require.Equal(t, aTSCOf(tc.network).String(), net.Allocation.String(), tc.date)
 		require.Empty(t, net.RewardTypeLimits)
 		require.Equal(t, uint32(2), net.Algorithm)
 
 		st, err := q.Limits(ctx, &distrotypes.QueryLimitsRequest{DistributionType: DistroTypeStaking, Day: tc.date})
 		require.NoError(t, err, tc.date)
-		require.Equal(t, tsc(tc.staking).String(), st.Allocation.String(), tc.date)
+		require.Equal(t, aTSCOf(tc.staking).String(), st.Allocation.String(), tc.date)
 		require.Len(t, st.RewardTypeLimits, 2)
 		for _, l := range st.RewardTypeLimits {
-			require.Equal(t, tsc(tc.halves).String(), l.Amount.String(), "%s %s", tc.date, l.Id)
+			require.Equal(t, aTSCOf(tc.halves).String(), l.Amount.String(), "%s %s", tc.date, l.Id)
 		}
 	}
 
@@ -305,12 +301,12 @@ func TestDistroDailyLimits(t *testing.T) {
 		Types: map[string][]limits.Rule{"all": {{FromDay: DistroOriginDay, Base: distroSchedule, Shares: []math.LegacyDec{math.LegacyOneDec()}}}}}
 	c1, err := whole.Allocation(ctx, "all", DistroOriginDay, v1)
 	require.NoError(t, err)
-	require.Equal(t, tsc("7186.85831622").String(), c1.String())
+	require.Equal(t, aTSCOf("7186.85831622").String(), c1.String())
 	c2, err := whole.Allocation(ctx, "all", dayOf(t, "2029-03-29"), v1)
 	require.NoError(t, err)
 	half := math.NewIntWithDecimal(5_250_000, 18).QuoRaw(1461)
 	require.Equal(t, half.QuoRaw(1e10).MulRaw(1e10).String(), c2.String())
-	require.Equal(t, tsc("3593.42915811").String(), c2.String())
+	require.Equal(t, aTSCOf("3593.42915811").String(), c2.String())
 
 	// The four-calendar-year cycles (D-3): every boundary on March 29, and
 	// the first 1,460-day cycle 2097-03-29 to 2101-03-28.
@@ -405,6 +401,10 @@ func TestDistroFirstDates(t *testing.T) {
 		require.NoError(t, err, chainID)
 		require.Equal(t, want, distrotypes.DateFromDay(d), chainID)
 	}
+	// Mainnet's old start date is the origin of TSC's emission schedule.
+	mainnetOld, err := distroOldStartDay("tsc_87878-1")
+	require.NoError(t, err)
+	require.Equal(t, DistroOriginDay, mainnetOld, "mainnet's oldStartDate and DistroOriginDay must be the same day")
 
 	// An unset entry makes the upgrade refuse on that chain.
 	for _, n := range distroNetworks {
@@ -536,6 +536,79 @@ func TestDistroFirstDayAtStartUp(t *testing.T) {
 	}
 }
 
+// genesisTimeFromOpts reads genesis_time as a full decode of the file into
+// a struct with that one field would, for a missing file, a file with no
+// genesis_time, and files malformed before or at the field: the reference
+// below is that decode. It stops at the field, so it does not read what
+// comes after it (a file malformed only after the field still gives its
+// time).
+func TestGenesisTimeFromOpts(t *testing.T) {
+	when := time.Date(2026, 11, 30, 1, 2, 3, 0, time.UTC)
+	reference := func(path string) (time.Time, bool) {
+		f, err := os.Open(path)
+		if err != nil {
+			return time.Time{}, false
+		}
+		defer f.Close()
+		var g struct {
+			GenesisTime time.Time `json:"genesis_time"`
+		}
+		if err := json.NewDecoder(f).Decode(&g); err != nil || g.GenesisTime.IsZero() {
+			return time.Time{}, false
+		}
+		return g.GenesisTime, true
+	}
+	for _, c := range []struct {
+		name string
+		file string // "" is no file
+		ok   bool
+	}{
+		{"missing file", "", false},
+		{"first key", `{"genesis_time":"2026-11-30T01:02:03Z","chain_id":"c","app_state":{"x":[1,2,{"y":null}]}}`, true},
+		{"after the app state", `{"chain_id":"c","app_state":{"genesis_time":"1999-01-01T00:00:00Z"},"genesis_time":"2026-11-30T01:02:03Z"}`, true},
+		{"another case", `{"Genesis_Time":"2026-11-30T01:02:03Z"}`, true},
+		{"no genesis_time", `{"chain_id":"c","app_state":{}}`, false},
+		{"only in the app state", `{"chain_id":"c","app_state":{"genesis_time":"2026-11-30T01:02:03Z"}}`, false},
+		{"null", `{"genesis_time":null}`, false},
+		{"zero time", `{"genesis_time":"0001-01-01T00:00:00Z"}`, false},
+		{"a number", `{"genesis_time":5}`, false},
+		{"not a time", `{"genesis_time":"2026-11-30"}`, false},
+		{"empty file", ``, false},
+		{"not JSON", `genesis_time: 2026-11-30T01:02:03Z`, false},
+		{"an array", `[{"genesis_time":"2026-11-30T01:02:03Z"}]`, false},
+		{"top-level null", `null`, false},
+		{"malformed before the field", `{"chain_id":"c","app_state":{"x":},"genesis_time":"2026-11-30T01:02:03Z"}`, false},
+		{"truncated at the field", `{"chain_id":"c","genesis_time":"2026-11-30T01:02`, false},
+		{"truncated before the field", `{"chain_id":"c","app_state":{`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := t.TempDir()
+			path := filepath.Join(home, "config", "genesis.json")
+			if c.file != "" || c.name == "empty file" {
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte(c.file), 0o600))
+			}
+			got, ok := genesisTimeFromOpts(simtestutil.AppOptionsMap{flags.FlagHome: home})
+			require.Equal(t, c.ok, ok)
+			want, wantOK := reference(path)
+			require.Equal(t, wantOK, ok, "the reference decode")
+			require.Equal(t, want, got, "the reference decode")
+			if ok {
+				require.True(t, when.Equal(got), got)
+			}
+		})
+	}
+	t.Run("malformed only after the field", func(t *testing.T) {
+		home := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(home, "config"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config", "genesis.json"),
+			[]byte(`{"genesis_time":"2026-11-30T01:02:03Z","app_state":{"x":}`), 0o600))
+		got, ok := genesisTimeFromOpts(simtestutil.AppOptionsMap{flags.FlagHome: home})
+		require.True(t, ok)
+		require.True(t, when.Equal(got), got)
+	})
+}
+
 // `tscd init` takes its genesis from the basic manager: the distro genesis
 // it writes is TSC's, and the app accepts it.
 func TestDistroDefaultGenesisValidates(t *testing.T) {
@@ -601,11 +674,7 @@ func distroExport(t *testing.T) json.RawMessage {
 	t.Helper()
 	useDistroLocalFirstDate(t, v4_3FirstDate)
 	env := setupGaslessEnv(t)
-	end := mustTime(t, v4_3FirstDate).Add(24*time.Hour + time.Minute)
-	for env.ctx.BlockTime().Before(end) {
-		env.nextBlock(6 * time.Hour)
-	}
-	env.nextBlock(time.Second)
+	env.runToDayAfter(v4_3FirstDate, time.Second)
 	gs, err := env.app.DistroKeeper.ExportGenesis(env.ctx)
 	require.NoError(t, err)
 	require.NotEmpty(t, gs.TypeStates)

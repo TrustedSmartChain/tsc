@@ -221,9 +221,9 @@ const DistroAlgorithm uint32 = 2
 //   - staking, for validator and delegator rewards: staking.validator,
 //     staking.delegator and staking.extended.delegator, with no attribute.
 //
-// Types and reward types are only an ID (D-195). No reward type has a claim
-// rule: Nano holds are TSC's own claim check (x/nanorewards), which the app
-// passes the distro keeper. Its precision is the limit rules'
+// Types and reward types are only an ID (D-195). The only claim check is
+// TSC's own for Nano holds (x/nanorewards), which the app passes the distro
+// keeper. Its precision is the limit rules'
 // (DistroLimitRules), and each date's tree format version is in code
 // (DistroTreeFormats). Once a date has been voted under an algorithm, the
 // algorithm must not change: a change takes a new algorithm, with a later

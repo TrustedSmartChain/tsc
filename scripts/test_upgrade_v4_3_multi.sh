@@ -79,10 +79,6 @@ WRONG_BINARY=${WRONG_BINARY:-""}
 LAG_BLOCKS=${LAG_BLOCKS:-"20"}
 SAME_BLOCKS=${SAME_BLOCKS:-"30"}
 
-GAS_PRICE=1000000000
-FEES="--gas 400000 --gas-prices ${GAS_PRICE}${DENOM}"
-E18=000000000000000000
-
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(dirname "$SCRIPT_DIR")
 WORK_DIR=${WORK_DIR:-"$REPO_ROOT/build/upgrade-test-v4.3-multi"}
@@ -119,9 +115,7 @@ if [ -n "$ODD_NODE" ]; then
 fi
 
 # Ports and homes of node i (the exported network's node i is node i+5).
-port() { echo $(( BASE_PORT + 100 * $1 + $2 )); }
-home_of() { echo "$RUN_DIR/node$1"; }
-rpc_of() { echo "http://127.0.0.1:$(port "$1" 57)"; }
+# port, home_of and rpc_of are in scripts/upgrade_v4_3_lib.sh.
 new_bin_of() {
   if [ -n "$ODD_NODE" ] && [ "$1" = "$ODD_NODE" ]; then echo "$RUN_DIR/tscd-odd"; else echo "$NEW_BIN"; fi
 }
@@ -137,36 +131,8 @@ start() {
     "$@" >> "$log" 2>&1 &
   PIDS[$i]=$!
 }
-stop() {
-  p=${PIDS[$1]:-}
-  [ -n "$p" ] || return 0
-  kill "$p" 2>/dev/null || true
-  wait "$p" 2>/dev/null || true
-  PIDS[$1]=""
-}
-alive() { p=${PIDS[$1]:-}; [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
-
-height_of() {
-  h=$(curl -s "$(rpc_of "$1")/status" 2>/dev/null | jq -r '.result.sync_info.latest_block_height // "0"' 2>/dev/null) || h=0
-  case "$h" in ''|null) h=0 ;; esac
-  echo "$h"
-}
-app_height_of() {
-  h=$(curl -s "$(rpc_of "$1")/abci_info" 2>/dev/null | jq -r '.result.response.last_block_height // "0"' 2>/dev/null) || h=0
-  case "$h" in ''|null) h=0 ;; esac
-  echo "$h"
-}
-# wait_node <i> <height> <timeout s>: waits for node i to reach height.
-wait_node() {
-  i=$1; target=$2; timeout=$3; waited=0
-  while :; do
-    h=$(height_of "$i")
-    [ "$h" -ge "$target" ] 2>/dev/null && return 0
-    alive "$i" || die "node $i exited while waiting for height $target (at $h); see its log in $RUN_DIR"
-    [ $waited -ge "$timeout" ] && die "node $i: timed out after ${timeout}s waiting for height $target (at $h)"
-    sleep 1; waited=$((waited+1))
-  done
-}
+# stop, alive, height_of, app_height_of and wait_node are in
+# scripts/upgrade_v4_3_lib.sh.
 # executed <i> <height>: the app hash node i computed for the block at
 # height, from its own "executed block" log line (empty if it has none).
 executed() {
@@ -266,17 +232,6 @@ OLD genesis collect-gentxs --home "$HOME_DIR" > /dev/null 2>&1
 OLD genesis validate-genesis --home "$HOME_DIR" || die "the v4.2.0 genesis does not validate"
 for i in 1 2 3 4; do cp "$G" "$(home_of "$i")/config/genesis.json"; done
 
-# configure <home> <i> <peers>: block time, peers on one machine, REST port.
-configure() {
-  C="$1/config/config.toml"
-  sed -e "s/^timeout_commit = .*/timeout_commit = \"$BLOCK_TIME\"/" \
-      -e "s/^persistent_peers = .*/persistent_peers = \"$3\"/" \
-      -e "s/^allow_duplicate_ip = .*/allow_duplicate_ip = true/" \
-      -e "s/^addr_book_strict = .*/addr_book_strict = false/" "$C" > "$C.tmp" && mv "$C.tmp" "$C"
-  A="$1/config/app.toml"
-  sed -e "s#^address = \"tcp://localhost:1317\"#address = \"tcp://127.0.0.1:$(port "$2" 17)\"#" "$A" > "$A.tmp" && mv "$A.tmp" "$A"
-  grep -q "tcp://127.0.0.1:$(port "$2" 17)" "$A" || die "could not set the REST address in $A"
-}
 NODEID=()
 for i in 0 1 2 3 4; do NODEID[$i]=$(OLD comet show-node-id --home "$(home_of "$i")"); done
 peers_except() {
@@ -313,12 +268,7 @@ propose_upgrade
 step "Waiting for the four v4.2.0 validators to halt at height $UPGRADE_HEIGHT"
 
 for i in 0 1 2 3; do
-  waited=0
-  while ! grep -qF "UPGRADE \"$UPGRADE_NAME\" NEEDED" "$RUN_DIR/node$i-v4.2.0.log"; do
-    alive "$i" || die "validator $i exited without UPGRADE \"$UPGRADE_NAME\" NEEDED"
-    [ $waited -ge 240 ] && die "validator $i: no UPGRADE \"$UPGRADE_NAME\" NEEDED after 240s"
-    sleep 1; waited=$((waited+1))
-  done
+  wait_upgrade_needed "$RUN_DIR/node$i-v4.2.0.log" 240 "validator $i" alive "$i"
   [ "$(app_height_of "$i")" -eq $(( UPGRADE_HEIGHT - 1 )) ] || die "validator $i committed height $(app_height_of "$i"), expected $(( UPGRADE_HEIGHT - 1 ))"
 done
 ok "all four logged UPGRADE \"$UPGRADE_NAME\" NEEDED, each with last committed height $(( UPGRADE_HEIGHT - 1 ))"
@@ -431,11 +381,7 @@ step "Node 4 replays the chain from genesis: v4.2.0, then the new binary"
 
 R4=$REPLAYER
 start $R4 "$OLD_BINARY" "$RUN_DIR/node$R4-v4.2.0.log"
-waited=0
-while ! grep -qF "UPGRADE \"$UPGRADE_NAME\" NEEDED" "$RUN_DIR/node$R4-v4.2.0.log"; do
-  [ $waited -ge 300 ] && die "node 4: no UPGRADE \"$UPGRADE_NAME\" NEEDED after 300s"
-  sleep 1; waited=$((waited+1))
-done
+wait_upgrade_needed "$RUN_DIR/node$R4-v4.2.0.log" 300 "node 4"
 sleep 2
 R4_OLD_HEIGHT=$(app_height_of $R4)
 if alive $R4; then R4STATE="running, halted"; else R4STATE="exited"; fi

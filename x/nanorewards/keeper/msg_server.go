@@ -8,6 +8,8 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
+
 	"github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
 )
 
@@ -60,18 +62,18 @@ func (m msgServer) ReleaseNanoRewards(ctx context.Context, msg *types.MsgRelease
 		if err != nil {
 			return nil, err
 		}
-		day, err := types.ParseDate(item.HoldStartDate)
+		day, err := distrotypes.DayFromDate(item.HoldStartDate)
 		if err != nil {
 			return nil, types.ErrInvalidDate.Wrapf("releases[%d]: hold_start_date %q is not a YYYY-MM-DD date", i, item.HoldStartDate)
 		}
-		pairs[i] = pair{operator: addr, operatorText: text, day: day, date: types.FormatDay(day)}
+		pairs[i] = pair{operator: addr, operatorText: text, day: day, date: distrotypes.DateFromDay(day)}
 	}
 	if err := m.requireRelease(ctx, signer); err != nil {
 		return nil, err
 	}
 
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	today := types.Today(sdkCtx.BlockTime())
+	today := distrotypes.DayOf(sdkCtx.BlockTime())
 	type key struct {
 		operator string
 		day      uint32

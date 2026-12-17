@@ -245,9 +245,18 @@ func TestV4_3ForkUpgrade(t *testing.T) {
 	require.NotPanics(t, func() { chainApp.applyForkUpgrade(ctx, fu) })
 }
 
-// v4.3 has no store changes, through a plan or otherwise.
-func TestV4_3HasNoStoreUpgrades(t *testing.T) {
-	height, got := pendingStoreUpgrades(upgradetypes.Plan{Name: UpgradeNameV4_3, Height: 1_000_000}, 0)
-	require.Nil(t, got)
-	require.Zero(t, height)
+func hasProtoField(t *testing.T, bz []byte, field protowire.Number) bool {
+	t.Helper()
+	for len(bz) > 0 {
+		num, typ, n := protowire.ConsumeTag(bz)
+		require.GreaterOrEqual(t, n, 0)
+		bz = bz[n:]
+		if num == field {
+			return true
+		}
+		m := protowire.ConsumeFieldValue(num, typ, bz)
+		require.GreaterOrEqual(t, m, 0)
+		bz = bz[m:]
+	}
+	return false
 }

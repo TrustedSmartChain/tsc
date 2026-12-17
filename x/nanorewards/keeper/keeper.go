@@ -117,7 +117,7 @@ func (k Keeper) IsReleased(ctx context.Context, operator sdk.AccAddress, day uin
 func (k Keeper) hasActiveNanoLicense(ctx context.Context, operator, date string) (bool, error) {
 	found := false
 	err := k.licenseKeeper.IterateActiveLicenses(ctx, operator, types.NanoLicenseType, func(l licensetypes.License) bool {
-		if l.Type == types.NanoLicenseType && l.StartDate == date {
+		if l.StartDate == date {
 			found = true
 		}
 		return found

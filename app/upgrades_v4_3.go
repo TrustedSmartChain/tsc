@@ -98,9 +98,9 @@ const (
 //     x/license's owner on a chain not in the table;
 //  5. makes the stored distro module account a module account with the
 //     Minter and Burner permissions, keeping its account number, sequence
-//     and balance, where it is not one already (mainnet's is), and stores
-//     that module account where no account is stored
-//     (ensureDistroModuleAccount);
+//     and balance, where it is not one already (mainnet's is)
+//     (ensureDistroModuleAccount); where no account is stored, step 6's
+//     mint or step 7's genesis creates the module account with them;
 //  6. mints the rest of TSC's schedule through the day before the first
 //     date (mintRemovedDistroRemainder): the schedule's total through that
 //     day, ScheduledEmissionThrough of DistroLimitRules, the total the
@@ -134,7 +134,7 @@ const (
 //     Until they are added, the trusted group, enabled with no members,
 //     approves no root; the handler logs so. The handler then reads
 //     the params back and refuses the upgrade unless they are exactly those,
-//     overrides included, with the bond set (checkDistroParamsStored), and
+//     overrides and the bond included (checkDistroParamsStored), and
 //     refuses unless the
 //     stored trusted members are none (checkDistroTrustedMembersStored);
 //  8. sets the distro entry of the version map to the version the app's
@@ -213,11 +213,7 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 		return nil, err
 	}
 
-	gs, err := app.distroUpgradeGenesis(ctx, owner, local)
-	if err != nil {
-		return nil, err
-	}
-	if err := app.DistroKeeper.ReplaceEarlierModule(ctx, gs); err != nil {
+	if err := app.DistroKeeper.ReplaceEarlierModule(ctx, distroUpgradeGenesis(owner, local)); err != nil {
 		return nil, fmt.Errorf("replace the distro module: %w", err)
 	}
 	if err := app.checkDistroParamsStored(ctx, owner, local.params); err != nil {
@@ -308,7 +304,7 @@ func (app *ChainApp) readRemovedDistroParams(ctx sdk.Context) (legacydistro.Para
 // removedDistroMonthsInHalvingPeriod is the halving period, in months, of
 // the schedule DistroLimitRules continues: 48 months, which the new rules
 // write as cycles of DistroCycleYears (4) calendar years.
-const removedDistroMonthsInHalvingPeriod = 48
+const removedDistroMonthsInHalvingPeriod = uint64(DistroCycleYears) * 12
 
 // checkRemovedDistroParams refuses a chain whose removed distro module ran
 // another schedule than the one expected: its start date must be
@@ -459,19 +455,15 @@ func (app *ChainApp) distroOwner(ctx sdk.Context) (string, error) {
 // need, and Burner, for a BURN slash destination). An account that already
 // is one is left as it is. Otherwise the stored account is rewritten as that
 // module account with the same account number and sequence; the balance is
-// the bank module's and does not move. With no account stored, the module
-// account is created with these permissions (and the next account number),
-// so no ordinary account can be planted at the address afterwards: one there
-// would make claims and challenges fail.
+// the bank module's and does not move. With no account stored, nothing is
+// done here: the remainder mint and the module's genesis (ReplaceEarlierModule)
+// each create the module account with these permissions (GetMaccPerms), so
+// it is stored before the upgrade ends either way.
 func (app *ChainApp) ensureDistroModuleAccount(ctx sdk.Context) error {
 	addr := authtypes.NewModuleAddress(distrotypes.ModuleName)
 	perms := distrotypes.ModuleAccountPermissions(true)
 	acc := app.AccountKeeper.GetAccount(ctx, addr)
 	if acc == nil {
-		macc := authtypes.NewEmptyModuleAccount(distrotypes.ModuleName, perms...)
-		app.AccountKeeper.SetAccount(ctx, app.AccountKeeper.NewAccount(ctx, macc))
-		ctx.Logger().Info("Created the distro module account with the distro module's permissions",
-			"address", addr.String(), "permissions", perms)
 		return nil
 	}
 	if macc, ok := acc.(sdk.ModuleAccountI); ok && macc.GetName() == distrotypes.ModuleName {
@@ -493,21 +485,19 @@ func (app *ChainApp) ensureDistroModuleAccount(ctx sdk.Context) error {
 // distroUpgradeGenesis is the genesis the v4.3 upgrade starts the distro
 // module from: DistroGenesis, with no algorithm and no supply fields, with
 // owner (distroOwner) as the module owner, local's timing overrides and
-// snapshots (none on a network in distroNetworks), no trusted member and no
-// access grant. The upgrade grants no distro action: the owner gives grants by
+// snapshots (none on a network in distroNetworks), and, as DistroGenesis
+// has them, no trusted member and no access grant. The upgrade grants no distro action: the owner gives grants by
 // MsgGrantAccess after it (the owner's decision of 2026-12-09). The trusted
 // members are added by MsgAddTrustedMembers on upgrade day; their
 // addresses are deliberately kept out of this repository (the owner's
 // decision, 2026-12-09). The params, the voter groups and the challenge
 // bond among them, are DistroParams.
-func (app *ChainApp) distroUpgradeGenesis(_ sdk.Context, owner string, local distroUpgradeLocal) (*distrotypes.GenesisState, error) {
+func distroUpgradeGenesis(owner string, local distroUpgradeLocal) *distrotypes.GenesisState {
 	gs := DistroGenesis()
 	gs.Params.Owner = owner
 	local.params.apply(&gs.Params)
 	gs.Snapshots = local.snapshots
-	gs.TrustedMembers = []string{}
-	gs.Grants = nil
-	return gs, nil
+	return gs
 }
 
 // checkDistroTrustedMembersStored reads the trusted voter group's members
@@ -529,18 +519,15 @@ func (app *ChainApp) checkDistroTrustedMembersStored(ctx sdk.Context) error {
 }
 
 // checkDistroParamsStored reads the distro params the v4.3 upgrade stored and
-// refuses them unless they are exactly DistroParams with owner as the owner,
-// overrides applied (none on a network in distroNetworks) and the challenge
-// bond set: a later change that left a param unset or
+// refuses them unless they are exactly DistroParams with owner as the owner
+// and overrides applied (none on a network in distroNetworks), the 100 TSC
+// challenge bond included: a later change that left a param unset or
 // other than TSC's (a module default moving, a genesis value overwritten)
 // fails the upgrade rather than start the module with it.
 func (app *ChainApp) checkDistroParamsStored(ctx sdk.Context, owner string, overrides distroParamOverrides) error {
 	got, err := app.DistroKeeper.GetParams(ctx)
 	if err != nil {
 		return fmt.Errorf("read the stored distro params: %w", err)
-	}
-	if got.ChallengeBondUnset() {
-		return fmt.Errorf("the stored distro params have no challenge bond; it must be %s", DistroChallengeBond())
 	}
 	want := DistroParams()
 	want.Owner = owner

@@ -3,29 +3,14 @@ package types
 import (
 	"fmt"
 
-	sdk "github.com/cosmos/cosmos-sdk/types"
+	accesstypes "github.com/nodelabs-sdk/nodelabs/access/types"
+	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 )
 
 // DefaultGenesis has no release. The v4.3 upgrade starts the module from
 // it.
 func DefaultGenesis() *GenesisState {
 	return &GenesisState{Releases: []NanoRewardRelease{}}
-}
-
-// CanonicalAddress decodes s as an account address and returns it, or
-// ErrInvalidAddress, naming field, unless s is the address's canonical
-// bech32 form (the form String gives). Records are keyed by the address
-// bytes, so a non-canonical spelling of an address that is stored could
-// otherwise be read back as another text.
-func CanonicalAddress(field, s string) (sdk.AccAddress, error) {
-	addr, err := sdk.AccAddressFromBech32(s)
-	if err != nil {
-		return nil, ErrInvalidAddress.Wrapf("%s %q: %s", field, s, err)
-	}
-	if addr.String() != s {
-		return nil, ErrInvalidAddress.Wrapf("%s %q is not in canonical form (%s)", field, s, addr)
-	}
-	return addr, nil
 }
 
 // Validate checks every release on its own: the operator and released_by
@@ -45,7 +30,7 @@ func (gs GenesisState) Validate() error {
 		}
 		k := key{r.Operator, r.HoldStartDate}
 		if _, dup := seen[k]; dup {
-			return ErrInvalidGenesis.Wrapf("releases[%d]: %s is released twice for %s", i, FormatDay(r.HoldStartDate), r.Operator)
+			return ErrInvalidGenesis.Wrapf("releases[%d]: %s is released twice for %s", i, distrotypes.DateFromDay(r.HoldStartDate), r.Operator)
 		}
 		seen[k] = struct{}{}
 	}
@@ -53,12 +38,15 @@ func (gs GenesisState) Validate() error {
 }
 
 // Validate checks one stored release on its own (see GenesisState.Validate).
+// The addresses must be in their canonical bech32 form (the form String
+// gives): records are keyed by the address bytes, so a non-canonical
+// spelling of a stored address could otherwise be read back as another text.
 func (r NanoRewardRelease) Validate() error {
-	if _, err := CanonicalAddress("operator", r.Operator); err != nil {
-		return err
+	if err := accesstypes.ValidateCanonicalAddress("operator", r.Operator); err != nil {
+		return ErrInvalidAddress.Wrap(err.Error())
 	}
-	if _, err := CanonicalAddress("released_by", r.ReleasedBy); err != nil {
-		return err
+	if err := accesstypes.ValidateCanonicalAddress("released_by", r.ReleasedBy); err != nil {
+		return ErrInvalidAddress.Wrap(err.Error())
 	}
 	if !ValidDay(r.HoldStartDate) {
 		return ErrInvalidDate.Wrapf("hold_start_date %d is not the day of a date from 1970-01-01 to 9999-12-31", r.HoldStartDate)

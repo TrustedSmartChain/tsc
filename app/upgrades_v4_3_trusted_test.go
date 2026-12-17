@@ -146,8 +146,9 @@ func addTrustedMembersByGrant(t *testing.T, chainApp *ChainApp, ctx sdk.Context,
 // date's network distribution is approved only when the validators (51% of
 // the power) and at least 75% of the trusted members vote for its root: with
 // two members, both. Validators alone, trusted members alone, license
-// holders alone (however many, and however much license weight), license
-// holders with the trusted members, and the validators with one of the two
+// holders alone (however many: the license group is off, so their votes are
+// counted and carry no weight in the outcome), license holders with the
+// trusted members, and the validators with one of the two
 // trusted members are each not enough. With no member
 // added, nothing is approved, whoever votes.
 func TestV4_3LaunchVoterGroupsApproval(t *testing.T) {
@@ -232,8 +233,7 @@ func TestDistroLaunchThresholds(t *testing.T) {
 // does (addTrustedMembersByGrant; none when nMembers is 0), runs blocks
 // past midnight, has
 // the given numbers of validators, trusted members and license holders (60
-// extra holders of 400 trust licenses each, 400 of license weight, above
-// the cap of 200, are seeded) vote
+// extra holders of one trust license each are seeded) vote
 // for one root of the first date's network distribution through agents,
 // runs to its tally, and reports whether it was approved.
 func launchGroupsApprove(t *testing.T, nMembers, validators, trusted, holders int) bool {
@@ -248,7 +248,7 @@ func launchGroupsApprove(t *testing.T, nMembers, validators, trusted, holders in
 	var licenseHolders []string
 	for i := 0; i < 60; i++ {
 		h := v4_3Addr("launch holder " + string(rune('A'+i)))
-		licensetest.SeedActiveLicenses(t, chainApp.LicenseKeeper, ctx, h, DistroTrustLicenseType, 400)
+		licensetest.SeedActiveLicenses(t, chainApp.LicenseKeeper, ctx, h, DistroTrustLicenseType, 1)
 		licenseHolders = append(licenseHolders, h)
 	}
 	applyV4_3(t, chainApp, ctx)
@@ -259,11 +259,7 @@ func launchGroupsApprove(t *testing.T, nMembers, validators, trusted, holders in
 	env.nextBlock(5 * time.Second)
 
 	firstDay := dayOf(t, upgradeDate)
-	end := mustTime(t, upgradeDate).Add(24*time.Hour + time.Minute)
-	for env.ctx.BlockTime().Before(end) {
-		env.nextBlock(6 * time.Hour)
-	}
-	env.nextBlock(5 * time.Second)
+	env.runToDayAfter(upgradeDate, 5*time.Second)
 	snap, err := chainApp.DistroKeeper.Snapshots.Get(env.ctx, firstDay)
 	require.NoError(t, err)
 	d, err := chainApp.DistroKeeper.Distributions.Get(env.ctx, collections.Join(DistroTypeNetwork, firstDay))
@@ -286,25 +282,10 @@ func launchGroupsApprove(t *testing.T, nMembers, validators, trusted, holders in
 	voters = append(voters, members[:trusted]...)
 	voters = append(voters, licenseHolders[:holders]...)
 
-	ms := distrokeeper.NewMsgServerImpl(chainApp.DistroKeeper)
 	vote := votetest.New("", DistroTypeNetwork, upgradeDate, 1, DistroAlgorithm, snap.Height, "tsc",
 		votetest.Total(DistroRewardNodeTrust, 700), votetest.Total(DistroRewardNodeNano, 300))
-	for _, op := range voters {
-		agent := seedActiveAgentNode(t, env, op)
-		_, err := ms.AuthorizeVotingAgent(env.ctx, &distrotypes.MsgAuthorizeVotingAgent{Operator: op, Agent: agent})
-		require.NoError(t, err)
-		m := *vote
-		m.Agent = agent
-		m.Summary.RewardDenom = DistroRewardDenom
-		votetest.Seal(&m, gaslessTestChainID, 3)
-		_, err = ms.Vote(env.ctx, &m)
-		require.NoError(t, err, "vote of %s", op)
-	}
-	env.nextBlock(time.Minute)
-	if env.ctx.BlockTime().Before(d.NextTallyTime) {
-		env.nextBlock(d.NextTallyTime.Sub(env.ctx.BlockTime()) + time.Second)
-	}
-	env.nextBlock(5 * time.Second)
+	vote.Summary.RewardDenom = DistroRewardDenom
+	voteThroughAgentsAndTally(t, env, voters, vote, d)
 	d, err = chainApp.DistroKeeper.Distributions.Get(env.ctx, collections.Join(DistroTypeNetwork, firstDay))
 	require.NoError(t, err)
 	rec, err := chainApp.DistroKeeper.TallyRecords.Get(env.ctx, collections.Join3(DistroTypeNetwork, firstDay, d.Round))

@@ -217,6 +217,13 @@ var maccPerms = map[string][]string{
 	distrotypes.ModuleName: distrotypes.ModuleAccountPermissions(true),
 }
 
+// wasmStoreKey is x/wasm's store key, spelled out because the module is no
+// longer a dependency. The v4.1 upgrade (CosmWasm removal) emptied the store
+// but left it mounted, and it stays mounted: the app hash commits to every
+// mounted store, so unmounting it is a store change that every node would
+// have to make at the same upgrade height.
+const wasmStoreKey = "wasm"
+
 // retiredModuleAccounts are module accounts left in state by modules this
 // binary no longer runs. They are kept blocked (see BlockedAddresses).
 var retiredModuleAccounts = []string{
@@ -291,8 +298,8 @@ type ChainApp struct {
 	distroChainKnown bool
 
 	// FeeExemptGate decides which transactions are zero-fee. It is built
-	// once from the network and attestation modules' lists (feeexempt.go)
-	// and the ante handler takes all of its fee-exemption pieces from it.
+	// once from the network, attestation and distro modules' lists
+	// (feeExemptRegistrations, feeexempt.go) and the ante handler takes all of its fee-exemption pieces from it.
 	FeeExemptGate *feeexemptante.Gate
 
 	// the module manager
@@ -381,9 +388,8 @@ func NewChainApp(
 		licensetypes.StoreKey,
 		networktypes.StoreKey,
 		attestationtypes.StoreKey,
-		// x/wasm's store, kept mounted (with no module behind it) so this
-		// binary hashes state exactly like the pre-removal binary until the
-		// v4.1 upgrade empties it. See upgrades_v4_1.go.
+		// x/wasm's store, kept mounted with no module behind it (see
+		// wasmStoreKey).
 		wasmStoreKey,
 	)
 	tkeys := storetypes.NewTransientStoreKeys(paramstypes.TStoreKey, evmtypes.TransientKey, feemarkettypes.TransientKey)
@@ -1169,7 +1175,7 @@ func (app *ChainApp) setAnteHandler(txConfig client.TxConfig, maxGasWanted uint6
 }
 
 // anteHandlerOptions returns the ante handler's options. Fee-exempt msgs
-// (the network module's and the attestation module's) ride the cosmos ante
+// (the network, attestation and distro modules' lists) ride the cosmos ante
 // path with a zero fee, subject to the fee-exemption gate's limits and their
 // modules' admission checks.
 func (app *ChainApp) anteHandlerOptions(txConfig client.TxConfig, maxGasWanted uint64) chainante.HandlerOptions {
@@ -1229,7 +1235,7 @@ func (app *ChainApp) Name() string { return app.BaseApp.Name() }
 // PreBlocker application updates every pre block
 func (app *ChainApp) PreBlocker(ctx sdk.Context, req *abci.RequestFinalizeBlock) (*sdk.ResponsePreBlock, error) {
 	// Fork-style upgrades (no plan in state) are applied here, before the
-	// upgrade module's own PreBlock runs. See upgrades_v4.go.
+	// upgrade module's own PreBlock runs. See upgrades.go.
 	app.applyForkUpgrades(ctx)
 	return app.ModuleManager.PreBlock(ctx)
 }

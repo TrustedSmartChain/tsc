@@ -116,11 +116,7 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 
 	// The distribution opens after midnight; the validator and the trusted
 	// member vote for the tree through agents.
-	end := mustTime(t, upgradeDate).Add(24*time.Hour + time.Minute)
-	for env.ctx.BlockTime().Before(end) {
-		env.nextBlock(6 * time.Hour)
-	}
-	env.nextBlock(5 * time.Second)
+	env.runToDayAfter(upgradeDate, 5*time.Second)
 	key := collections.Join(DistroTypeNetwork, firstDay)
 	d, err := chainApp.DistroKeeper.Distributions.Get(env.ctx, key)
 	require.NoError(t, err)
@@ -141,22 +137,8 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	vote.RewardsRoot = root.Bytes()
 	vote.Summary.RewardCount = 3
 	vote.Summary.RewardDenom = DistroRewardDenom
+	voteThroughAgentsAndTally(t, env, voters, vote, d)
 	ms := distrokeeper.NewMsgServerImpl(chainApp.DistroKeeper)
-	for _, op := range voters {
-		agent := seedActiveAgentNode(t, env, op)
-		_, err := ms.AuthorizeVotingAgent(env.ctx, &distrotypes.MsgAuthorizeVotingAgent{Operator: op, Agent: agent})
-		require.NoError(t, err)
-		m := *vote
-		m.Agent = agent
-		votetest.Seal(&m, gaslessTestChainID, 3)
-		_, err = ms.Vote(env.ctx, &m)
-		require.NoError(t, err, "vote of %s", op)
-	}
-	env.nextBlock(time.Minute)
-	if env.ctx.BlockTime().Before(d.NextTallyTime) {
-		env.nextBlock(d.NextTallyTime.Sub(env.ctx.BlockTime()) + time.Second)
-	}
-	env.nextBlock(5 * time.Second)
 	d, err = chainApp.DistroKeeper.Distributions.Get(env.ctx, key)
 	require.NoError(t, err)
 	require.Equal(t, distrotypes.StatusApproved, d.Status)

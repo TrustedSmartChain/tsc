@@ -77,7 +77,7 @@ make test-cover     # unit tests with coverage
 
 The `app` package's tests each build a full app, and cosmos/evm sets its chain config once per process. Running two of them in one process panics with "chainConfig already set", so run `app` tests one at a time with `-run`.
 
-[scripts/test_upgrade.sh](scripts/test_upgrade.sh) and [scripts/test_upgrade_docker.sh](scripts/test_upgrade_docker.sh) run a local chain on an older release and upgrade it through governance.
+[scripts/test_upgrade_v4_3.sh](scripts/test_upgrade_v4_3.sh), [scripts/test_upgrade_v4_3_multi.sh](scripts/test_upgrade_v4_3_multi.sh) and [scripts/test_upgrade_v4_3_size.sh](scripts/test_upgrade_v4_3_size.sh) run a local chain on a v4.2.0 binary and upgrade it to `v4.3` through governance.
 
 ## Protobuf
 
@@ -92,7 +92,7 @@ make proto-lint
 
 ## Upgrades
 
-Each chain upgrade has a handler in `app/upgrades_*.go`, named after the upgrade (`v4.2`, for example). Mainnet upgrades are applied by a governance software-upgrade proposal with that name. Operators running cosmovisor stage the new binary at `$DAEMON_HOME/cosmovisor/upgrades/<name>/bin/tscd`.
+Each chain upgrade has a handler in `app/upgrades_*.go`, named after the upgrade (`v4.3`, for example); a binary carries only the handlers it can still run, so earlier ones are in git history. Mainnet upgrades are applied by a governance software-upgrade proposal with that name. Operators running cosmovisor stage the new binary at `$DAEMON_HOME/cosmovisor/upgrades/<name>/bin/tscd`.
 
 ## Releases
 

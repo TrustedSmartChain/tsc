@@ -542,18 +542,42 @@ func distroOldStartDay(chainID string) (uint32, error) {
 }
 
 // genesisTimeFromOpts reads genesis_time from the genesis file under --home
-// (genesisFileFromOpts). ok is false when there is no readable genesis file.
+// (genesisFileFromOpts). ok is false when there is no readable genesis file,
+// the file is not a JSON object, or its genesis_time is missing, zero or not
+// a time. Like the chain-ID read (chainIDFromGenesis), it reads the
+// top-level keys as a token stream, skipping each value, and stops at
+// genesis_time, so the app state after it is never read. The key is matched
+// as encoding/json matches a struct field's name, regardless of case.
 func genesisTimeFromOpts(appOpts servertypes.AppOptions) (time.Time, bool) {
 	f, err := os.Open(genesisFileFromOpts(appOpts))
 	if err != nil {
 		return time.Time{}, false
 	}
 	defer f.Close()
-	var g struct {
-		GenesisTime time.Time `json:"genesis_time"`
-	}
-	if err := json.NewDecoder(f).Decode(&g); err != nil || g.GenesisTime.IsZero() {
+	dec := json.NewDecoder(f)
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return time.Time{}, false
 	}
-	return g.GenesisTime, true
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return time.Time{}, false
+		}
+		key, ok := t.(string)
+		if !ok {
+			return time.Time{}, false
+		}
+		if strings.EqualFold(key, "genesis_time") {
+			var gt time.Time
+			if err := dec.Decode(&gt); err != nil || gt.IsZero() {
+				return time.Time{}, false
+			}
+			return gt, true
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return time.Time{}, false
+		}
+	}
+	return time.Time{}, false
 }

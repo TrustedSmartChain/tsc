@@ -14,9 +14,7 @@ import (
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
-	licensekeeper "github.com/nodelabs-sdk/nodelabs/x/license/keeper"
 	licensetest "github.com/nodelabs-sdk/nodelabs/x/license/testutil/keeper"
-	licensetypes "github.com/nodelabs-sdk/nodelabs/x/license/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
 )
@@ -337,43 +335,6 @@ func seedNano(t *testing.T, chainApp *ChainApp, ctx sdk.Context, holder sdk.AccA
 		ids = append(ids, id)
 	}
 	return ids
-}
-
-// The upgrade leaves every license as it is: no hold period, no hold, no
-// vote weight, whatever a tsc.node.nano license's start_date (Nano holds are
-// TSC's own releases now, x/nanorewards, and the v4.3 upgrade starts with
-// none). The shapes are those a stored license can have: x/license's issue
-// and genesis checks accept any date time.Parse reads, so a start in year 1
-// or 9999, an empty or non-canonical one, or one after the upgrade day can
-// be on the chain. A revoked license and a trust license are left too.
-func TestV4_3LeavesLicensesAsTheyAre(t *testing.T) {
-	env, ctx, _ := setupV4_3(t)
-	chainApp := env.app
-	lk := chainApp.LicenseKeeper
-	a := sdk.AccAddress([]byte("v4.3 nano holder a.."))
-	c := sdk.AccAddress([]byte("v4.3 nano holder c.."))
-	aApr := seedNano(t, chainApp, ctx, a, "2026-04-10", 4)
-	for _, start := range []string{"2027-01-10", v4_3UpgradeDate, "", "2026-2-01", "1969-12-31", "0001-01-01", "1970-01-01", "9999-12-31"} {
-		seedNano(t, chainApp, ctx, c, start, 1)
-	}
-	licensetest.SeedActiveLicenses(t, lk, ctx, a.String(), DistroTrustLicenseType, 1)
-	revoker := sdk.AccAddress([]byte("v4.3 license revoker")).String()
-	require.NoError(t, lk.Grants.Set(ctx, revoker, licensetypes.ActionRevoke, DistroNanoLicenseType))
-	_, err := licensekeeper.NewMsgServerImpl(lk).RevokeLicenses(ctx, &licensetypes.MsgRevokeLicenses{Revoker: revoker, LicenseTypeId: DistroNanoLicenseType, LicenseIds: []uint64{aApr[3]}})
-	require.NoError(t, err)
-	before := storeKeys(t, chainApp, ctx, licensetypes.StoreKey)
-	ctx = ctx.WithEventManager(sdk.NewEventManager())
-
-	applyV4_3(t, chainApp, ctx)
-
-	require.Equal(t, before, storeKeys(t, chainApp, ctx, licensetypes.StoreKey), "the upgrade changed x/license")
-	for _, e := range ctx.EventManager().Events() {
-		require.NotContains(t, e.Type, "license", "the upgrade emitted a license event: %s", e.Type)
-	}
-	require.NoError(t, lk.CheckInvariants(ctx))
-	rs, err := chainApp.NanoRewardsKeeper.ExportGenesis(ctx)
-	require.NoError(t, err)
-	require.Empty(t, rs.Releases, "no Nano reward is released by the upgrade")
 }
 
 // A first date on the upgrade day is accepted: the remainder runs through

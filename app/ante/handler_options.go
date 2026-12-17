@@ -42,9 +42,9 @@ type HandlerOptions struct {
 	PendingTxListener evmante.PendingTxListener
 
 	// FeeExempt is the fee-exemption gate: it decides which transactions
-	// are zero-fee (network and attestation msgs) and provides the
-	// decorators and fee checker that treat them so. Every message it lists
-	// has an admission check by construction.
+	// are zero-fee (the network, attestation and distro modules' lists) and
+	// provides the decorators and fee checker that treat them so. Every
+	// message it lists has an admission check by construction.
 	FeeExempt *feeexemptante.Gate
 }
 

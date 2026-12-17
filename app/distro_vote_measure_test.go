@@ -260,11 +260,7 @@ func TestDistroVoteMeasure(t *testing.T) {
 	base, worstBase := env.measureTxOwnCost(sizes)
 
 	// Blocks run to the day after the vote's date: its distributions open.
-	end := mustTime(t, measureVoteDate).Add(24*time.Hour + time.Minute)
-	for env.ctx.BlockTime().Before(end) {
-		env.nextBlock(6 * time.Hour)
-	}
-	env.nextBlock(time.Second)
+	env.runToDayAfter(measureVoteDate, time.Second)
 	d, err := env.app.DistroKeeper.Distributions.Get(env.ctx, collections.Join(maxVoteType, dayOf(t, measureVoteDate)))
 	require.NoError(t, err)
 	require.Equal(t, distrotypes.StatusVoting, d.Status)

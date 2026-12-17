@@ -27,7 +27,7 @@ func TestV4_3RefusesParamsOtherThanTSCs(t *testing.T) {
 		change func(p *distrotypes.Params)
 		want   string
 	}{
-		{"bond unset", func(p *distrotypes.Params) { p.Challenges.Bond = sdk.Coin{} }, "the stored distro params have no challenge bond"},
+		{"bond unset", func(p *distrotypes.Params) { p.Challenges.Bond = sdk.Coin{} }, "the stored distro params are not TSC's"},
 		{"another bond", func(p *distrotypes.Params) { p.Challenges.Bond = sdk.NewCoin(DistroRewardDenom, math.NewInt(1)) }, "the stored distro params are not TSC's"},
 		{"another destination", func(p *distrotypes.Params) {
 			p.Challenges.Slashing.Destination = distrotypes.SlashDestination_SLASH_DESTINATION_BURN
@@ -111,11 +111,7 @@ func TestV4_3ChallengeBondToCommunityPool(t *testing.T) {
 	require.NoError(t, err)
 
 	// Blocks run to the day after the first date: its distributions open.
-	end := mustTime(t, v4_3FirstDate).Add(24*time.Hour + time.Minute)
-	for env.ctx.BlockTime().Before(end) {
-		env.nextBlock(6 * time.Hour)
-	}
-	env.nextBlock(time.Second)
+	env.runToDayAfter(v4_3FirstDate, time.Second)
 	firstDay := dayOf(t, v4_3FirstDate)
 
 	maddr := authtypes.NewModuleAddress(distrotypes.ModuleName)

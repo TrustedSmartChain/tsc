@@ -43,12 +43,12 @@ func (k Keeper) CheckClaim(ctx context.Context, reward distrotypes.ClaimReward) 
 	if !ok {
 		return nil, nil
 	}
-	day, err := types.ParseDate(text)
+	day, err := distrotypes.DayFromDate(text)
 	if err != nil {
 		return nil, types.ErrInvalidDate.Wrapf("the %s of a %s reward to %s: %q is not a YYYY-MM-DD date", types.HoldStartDateField, types.NanoRewardType, reward.Recipient, text)
 	}
 	var reasons []string
-	if !types.HoldOver(day, types.Today(sdk.UnwrapSDKContext(ctx).BlockTime())) {
+	if !types.HoldOver(day, distrotypes.DayOf(sdk.UnwrapSDKContext(ctx).BlockTime())) {
 		reasons = append(reasons, types.ReasonTooEarly)
 	}
 	released, err := k.IsReleased(ctx, reward.Recipient, day)
