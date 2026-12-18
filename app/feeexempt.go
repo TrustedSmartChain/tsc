@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/cosmos/cosmos-sdk/baseapp"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/nodelabs-sdk/nodelabs/feeexempt"
 	feeexemptante "github.com/nodelabs-sdk/nodelabs/feeexempt/ante"
@@ -34,6 +35,45 @@ const (
 	FeeExemptMaxTxBytes uint64 = 50_000
 )
 
+// FeeExemptLegacyGas and FeeExemptLegacyMsgs keep nodes on today's Node
+// Software working after v4.3. That software reads max_gasless_gas and
+// max_gasless_msgs from x/network's Params query before every zero-fee
+// transaction, declares max_gasless_gas as its gas, and sends nothing when
+// max_gasless_msgs is 0. v4.3 removes both settings, so:
+//
+//   - x/network's keeper is given these two values to return in the query's
+//     deprecated fields (networkkeeper.WithLegacyGaslessParams, app.go); they
+//     are never stored;
+//   - the fee-exemption gate lets a zero-fee transaction made only of the
+//     messages old nodes send (feeExemptLegacyTypeURLs) declare up to
+//     FeeExemptLegacyGas, even where its own figures add up to less. Every
+//     other limit (quantity per type, message size, transaction size,
+//     admission) is unchanged, and a transaction with any other message, a
+//     distro vote among them, keeps its own gas limit.
+//
+// They are mainnet's max_gasless_gas (700,000, set by the v4.2 upgrade) and
+// max_gasless_msgs (10), and the same on every TSC network. They have no end
+// date: a later release removes them, with the exception, once the nodes
+// declare gas within each transaction's own limit.
+const (
+	FeeExemptLegacyGas  uint64 = 700_000
+	FeeExemptLegacyMsgs uint64 = 10
+)
+
+// feeExemptLegacyTypeURLs are the messages today's Node Software sends with
+// zero fee and FeeExemptLegacyGas declared: x/network's node activation,
+// deactivation and status update, and x/attestation's two attestations. A
+// distro vote is not among them.
+func feeExemptLegacyTypeURLs() []string {
+	return []string{
+		sdk.MsgTypeURL(&networktypes.MsgActivateNode{}),
+		sdk.MsgTypeURL(&networktypes.MsgDeactivateNode{}),
+		sdk.MsgTypeURL(&networktypes.MsgUpdateNodeStatus{}),
+		sdk.MsgTypeURL(&attestationtypes.MsgAttestRwa{}),
+		sdk.MsgTypeURL(&attestationtypes.MsgAttestRwu{}),
+	}
+}
+
 // FeeExemptBaseGas and FeeExemptBaseTxBytes are what a zero-fee transaction
 // costs before any message runs: the nodelabs SDK's defaults (80,000 gas and
 // 256 bytes), measured with an eth_secp256k1 signer on its reference app.
@@ -61,14 +101,17 @@ func (app *ChainApp) feeExemptRegistrations() []feeexemptante.Registration {
 
 // newFeeExemptGate builds the fee-exemption gate from this chain's options
 // and every module's registration. It fails on a bad list (a duplicate, a
-// zero figure, a ceiling no transaction could fit).
+// zero figure, a ceiling no transaction could fit) or a bad legacy exception
+// (a type URL not listed or listed twice, a legacy gas above the ceiling).
 func (app *ChainApp) newFeeExemptGate() (*feeexemptante.Gate, error) {
 	return feeexemptante.NewGate(
 		feeexemptante.Options{
-			BaseGas:     FeeExemptBaseGas,
-			BaseTxBytes: FeeExemptBaseTxBytes,
-			MaxGas:      FeeExemptMaxGas,
-			MaxTxBytes:  FeeExemptMaxTxBytes,
+			BaseGas:        FeeExemptBaseGas,
+			BaseTxBytes:    FeeExemptBaseTxBytes,
+			MaxGas:         FeeExemptMaxGas,
+			MaxTxBytes:     FeeExemptMaxTxBytes,
+			LegacyGas:      FeeExemptLegacyGas,
+			LegacyTypeURLs: feeExemptLegacyTypeURLs(),
 		},
 		app.feeExemptRegistrations()...,
 	)

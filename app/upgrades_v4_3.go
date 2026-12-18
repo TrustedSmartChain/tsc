@@ -40,12 +40,15 @@ const (
 	//     this binary, which applies the upgrade in PreBlocker at
 	//     ForkHeightV4_3.
 	//
-	// Precondition for scheduling v4.3: node software in the field reads
-	// max_gasless_gas and max_gasless_msgs from x/network's settings, which
-	// this upgrade removes. Node software that declares gas at or under each
-	// tx's own limit and no longer reads those settings must be released and
-	// rolled out first; that way of declaring gas is also accepted before
-	// the upgrade, under the 700,000 cap.
+	// Node software in the field reads max_gasless_gas and max_gasless_msgs
+	// from x/network's settings, which this upgrade removes, and declares
+	// max_gasless_gas as the gas of every zero-fee tx. This binary keeps it
+	// working: the Params query still returns 700,000 and 10 from code, and
+	// the fee-exemption gate lets a zero-fee tx of only the messages that
+	// software sends declare up to 700,000 (FeeExemptLegacyGas,
+	// feeexempt.go). A later release removes that exception, once node
+	// software that declares gas at or under each tx's own limit is rolled
+	// out.
 	//
 	// A second precondition: the binary must carry the network's distro
 	// first date, the UTC upgrade day or a later day, and its distro owner
@@ -77,7 +80,8 @@ const (
 //     only key it wrote) and refuses a chain they were not written for: a
 //     distribution_start_date other than the network's (distroOldStartDay:
 //     2025-03-29 on mainnet and local chains, 2025-07-22 on testnet), a
-//     months_in_halving_period other than 48 (DistroCycleYears) or a denom
+//     months_in_halving_period other than 48 (emission's cycles of four
+//     calendar years) or a denom
 //     other than DistroRewardDenom;
 //  2. checks the chain's distro first date (checkDistroFirstDay): for a
 //     network in distroNetworks, set and the upgrade day or later. It is
@@ -103,7 +107,7 @@ const (
 //     mint or step 7's genesis creates the module account with them;
 //  6. mints the rest of TSC's schedule through the day before the first
 //     date (mintRemovedDistroRemainder): the schedule's total through that
-//     day, ScheduledEmissionThrough of DistroLimitRules, the total the
+//     day, AllocationThroughDay of DistroLimitRules, the total the
 //     supply check and the module's own claim checks use, less the supply,
 //     if positive, to the removed module's receiving address. It refuses to
 //     mint where that total is above what the removed module's own schedule
@@ -147,7 +151,10 @@ const (
 //     fee-exemption gate's code (feeexempt.go: mainnet's 700,000 gas and
 //     50,000 bytes carry over as FeeExemptMaxGas and FeeExemptMaxTxBytes,
 //     and the old cap of 10 msgs per tx is replaced by per-type
-//     quantities). x/license stays at version 2, the version mainnet runs,
+//     quantities). The Params query still returns 700,000 and 10 in the
+//     deprecated fields 8 and 9, from code and never stored, for node
+//     software that reads them (FeeExemptLegacyGas, FeeExemptLegacyMsgs).
+//     x/license stays at version 2, the version mainnet runs,
 //     so nothing of it is migrated and no license is changed. The new
 //     nanorewards module, which is not in the version map, is initialised
 //     with its default genesis, no Nano reward release: its collection is in
@@ -302,9 +309,9 @@ func (app *ChainApp) readRemovedDistroParams(ctx sdk.Context) (legacydistro.Para
 }
 
 // removedDistroMonthsInHalvingPeriod is the halving period, in months, of
-// the schedule DistroLimitRules continues: 48 months, which the new rules
-// write as cycles of DistroCycleYears (4) calendar years.
-const removedDistroMonthsInHalvingPeriod = uint64(DistroCycleYears) * 12
+// the schedule DistroLimitRules continues: 48 months, which emission writes
+// as cycles of four calendar years from 2025-03-29.
+const removedDistroMonthsInHalvingPeriod uint64 = 48
 
 // checkRemovedDistroParams refuses a chain whose removed distro module ran
 // another schedule than the one expected: its start date must be
@@ -324,7 +331,7 @@ func checkRemovedDistroParams(p legacydistro.Params, expectedStartDay uint32) er
 	}
 	if p.MonthsInHalvingPeriod != removedDistroMonthsInHalvingPeriod {
 		return fmt.Errorf("the removed distro module's months_in_halving_period is %d; TSC's limit rules halve every %d months (%d calendar years)",
-			p.MonthsInHalvingPeriod, removedDistroMonthsInHalvingPeriod, DistroCycleYears)
+			p.MonthsInHalvingPeriod, removedDistroMonthsInHalvingPeriod, removedDistroMonthsInHalvingPeriod/12)
 	}
 	if p.Denom != DistroRewardDenom {
 		return fmt.Errorf("the removed distro module's denom is %q; TSC's distro module pays %q", p.Denom, DistroRewardDenom)
@@ -339,7 +346,7 @@ const EventTypeV4_3RemainderMint = "v4_3_distro_remainder_mint"
 // mintRemovedDistroRemainder mints what TSC's schedule still allows through
 // the day before firstDay, so every date before the new module's first is
 // paid at the upgrade, and the new module pays every date from the first:
-// the schedule's total through firstDay-1, ScheduledEmissionThrough of
+// the schedule's total through firstDay-1, AllocationThroughDay of
 // DistroLimitRules (every day's amount from 2025-03-29, each truncated to
 // its date's precision), less the supply of the denom now, the basis
 // v4.2.0's MsgMint checked its limit against. It is the same total the
@@ -366,7 +373,7 @@ const EventTypeV4_3RemainderMint = "v4_3_distro_remainder_mint"
 func (app *ChainApp) mintRemovedDistroRemainder(ctx sdk.Context, old legacydistro.Params, firstDay uint32) error {
 	throughDay := firstDay - 1
 	through := distrotypes.DateFromDay(throughDay)
-	limit, err := DistroLimitRules.ScheduledEmissionThrough(ctx, throughDay)
+	limit, err := DistroLimitRules.AllocationThroughDay(throughDay)
 	if err != nil {
 		return fmt.Errorf("TSC's schedule total through %s: %w", through, err)
 	}

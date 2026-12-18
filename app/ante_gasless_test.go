@@ -631,6 +631,16 @@ func TestGaslessAnte(t *testing.T) {
 			BaseTxBytes: FeeExemptBaseTxBytes,
 			MaxGas:      700_000,
 			MaxTxBytes:  50_000,
+			// The exception for today's Node Software: the five messages it
+			// sends, at 700,000 gas; not the vote.
+			LegacyGas: 700_000,
+			LegacyTypeURLs: []string{
+				"/network.v1.MsgActivateNode",
+				"/network.v1.MsgDeactivateNode",
+				"/network.v1.MsgUpdateNodeStatus",
+				"/attestation.v1.MsgAttestRwa",
+				"/attestation.v1.MsgAttestRwu",
+			},
 		}, gate.Options())
 
 		perTx := map[string]uint64{}
@@ -717,7 +727,11 @@ func TestGaslessAnte(t *testing.T) {
 		require.NoError(t, checkFeeExemptHandlers(env.app.FeeExemptGate, router))
 
 		msgs := append(attestationtypes.FeeExemptMessages(), feeexempt.Message{TypeURL: "/attestation.v1.MsgNoSuchMsg", MaxGas: 1_000, MaxBytes: 64, MaxPerTx: 1})
-		g, err := feeexemptante.NewGate(env.app.FeeExemptGate.Options(), feeexemptante.Registration{Messages: msgs, Admission: env.app.AttestationKeeper})
+		// The chain's options without the legacy exception, which names
+		// messages this one-module gate does not list.
+		opts := env.app.FeeExemptGate.Options()
+		opts.LegacyGas, opts.LegacyTypeURLs = 0, nil
+		g, err := feeexemptante.NewGate(opts, feeexemptante.Registration{Messages: msgs, Admission: env.app.AttestationKeeper})
 		require.NoError(t, err)
 		require.EqualError(t, checkFeeExemptHandlers(g, router), "fee-exempt message /attestation.v1.MsgNoSuchMsg has no message handler")
 	})

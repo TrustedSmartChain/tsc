@@ -72,7 +72,7 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	require.True(t, sc.Base.IsZero())
 	firstDay, start, over := dayOf(t, upgradeDate), dayOf(t, startDate), dayOf(t, holdOver)
 	require.Equal(t, start+90, over)
-	through, err := DistroLimitRules.ScheduledEmissionThrough(ctx, firstDay-1)
+	through, err := DistroLimitRules.AllocationThroughDay(firstDay - 1)
 	require.NoError(t, err)
 	require.Equal(t, through.String(), chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String(),
 		"the upgrade leaves the supply at the schedule's total through the day before the first date")
@@ -292,7 +292,7 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 
 	// The supply check: base 0 plus the schedule's total through yesterday,
 	// 2026-12-05, is the most the supply may be after the claim.
-	limit, err := DistroLimitRules.ScheduledEmissionThrough(env.ctx, over-1)
+	limit, err := DistroLimitRules.AllocationThroughDay(over - 1)
 	require.NoError(t, err)
 	require.Equal(t, aTSCOf("7186.85831622").MulRaw(int64(over-1-DistroOriginDay+1)).String(), limit.String())
 	supply := chainApp.BankKeeper.GetSupply(env.ctx, BaseDenom).Amount

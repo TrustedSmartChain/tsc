@@ -428,23 +428,26 @@ verify_upgrade() {
     ok "no snapshot or distribution yet"
   fi
   # Each type's state waits at the day before its first date (nothing is
-  # finalized), and the limit rules give the first date's limits.
+  # finalized), and the limit rules give the first date's allocation per
+  # distribution type: the first cycle's 80% and 20% of 7,186.85831622 TSC
+  # (TSC's emission package, through the chain's limit rules).
   for lf in $(echo "$TYPES" | jq -r '.entries[].state.last_finalized_day'); do
     [ "$lf" = "$(( FIRST_DAY - 1 ))" ] || die "a type state's last_finalized_day is $lf, expected $(( FIRST_DAY - 1 ))"
   done
   ok "both type states at last_finalized_day $(( FIRST_DAY - 1 ))"
   ok "distro timing params: $(Q distro params | jq -c '{approval: .params.approval, finalization: .params.finalization}')"
-  for typ in network staking; do
+  for tl in network:5749486652970000000000 staking:1437371663240000000000; do
+    typ=${tl%%:*}; want=${tl#*:}
     L=$(Q distro limits "$typ" "$FIRST_DATE" 2>&1) || die "limits $typ $FIRST_DATE: $L"
-    echo "$L" | jq -e '.allocation' > /dev/null || die "limits $typ $FIRST_DATE: $L"
-    ok "limits $typ $FIRST_DATE: allocation $(echo "$L" | jq -r '.allocation')"
+    got=$(echo "$L" | jq -r '.distribution_type_allocation // empty')
+    [ "$got" = "$want" ] || die "limits $typ $FIRST_DATE: $L, expected distribution_type_allocation $want"
+    ok "limits $typ $FIRST_DATE: distribution_type_allocation $got"
   done
   # TSC's algorithms are in the node's code: algorithm 2 alone, effective
-  # from the first date, with its limits supported, and no algorithm before
-  # the first date.
-  AV=$(Q distro algorithms | jq -c '[(.entries // [])[] | {n: (.algorithm.number | tostring), d: (.algorithm.effective_day | tostring), ok: (.limits_supported // false)}]')
-  [ "$AV" = "[{\"n\":\"2\",\"d\":\"$FIRST_DAY\",\"ok\":true}]" ] || die "algorithms: $AV, expected algorithm 2 from day $FIRST_DAY with its limits supported"
-  ok "algorithms (number, effective day, limits supported): $AV"
+  # from the first date, and no algorithm before the first date.
+  AV=$(Q distro algorithms | jq -c '[(.entries // [])[] | {n: (.algorithm.number | tostring), d: (.algorithm.effective_day | tostring)}]')
+  [ "$AV" = "[{\"n\":\"2\",\"d\":\"$FIRST_DAY\"}]" ] || die "algorithms: $AV, expected algorithm 2 from day $FIRST_DAY"
+  ok "algorithms (number, effective day): $AV"
   AA=$(Q distro active-algorithm "$FIRST_DATE" | jq -r '.entry.algorithm.number | tostring')
   [ "$AA" = "2" ] || die "the algorithm of $FIRST_DATE is $AA, expected 2"
   out=$(Q distro active-algorithm "$(day_to_date $(( FIRST_DAY - 1 )))" 2>&1) && die "an algorithm before the first date: $out"
@@ -533,30 +536,36 @@ verify_upgrade() {
   [ "$DG" = "[]" ] || die "the upgrade left distro grants: $DG"
   ok "no distro grant"
 
+  # The x/network Params query still returns max_gasless_gas 700,000 and
+  # max_gasless_msgs 10 (TSC's FeeExemptLegacyGas and FeeExemptLegacyMsgs,
+  # from the node's code, for the node software that reads them before it
+  # builds a zero-fee transaction); max_gasless_tx_bytes is gone. The store
+  # no longer holds them: the 2-to-3 migration cleared them.
   NP=$(Q network params | jq -c '.params')
-  for f in max_gasless_gas max_gasless_msgs max_gasless_tx_bytes; do
-    echo "$NP" | jq -e "has(\"$f\") | not" > /dev/null || die "x/network params still carry $f: $NP"
-  done
-  ok "x/network params without max_gasless_gas, max_gasless_msgs, max_gasless_tx_bytes: $NP"
+  echo "$NP" | jq -e '(.max_gasless_gas | tostring) == "700000" and (.max_gasless_msgs | tostring) == "10"' > /dev/null \
+    || die "x/network params do not return max_gasless_gas 700000 and max_gasless_msgs 10: $NP"
+  echo "$NP" | jq -e 'has("max_gasless_tx_bytes") | not' > /dev/null || die "x/network params still carry max_gasless_tx_bytes: $NP"
+  ok "x/network params return max_gasless_gas 700000 and max_gasless_msgs 10, no max_gasless_tx_bytes: $NP"
 
   # Zero-fee status updates under the fee-exemption gate. A one-status tx's
-  # limit is the base figure plus the status update's: 80,000 + 68,000 =
+  # own limit is the base figure plus the status update's: 80,000 + 68,000 =
   # 148,000 gas (feeexempt.DefaultBaseGas; x/network's status allowance, its
   # measured 33,580 plus 10 gas per byte of its 2,048-byte size allowance,
-  # with headroom). Declared at that limit it is admitted; one gas over, or at
-  # 700,000 (the old max_gasless_gas, which the old path accepted), it is
-  # refused.
+  # with headroom). Declared at that limit it is admitted. The legacy
+  # exception also admits it at up to 700,000 gas (FeeExemptLegacyGas, what
+  # the old node software declares), so 148,001 and 700,000 are admitted and
+  # 700,001 is refused.
   STATUS_LIMIT=148000
-  before=$(balance "$NEW_BIN" "$NODEKEY")
-  r=$(json_tx "$NEW_BIN" node $STATUS_LIMIT '[]' "$(status_msg at-limit)")
-  [ "${r%%|*}" = "0" ] || die "zero-fee status update declared at $STATUS_LIMIT: $r"
-  [ "$(balance "$NEW_BIN" "$NODEKEY")" = "$before" ] || die "the zero-fee status update paid a fee"
-  ok "zero-fee status update declared at $STATUS_LIMIT gas: accepted, nothing paid"
-  for gas in $(( STATUS_LIMIT + 1 )) 700000; do
+  for gas in $STATUS_LIMIT $(( STATUS_LIMIT + 1 )) 700000; do
+    before=$(balance "$NEW_BIN" "$NODEKEY")
     r=$(json_tx "$NEW_BIN" node $gas '[]' "$(status_msg "at-$gas")")
-    [ "${r%%|*}" != "0" ] || die "a zero-fee status update declared at $gas gas was accepted"
-    ok "zero-fee status update declared at $gas gas: refused (${r%%|*}: $(echo "${r#*|}" | cut -c1-200))"
+    [ "${r%%|*}" = "0" ] || die "zero-fee status update declared at $gas: $r"
+    [ "$(balance "$NEW_BIN" "$NODEKEY")" = "$before" ] || die "the zero-fee status update declared at $gas paid a fee"
+    ok "zero-fee status update declared at $gas gas: accepted, nothing paid"
   done
+  r=$(json_tx "$NEW_BIN" node 700001 '[]' "$(status_msg at-700001)")
+  [ "${r%%|*}" != "0" ] || die "a zero-fee status update declared at 700001 gas was accepted"
+  ok "zero-fee status update declared at 700001 gas: refused (${r%%|*}: $(echo "${r#*|}" | cut -c1-200))"
 
   S0=$(supply "$NEW_BIN")
   r=$(json_tx "$NEW_BIN" owner 300000 "[{\"denom\":\"$DENOM\",\"amount\":\"$(( 300000 ))000000000\"}]" \

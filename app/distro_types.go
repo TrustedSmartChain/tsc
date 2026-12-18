@@ -15,29 +15,34 @@ import (
 	"github.com/nodelabs-sdk/nodelabs/x/distro"
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 
+	"github.com/TrustedSmartChain/tsc/v4/emission"
 	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
 )
 
 // TSC's distro network, in code (the distro module's coded config, its
 // algorithms with their distribution types and reward types, tree format
-// versions and limit rules; see the module's README, "Installation and
-// wiring"). Changing any of it takes a software upgrade. The effective date
+// versions, limit rules and summary check; see the module's README,
+// "Installation and wiring"). Changing any of it takes a software upgrade. The effective date
 // of the algorithm, the types' first date, comes from distro_first_dates.go.
 
 // DistroRewardDenom is the denomination the distro module pays rewards in:
 // BaseDenom (a test keeps the two equal).
 const DistroRewardDenom = "aTSC"
 
-// The distribution types and reward types.
+// The distribution types and reward types: emission's, so the algorithms the
+// distro module checks a summary against and the summary check (emission's
+// CheckSummary) name the same ids. network.node.nano is x/nanorewards' id,
+// which its claim check matches; TestDistroTypeIDsAreEmissions pins it, and
+// the others, to emission's.
 const (
-	DistroTypeNetwork = "network"
-	DistroTypeStaking = "staking"
+	DistroTypeNetwork = emission.DistributionTypeNetwork
+	DistroTypeStaking = emission.DistributionTypeStaking
 
-	DistroRewardNodeTrust                = "network.node.trust"
+	DistroRewardNodeTrust                = emission.RewardTypeNetworkNodeTrust
 	DistroRewardNodeNano                 = nanorewardstypes.NanoRewardType
-	DistroRewardStakingValidator         = "staking.validator"
-	DistroRewardStakingDelegator         = "staking.delegator"
-	DistroRewardStakingExtendedDelegator = "staking.extended.delegator"
+	DistroRewardStakingValidator         = emission.RewardTypeStakingValidator
+	DistroRewardStakingDelegator         = emission.RewardTypeStakingDelegator
+	DistroRewardStakingExtendedDelegator = emission.RewardTypeStakingExtendedDelegator
 
 	// DistroNanoHoldStartDateField is network.node.nano's one attribute
 	// field, an optional date: the start date of the licenses that earned
@@ -223,9 +228,9 @@ const DistroAlgorithm uint32 = 2
 //
 // Types and reward types are only an ID (D-195). The only claim check is
 // TSC's own for Nano holds (x/nanorewards), which the app passes the distro
-// keeper. Its precision is the limit rules'
-// (DistroLimitRules), and each date's tree format version is in code
-// (DistroTreeFormats). Once a date has been voted under an algorithm, the
+// keeper. Its precision is emission's, which the limit rules
+// (DistroLimitRules) and the summary check (DistroSummaryCheck) apply, and
+// each date's tree format version is in code (DistroTreeFormats). Once a date has been voted under an algorithm, the
 // algorithm must not change: a change takes a new algorithm, with a later
 // number and effective date, added here beside this one, which stays while
 // any distribution under it is not closed; a type a later algorithm leaves
@@ -275,14 +280,16 @@ var DistroTreeFormats = distrotypes.OneTreeFormat(1)
 // 4. It must stay 2 in every later release.
 const distroConsensusVersionOffset distro.ConsensusVersionOffset = 2
 
-// distroConfig, distroAlgorithms and distroLimits are what the app builds
-// the distro keeper from: DistroConfigFor, DistroAlgorithms and
-// DistroLimits, which a test may replace (the vote measurement,
-// distro_vote_measure_test.go) for the apps it builds after.
+// distroConfig, distroAlgorithms, distroLimits and distroSummary are what
+// the app builds the distro keeper from: DistroConfigFor, DistroAlgorithms,
+// DistroLimitRules and DistroSummaryCheck, which a test may replace (the vote
+// measurement, distro_vote_measure_test.go; the start-up check,
+// distro_schedule_test.go) for the apps it builds after.
 var (
 	distroConfig     = DistroConfigFor
 	distroAlgorithms = DistroAlgorithms
-	distroLimits     = DistroLimits
+	distroLimits     = func() distrotypes.LimitRules { return DistroLimitRules }
+	distroSummary    = func() distrotypes.SummaryCheck { return DistroSummaryCheck }
 )
 
 // distroGenesisParams is the params DistroGenesis writes: DistroParams,
@@ -332,8 +339,9 @@ func DistroParams() distrotypes.Params {
 // TSC's parameters, on every chain. It holds no algorithm: TSC's algorithms
 // are in code (DistroAlgorithms), and nothing about them is stored. Nor does
 // it hold a supply cap or the reward coin's decimals: the maximum supply is
-// coded config (DistroMaxSupply), and the decimals DistroLimitRules is written
-// in are checked only by the network test (TestDistroNetworkCheck). It is the
+// coded config (DistroMaxSupply), and the schedule's amounts, in aTSC, are
+// checked against amounts written out in the network test
+// (TestDistroNetworkCheck). It is the
 // default genesis of a new chain and the genesis the v4.3 upgrade starts the
 // module from.
 func DistroGenesis() *distrotypes.GenesisState {

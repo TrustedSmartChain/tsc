@@ -18,7 +18,6 @@ import (
 
 	"github.com/nodelabs-sdk/nodelabs/feeexempt"
 	distrokeeper "github.com/nodelabs-sdk/nodelabs/x/distro/keeper"
-	"github.com/nodelabs-sdk/nodelabs/x/distro/limits"
 	"github.com/nodelabs-sdk/nodelabs/x/distro/merkle"
 	"github.com/nodelabs-sdk/nodelabs/x/distro/testutil/votetest"
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
@@ -51,18 +50,20 @@ import (
 //   - a reward denomination of MaxRewardDenomBytes (32) bytes;
 //
 // in the stored state that makes it cost most:
-//   - limit rules that give the date an allocation of 2^256 - 1 with 32
-//     reward-type limits, each with a 64-character id;
+//   - limit rules that give the type an allocation on the date of 2^256 - 1
+//     truncated to 8 decimal places, and a summary check that passes the
+//     type (TSC's own, emission's, knows only network and staking; neither
+//     reads state, so neither costs gas);
 //   - algorithms in code at the largest numbers (2^32 - 2 for the date, and
-//     2^32 - 1 after it), with limit rules for each;
+//     2^32 - 1 after it);
 //   - params with a 32-byte owner and a long challenge bond denom;
 //   - a 32-byte operator and a node of a 64-character node type;
 //   - the operator's first vote, a changed vote, and a vote from a second
 //     agent for the same root after the first agent's node is deactivated.
 //
 // None of this is TSC's network: the test builds its own apps with a type
-// added (distroAlgorithms, distroLimits, DistroLimitRules) and a wider
-// config (distroConfig).
+// added (distroAlgorithms, distroLimits, distroSummary) and a wider config
+// (distroConfig).
 
 // maxVoteType is the 32-character distribution type the measurement votes on.
 var maxVoteType = strings.Repeat("t", 32)
@@ -104,34 +105,54 @@ func useMaxVoteConfig(t *testing.T) {
 	}
 }
 
+// maxVoteRules is TSC's limit rules with maxVoteType added: from voteDay an
+// allocation of maxTruncated, and before it the network type's, which the
+// start-up checks read for the type's first date when that is earlier.
+type maxVoteRules struct {
+	distrotypes.LimitRules
+	voteDay uint32
+}
+
+// DistributionTypeAllocationForDay implements distrotypes.LimitRules.
+func (r maxVoteRules) DistributionTypeAllocationForDay(id string, day uint32) (sdkmath.Int, error) {
+	switch {
+	case id != maxVoteType:
+		return r.LimitRules.DistributionTypeAllocationForDay(id, day)
+	case day >= r.voteDay:
+		return maxTruncated(), nil
+	default:
+		return r.LimitRules.DistributionTypeAllocationForDay(DistroTypeNetwork, day)
+	}
+}
+
+// maxVoteSummary is TSC's summary check with maxVoteType added: no reason
+// for it, TSC's check for every other type.
+type maxVoteSummary struct{ distrotypes.SummaryCheck }
+
+// CheckSummary implements distrotypes.SummaryCheck.
+func (c maxVoteSummary) CheckSummary(id string, day uint32, s distrotypes.DistributionSummary) ([]string, error) {
+	if id == maxVoteType {
+		return nil, nil
+	}
+	return c.SummaryCheck.CheckSummary(id, day, s)
+}
+
 // useMaxVoteType adds maxVoteType to the algorithms of the apps the test
 // builds after it, with MaxRewardTypesPerDistributionType reward types, and
-// with limit rules of its own: an allocation of 2^256 - 1 with 32
-// reward-type limits of 1/32, each with a 64-character id naming one reward
-// type. The app's algorithm, which takes effect on the app's first date, the
-// vote's date, is numbered 2^32 - 2, the largest a vote can name with a
-// later one defined, and 2^32 - 1 follows it 1,000 days later, both listing
-// the types TSC's algorithm 2 does plus the measured type; the limit rules
-// answer both (distroLimits).
+// gives it limit rules and a summary check of its own (maxVoteRules,
+// maxVoteSummary). The app's algorithm, which takes effect on the app's
+// first date, the vote's date, is numbered 2^32 - 2, the largest a vote can
+// name with a later one defined, and 2^32 - 1 follows it 1,000 days later,
+// both listing the types TSC's algorithm 2 does plus the measured type.
 func useMaxVoteType(t *testing.T) {
 	t.Helper()
-	prevAlgorithms, prevLimits := distroAlgorithms, distroLimits
-	_, had := DistroLimitRules.Types[maxVoteType]
-	require.False(t, had)
+	prevAlgorithms, prevLimits, prevSummary := distroAlgorithms, distroLimits, distroSummary
 	t.Cleanup(func() {
-		distroAlgorithms, distroLimits = prevAlgorithms, prevLimits
-		delete(DistroLimitRules.Types, maxVoteType)
+		distroAlgorithms, distroLimits, distroSummary = prevAlgorithms, prevLimits, prevSummary
 	})
 	vday := dayOf(t, measureVoteDate)
-	largest := limits.Rule{FromDay: vday,
-		Base:   limits.Schedule{OriginDay: vday, CycleAmount: maxAllocation(), CycleDays: 1, DecayNumerator: 1, DecayDenominator: 1},
-		Shares: []sdkmath.LegacyDec{sdkmath.LegacyOneDec()}}
-	for i := range distrotypes.MaxRewardTypesPerDistributionType {
-		largest.RewardTypeLimits = append(largest.RewardTypeLimits, distrotypes.RewardTypeLimit{
-			ID:    fmt.Sprintf("l%02d%s", i, strings.Repeat("y", distrotypes.MaxNameBytes-3)),
-			Share: sdkmath.LegacyNewDecWithPrec(3125, 5), RewardTypes: []string{maxRewardTypeID(i)}})
-	}
-	DistroLimitRules.Types[maxVoteType] = []limits.Rule{largest}
+	distroLimits = func() distrotypes.LimitRules { return maxVoteRules{LimitRules: prevLimits(), voteDay: vday} }
+	distroSummary = func() distrotypes.SummaryCheck { return maxVoteSummary{SummaryCheck: prevSummary()} }
 	distroAlgorithms = func(firstDay uint32) []distrotypes.Algorithm {
 		require.Equal(t, vday, firstDay, "the app's algorithm starts on the vote's date")
 		g := distrotypes.AlgorithmDistributionType{Id: maxVoteType}
@@ -146,9 +167,6 @@ func useMaxVoteType(t *testing.T) {
 		next.Number, next.EffectiveDay = math.MaxUint32, firstDay+1000
 		return append(as, next)
 	}
-	distroLimits = func() limits.Versioned {
-		return limits.Versioned{math.MaxUint32 - 1: DistroLimitRules, math.MaxUint32: DistroLimitRules}
-	}
 }
 
 // maxAllocation is 2^256 - 1, the largest amount.
@@ -156,14 +174,18 @@ func maxAllocation() sdkmath.Int {
 	return sdkmath.NewIntFromBigInt(new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1)))
 }
 
-// maxAmount is the largest amount each of the 32 reward-type limits of
-// 1/32 allows: the allocation of 2^256 - 1 truncated to the precision of
-// the vote's date (TSC's precision steps, 8 decimal places in cycle 1),
-// divided by 32 and truncated again. 32 of them add up to less than 2^256.
+// maxTruncated is 2^256 - 1 truncated to 8 decimal places of TSC, the
+// precision of the vote's date.
+func maxTruncated() sdkmath.Int {
+	unit := sdkmath.NewIntWithDecimal(1, 10)
+	return maxAllocation().Quo(unit).Mul(unit)
+}
+
+// maxAmount is the date's allocation over 32, truncated to 8 decimal
+// places: 32 of them add up to no more than it.
 func maxAmount() sdkmath.Int {
 	unit := sdkmath.NewIntWithDecimal(1, 10)
-	trunc := func(x sdkmath.Int) sdkmath.Int { return x.Quo(unit).Mul(unit) }
-	return trunc(trunc(maxAllocation()).QuoRaw(32))
+	return maxTruncated().QuoRaw(32).Quo(unit).Mul(unit)
 }
 
 // setMaxVoteState writes the stored state described above.

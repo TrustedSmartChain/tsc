@@ -487,6 +487,13 @@ TM=$(Q distro trusted-members | jq -r '.members // [] | join(",")')
 Q distro params | jq -e '.params.challenges.bond.denom == "aTSC" and .params.challenges.bond.amount == "100000000000000000000"' > /dev/null \
   || die "the distro challenge bond is not 100 TSC"
 ok "distro voter groups $GOT_GROUPS; no trusted member (added by message after the upgrade); bond 100 TSC"
+# The x/network Params query returns the figures the old node software reads
+# (FeeExemptLegacyGas and FeeExemptLegacyMsgs), though the store holds them no
+# longer.
+NP=$(Q network params | jq -c '.params')
+echo "$NP" | jq -e '(.max_gasless_gas | tostring) == "700000" and (.max_gasless_msgs | tostring) == "10" and (has("max_gasless_tx_bytes") | not)' > /dev/null \
+  || die "x/network params do not return max_gasless_gas 700000 and max_gasless_msgs 10: $NP"
+ok "x/network params return max_gasless_gas 700000 and max_gasless_msgs 10"
 if [ "$STAKE" = "true" ]; then
   STAKE_AFTER=$(stake_counts)
   [ "$STAKE_AFTER" = "$STAKE_BEFORE" ] || die "staking or lockup counts changed across the upgrade: before $STAKE_BEFORE; after $STAKE_AFTER"

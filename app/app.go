@@ -620,6 +620,11 @@ func NewChainApp(
 	// Create the network Keeper. It consumes the license keeper (activation
 	// limits count active node licenses) and, like license, owns its access
 	// grants directly.
+	// The keeper carries the values today's Node Software reads from the
+	// Params query (FeeExemptLegacyGas, FeeExemptLegacyMsgs; feeexempt.go):
+	// never stored, only returned by the query. Every copy of the keeper the
+	// app hands on (its module, querier, msg server and migrations, and the
+	// attestation and distro keepers) is taken after this, so all carry them.
 	app.NetworkKeeper = networkkeeper.NewKeeper(
 		appCodec,
 		runtime.NewKVStoreService(keys[networktypes.StoreKey]),
@@ -628,6 +633,7 @@ func NewChainApp(
 		app.LicenseKeeper,
 		app.AccountKeeper,
 		app.BankKeeper,
+		networkkeeper.WithLegacyGaslessParams(FeeExemptLegacyGas, FeeExemptLegacyMsgs),
 	)
 
 	// Create the attestation Keeper. It consumes the network keeper through a
@@ -643,15 +649,15 @@ func NewChainApp(
 	)
 
 	// Create the distro Keeper: TSC's coded config, its algorithms with their
-	// distribution and reward types, limit rules and tree format versions
-	// (distro_types.go, distro_limits.go), its algorithm in effect from this
-	// chain's first date (distro_first_dates.go). It reads x/network for
-	// voting agents, x/license for the license group's active counts and
-	// x/staking for validator power and stake; slashed challenge bonds may go
-	// to the community pool. NewKeeper refuses invalid config, algorithms,
-	// claim check reasons or tree formats; the limit rules are validated
-	// here, and the schedule and maximum supply checked against the values
-	// fixed in code (checkDistroSchedule, D-19).
+	// distribution and reward types, limit rules, summary check and tree
+	// format versions (distro_types.go, distro_limits.go), its algorithm in
+	// effect from this chain's first date (distro_first_dates.go). It reads
+	// x/network for voting agents, x/license for the license group's active
+	// counts and x/staking for validator power and stake; slashed challenge
+	// bonds may go to the community pool. NewKeeper refuses invalid config,
+	// algorithms, summary or claim check reasons or tree formats; the
+	// schedule and maximum supply are checked here against the values fixed
+	// in code (checkDistroSchedule, D-19).
 	// The error is not lost: a contradicting --chain-id is refused by
 	// mustResolveEVMChainID above, and with no genesis file and no flag (the
 	// throwaway app the CLI builds) there is no chain ID to have.
@@ -666,9 +672,6 @@ func NewChainApp(
 			"network", n.name, "chain_id", distroChainID)
 	}
 	distroLimitRules := distroLimits()
-	if err := distroLimitRules.Validate(); err != nil {
-		panic(fmt.Sprintf("invalid distro limit rules: %s", err))
-	}
 	// The supply check differs by network (DistroConfigFor): on for
 	// mainnet, off elsewhere unless a chain outside the network table turns
 	// it on at build time. The v4.3 upgrade checks the app was built with
@@ -679,7 +682,7 @@ func NewChainApp(
 		panic(err)
 	}
 	// The node refuses to start unless the schedule gives the fixed amounts
-	// on four dates and the maximum supply is exactly 21,000,000 TSC (TSC
+	// on seven dates and the maximum supply is exactly 21,000,000 TSC (TSC
 	// design decision D-19). It depends only on code, so every node and
 	// every chain gets the same answer, before any block runs.
 	if err := checkDistroSchedule(distroLimitRules, distroCfg); err != nil {
@@ -693,18 +696,26 @@ func NewChainApp(
 	// claim check reads only its own store, so it does not depend on that.
 	distroStore := runtime.NewKVStoreService(keys[distrotypes.StoreKey])
 	app.NanoRewardsKeeper = nanorewardskeeper.NewKeeper(appCodec, distroStore, app.AccountKeeper.AddressCodec(), app.LicenseKeeper)
+	// The network's own parts come last, in the order the module names them
+	// (the TSC design's Technical reference, section 6).
 	app.DistroKeeper = distrokeeper.NewKeeper(
 		appCodec,
 		distroStore,
 		logger,
 		authAddr,
+		app.NetworkKeeper,
+		app.LicenseKeeper,
+		app.StakingKeeper,
+		distrotypes.BondKeepers{Bank: app.BankKeeper, Account: app.AccountKeeper, CommunityPool: app.DistrKeeper},
 		distroCfg,
 		// Algorithm 2, effective from the chain's first date (D-9).
 		distroAlgorithms(app.distroFirstDay),
+		// TSC's schedule and the two types' allocations (emission).
 		distroLimitRules,
-		// Each date's SDK Tree Format version (the module's D-173): version
-		// 1 for every date.
-		DistroTreeFormats,
+		// TSC's limits within Staking (D-20, D-21), with the reasons
+		// tsc.staking.standard_over_limit, tsc.staking.extended_over_limit
+		// and tsc.staking.validator_over_limit.
+		distroSummary(),
 		// TSC's claim check: a held Nano reward is refused until its start
 		// date is 90 days past and released (D-17, the TSC design's
 		// Technical reference, section 8.4), with the reasons
@@ -713,10 +724,9 @@ func NewChainApp(
 		app.NanoRewardsKeeper,
 		// TSC's own action, unscoped: tsc.rewards.nano.release (D-18).
 		DistroNetworkActions(),
-		app.NetworkKeeper,
-		app.LicenseKeeper,
-		app.StakingKeeper,
-		distrotypes.BondKeepers{Bank: app.BankKeeper, Account: app.AccountKeeper, CommunityPool: app.DistrKeeper},
+		// Each date's SDK Tree Format version (the module's D-173): version
+		// 1 for every date.
+		DistroTreeFormats,
 	)
 	app.NanoRewardsKeeper.SetActionKeeper(app.DistroKeeper)
 

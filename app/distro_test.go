@@ -1,9 +1,7 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,13 +22,14 @@ import (
 
 	accesstypes "github.com/nodelabs-sdk/nodelabs/access/types"
 	distrokeeper "github.com/nodelabs-sdk/nodelabs/x/distro/keeper"
-	"github.com/nodelabs-sdk/nodelabs/x/distro/limits"
+	"github.com/nodelabs-sdk/nodelabs/x/distro/networktest"
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 
 	nanorewardskeeper "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/keeper"
 	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
+	"github.com/TrustedSmartChain/tsc/v4/emission"
 )
 
 // writtenDistroAlgorithms is TSC's algorithms written out by hand, apart
@@ -38,7 +37,7 @@ import (
 // the module's D-192): algorithm 2, effective from firstDay, listing network
 // (network.node.trust; network.node.nano with one optional date field,
 // hold_start_date) and staking (staking.validator, staking.delegator,
-// staking.extended.delegator). limits.CheckNetwork compares the code with it
+// staking.extended.delegator). networktest.CheckNetwork compares the code with it
 // field by field, so a change to an algorithm's number, effective date,
 // types, reward types or attribute fields fails here before it ships.
 //
@@ -78,25 +77,57 @@ func distroDefinitions(firstDay uint32) distrotypes.Definitions {
 }
 
 // distroRewardDecimals is the decimals of TSC's reward coin's base unit, aTSC
-// (1 TSC = 10^18 aTSC), as the network states them to the module's network
-// check. It is written out here, not read from DistroLimitRules, or the
-// check would compare the rules with themselves. TestDistroNetworkCheck
-// compares it with the bank denomination metadata, which the EVM coin info
+// (1 TSC = 10^18 aTSC), in which every amount of the schedule and the summary
+// check is written. The chain records no decimals; TestDistroNetworkCheck
+// compares this with the bank denomination metadata, which the EVM coin info
 // is read from.
 const distroRewardDecimals uint32 = 18
 
-// The module's own network check (limits.CheckNetwork) on TSC's config,
-// algorithms, limit rules, the reward coin's decimals and default genesis,
-// with the algorithms compared
-// with the written-out copy (D-192). On mainnet the copy's effective date is
-// written as a number, 20819, 2027-01-01 (D-9), so the code's date for
-// mainnet is checked too. The other first dates (each set in distroNetworks,
-// a local chain's, dates across precision steps) check the rest of the
-// network for an algorithm effective that day.
+// writtenDistroSchedule is amounts of TSC's schedule written out by hand, in
+// aTSC (D-199): the schedule's first day, the day before mainnet's first
+// date (the v4.3 pre-mint's total), and the seven dates of the start-up
+// check (distroD19Table, the TSC design's Technical reference, section 5).
+// networktest.CheckNetwork compares DistroLimitRules with them.
+func writtenDistroSchedule(t *testing.T) []networktest.ScheduleAmount {
+	t.Helper()
+	rows := append([]struct{ date, forDay, through string }{
+		{"2025-03-29", "7186858316220000000000", "7186858316220000000000"},
+		{"2026-12-31", "7186858316220000000000", "4621149897329460000000000"},
+	}, distroD19Table...)
+	out := make([]networktest.ScheduleAmount, len(rows))
+	for i, r := range rows {
+		out[i] = networktest.ScheduleAmount{Day: dayOf(t, r.date), ForDay: mustDistroAmount(r.forDay), ThroughDay: mustDistroAmount(r.through)}
+	}
+	return out
+}
+
+// The module's test helper (networktest.CheckNetwork) on TSC's config,
+// algorithms, limit rules, summary check and written schedule amounts, with
+// the algorithms compared with the written-out copy (D-192), and on the
+// genesis the v4.3 upgrade builds for mainnet and testnet and the default
+// genesis. On mainnet the copy's effective date is written as a number,
+// 20819, 2027-01-01 (D-9), so the code's date for mainnet is checked too. The
+// other first dates (each set in distroNetworks, a local chain's, dates
+// across precision steps) check the rest of the network for an algorithm
+// effective that day.
 func TestDistroNetworkCheck(t *testing.T) {
+	schedule := writtenDistroSchedule(t)
+	check := func(firstDay uint32, written []distrotypes.Algorithm, gs *distrotypes.GenesisState) error {
+		return networktest.CheckNetwork(distroDefinitions(firstDay), written, DistroLimitRules, DistroSummaryCheck, schedule, gs)
+	}
 	mainnetDay, err := distroFirstDay("tsc_87878-1", func() (time.Time, bool) { return time.Time{}, false }, time.Now())
 	require.NoError(t, err)
-	require.NoError(t, limits.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, distroRewardDecimals, DistroGenesis()))
+	require.NoError(t, check(mainnetDay, writtenDistroAlgorithms(20819), DistroGenesis()))
+	// The genesis the v4.3 upgrade gives the module on mainnet and testnet:
+	// TSC's params with the network's owner, no snapshot.
+	for _, chainID := range []string{"tsc_87878-1", "tsc_8878788-4"} {
+		n := distroNetworkOf(chainID)
+		require.NotNil(t, n, chainID)
+		require.NotEmpty(t, n.owner, chainID)
+		local, err := distroUpgradeLocalValues(chainID, mainnetDay, time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC), 1_000_000)
+		require.NoError(t, err, chainID)
+		require.NoError(t, check(mainnetDay, writtenDistroAlgorithms(20819), distroUpgradeGenesis(n.owner, local)), chainID)
+	}
 
 	days := []uint32{dayOf(t, "2025-03-29"), dayOf(t, "2026-07-04"), dayOf(t, "2026-12-09"), dayOf(t, "2029-03-29"), dayOf(t, "2037-03-28"),
 		dayOf(t, "2037-03-29"), dayOf(t, "2040-01-01"), dayOf(t, "2101-03-29")}
@@ -106,11 +137,11 @@ func TestDistroNetworkCheck(t *testing.T) {
 		}
 	}
 	for _, day := range days {
-		require.NoError(t, limits.CheckNetwork(distroDefinitions(day), writtenDistroAlgorithms(day), DistroLimitRules, distroRewardDecimals, DistroGenesis()), distrotypes.DateFromDay(day))
+		require.NoError(t, check(day, writtenDistroAlgorithms(day), DistroGenesis()), distrotypes.DateFromDay(day))
 	}
-	// The decimals stated here are the reward coin's: the display unit's
-	// exponent in the bank denomination metadata TSC's genesis writes (the
-	// EVM coin info is read from it).
+	// The schedule is written in aTSC, the reward coin's base unit: the
+	// display unit's exponent in the bank denomination metadata TSC's
+	// genesis writes (the EVM coin info is read from it) is 18.
 	require.Equal(t, int64(distroRewardDecimals), BaseDenomUnit)
 	var displayExponent []uint32
 	for _, md := range NewBankGenesisState().DenomMetadata {
@@ -125,21 +156,26 @@ func TestDistroNetworkCheck(t *testing.T) {
 	}
 	require.Equal(t, []uint32{distroRewardDecimals}, displayExponent)
 
-	// Rules written for other decimals than the reward coin's are refused,
-	// whatever else holds: an amount in them is another number of tokens.
-	for _, d := range []uint32{0, 6, 17, 19} {
-		other := DistroLimitRules
-		other.BaseDecimals = d
-		err := limits.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), other, distroRewardDecimals, DistroGenesis())
-		require.ErrorContains(t, err, fmt.Sprintf("the limit rules are written for %d decimals, the reward coin has 18", d), "rules in %d decimals", d)
-		err = limits.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, d, nil)
-		require.ErrorContains(t, err, fmt.Sprintf("the limit rules are written for 18 decimals, the reward coin has %d", d), "reward coin in %d decimals", d)
-	}
-
-	require.NoError(t, DistroLimitRules.Validate())
-	require.NoError(t, DistroLimits().Validate())
 	require.NoError(t, DistroConfig().Validate())
 	require.NoError(t, DistroParams().Validate())
+
+	// The helper fails on a written amount one aTSC off, on either value of
+	// any written day.
+	for i := range schedule {
+		for _, through := range []bool{false, true} {
+			off := append([]networktest.ScheduleAmount(nil), schedule...)
+			if through {
+				off[i].ThroughDay = off[i].ThroughDay.AddRaw(1)
+			} else {
+				off[i].ForDay = off[i].ForDay.AddRaw(1)
+			}
+			err := networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, DistroSummaryCheck, off, nil)
+			require.ErrorContains(t, err, "is written out", "%s through=%v", distrotypes.DateFromDay(schedule[i].Day), through)
+		}
+	}
+	// And on no summary check, or no limit rules.
+	require.ErrorContains(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, nil, schedule, nil), "summary check")
+	require.ErrorContains(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), nil, DistroSummaryCheck, schedule, nil), "limit rules")
 
 	// The comparison fails on any change to the algorithm in code: its
 	// number, its effective date, a type, a reward type, an attribute field.
@@ -168,8 +204,56 @@ func TestDistroNetworkCheck(t *testing.T) {
 		}),
 		"a type less": changed(func(a *distrotypes.Algorithm) { a.DistributionTypes = a.DistributionTypes[:1] }),
 	} {
-		require.Error(t, limits.CheckNetwork(distroDefinitions(mainnetDay), written, DistroLimitRules, distroRewardDecimals, DistroGenesis()), name)
+		require.Error(t, check(mainnetDay, written, DistroGenesis()), name)
 	}
+}
+
+// The chain's distribution type and reward type ids are emission's, the ids
+// its summary check knows, and the ones the algorithms list: a change to
+// either side fails here. network.node.nano is also x/nanorewards' id, which
+// its claim check matches.
+func TestDistroTypeIDsAreEmissions(t *testing.T) {
+	require.Equal(t, "network", emission.DistributionTypeNetwork)
+	require.Equal(t, "staking", emission.DistributionTypeStaking)
+	require.Equal(t, emission.DistributionTypeNetwork, DistroTypeNetwork)
+	require.Equal(t, emission.DistributionTypeStaking, DistroTypeStaking)
+	for _, pair := range [][3]string{
+		{"network.node.trust", emission.RewardTypeNetworkNodeTrust, DistroRewardNodeTrust},
+		{"network.node.nano", emission.RewardTypeNetworkNodeNano, DistroRewardNodeNano},
+		{"staking.validator", emission.RewardTypeStakingValidator, DistroRewardStakingValidator},
+		{"staking.delegator", emission.RewardTypeStakingDelegator, DistroRewardStakingDelegator},
+		{"staking.extended.delegator", emission.RewardTypeStakingExtendedDelegator, DistroRewardStakingExtendedDelegator},
+	} {
+		require.Equal(t, pair[0], pair[1], "emission's id")
+		require.Equal(t, pair[1], pair[2], "the app's id is emission's")
+	}
+	require.Equal(t, nanorewardstypes.NanoRewardType, emission.RewardTypeNetworkNodeNano)
+
+	// Every reward type the algorithm lists for a type is one emission's
+	// summary check accepts for it, and every one it accepts is listed: a
+	// summary of every listed reward type is checked, not refused as an
+	// error.
+	defs, err := distrotypes.NewTypeDefinitions(DistroAlgorithms(dayOf(t, "2027-01-01")), false)
+	require.NoError(t, err)
+	for _, dt := range defs.List() {
+		var summary distrotypes.DistributionSummary
+		for _, rt := range DistroAlgorithms(dt.StartDay)[0].DistributionTypes {
+			if rt.Id != dt.Id {
+				continue
+			}
+			for _, r := range rt.RewardTypes {
+				summary.RewardTypeTotals = append(summary.RewardTypeTotals, distrotypes.RewardTypeAmount{RewardType: r.Id, Amount: math.ZeroInt()})
+			}
+		}
+		require.NotEmpty(t, summary.RewardTypeTotals, dt.Id)
+		reasons, err := DistroSummaryCheck.CheckSummary(dt.Id, dt.StartDay, summary)
+		require.NoError(t, err, dt.Id)
+		require.Empty(t, reasons, dt.Id)
+	}
+	// A reward type of the other type is an error.
+	_, err = DistroSummaryCheck.CheckSummary(DistroTypeStaking, dayOf(t, "2027-01-01"), distrotypes.DistributionSummary{
+		RewardTypeTotals: []distrotypes.RewardTypeAmount{{RewardType: DistroRewardNodeTrust, Amount: math.ZeroInt()}}})
+	require.ErrorIs(t, err, emission.ErrUnknownRewardType)
 }
 
 // TSC's network as the design gives it: one algorithm, 2, effective from the
@@ -229,41 +313,47 @@ func TestDistroNetworkDefinition(t *testing.T) {
 	require.True(t, BlockedAddresses()[authtypes.NewModuleAddress(distrotypes.ModuleName).String()])
 }
 
-// TSC's LimitRules implementation (the TSC design's Technical reference,
-// section 5) gives limits under algorithm 2 and answers any other algorithm
-// with ErrUnsupportedAlgorithm; the schedule is the network's, whatever the
-// algorithm.
-func TestDistroLimitsUnsupportedAlgorithm(t *testing.T) {
-	ctx := context.Background()
-	rules := DistroLimits()
+// TSC's limit rules (the TSC design's Technical reference, section 5) give
+// the two types' allocations; any other distribution type is an error
+// (emission.ErrUnknownDistributionType), on any day. The summary check's
+// reasons are emission's.
+func TestDistroLimitRulesUnknownType(t *testing.T) {
 	day := dayOf(t, "2027-01-01")
-	got, err := rules.Allocation(ctx, DistroTypeNetwork, day, DistroAlgorithm)
+	got, err := DistroLimitRules.DistributionTypeAllocationForDay(DistroTypeNetwork, day)
 	require.NoError(t, err)
 	require.Equal(t, "5749486652970000000000", got.String())
-	_, err = rules.RewardTypeLimits(ctx, DistroTypeStaking, day, DistroAlgorithm)
+	got, err = DistroLimitRules.DistributionTypeAllocationForDay(DistroTypeStaking, day)
 	require.NoError(t, err)
-	for _, n := range []uint32{0, 1, 3, 100} {
-		_, err := rules.Allocation(ctx, DistroTypeNetwork, day, n)
-		require.ErrorIs(t, err, distrotypes.ErrUnsupportedAlgorithm, "algorithm %d", n)
-		_, err = rules.RewardTypeLimits(ctx, DistroTypeStaking, day, n)
-		require.ErrorIs(t, err, distrotypes.ErrUnsupportedAlgorithm, "algorithm %d", n)
+	require.Equal(t, "1437371663240000000000", got.String())
+	for _, typ := range []string{"", "Network", "nano", "all", "staking.validator"} {
+		for _, d := range []uint32{DistroOriginDay - 1, day, dayOf(t, "2400-01-01")} {
+			_, err := DistroLimitRules.DistributionTypeAllocationForDay(typ, d)
+			require.ErrorIs(t, err, emission.ErrUnknownDistributionType, "%q on %s", typ, distrotypes.DateFromDay(d))
+		}
 	}
-	s, err := rules.ScheduledEmission(ctx, day)
+	s, err := DistroLimitRules.AllocationForDay(day)
 	require.NoError(t, err)
 	require.Equal(t, "7186858316220000000000", s.String())
+
+	require.Equal(t, []string{"tsc.staking.standard_over_limit", "tsc.staking.extended_over_limit", "tsc.staking.validator_over_limit"},
+		DistroSummaryCheck.Reasons())
+	_, err = distrotypes.NewSummaryCheckReasons(DistroSummaryCheck)
+	require.NoError(t, err)
 }
 
-// The daily limits the module computes for TSC, through its Limits query,
-// against the design's figures. The rules are written in 18 decimals; the
-// module truncates the base amount to the date's precision (8)
-// and each share after it, so in aTSC every figure ends in ten zeros:
+// The daily limits for TSC, against the design's figures: the types'
+// allocations through the module's Limits query, and the limits within
+// Staking that the summary check applies (emission.StakingLimitsForDay). Every
+// amount is truncated to the date's precision (8), so in aTSC every figure
+// ends in ten zeros:
 //
 //	cycle 1 (2025-03-29 to 2029-03-28): 10,500,000 / 1,461 = 7,186.85831622
 //	  network 0.80: 5,749.48665297; staking 0.20: 1,437.37166324,
-//	  standard and extended 0.50 of staking: 718.68583162 each;
+//	  standard and extended 0.50 of staking: 718.68583162 each,
+//	  validators 4% of standard: 28.74743326;
 //	cycle 2 (2029-03-29 to 2033-03-28, 1,461 days): half the per-cycle
 //	  amount, 5,250,000 / 1,461 = 3,593.42915811; network 2,874.74332648;
-//	  staking 718.68583162; each half 359.34291581;
+//	  staking 718.68583162; each half 359.34291581; validators 14.37371663;
 //	cycle 19 (2097-03-29 to 2101-03-28, 1,460 days, as 2100 is not a leap
 //	  year): 10,500,000 / 2^18 / 1,460, more a day than over 1,461 days.
 func TestDistroDailyLimits(t *testing.T) {
@@ -273,60 +363,64 @@ func TestDistroDailyLimits(t *testing.T) {
 	q := distrokeeper.NewQuerier(env.app.DistroKeeper)
 
 	for _, tc := range []struct {
-		date                     string
-		network, staking, halves string
+		date                                 string
+		network, staking, halves, validators string
 	}{
-		{"2029-03-28", "5749.48665297", "1437.37166324", "718.68583162"},
-		{"2029-03-29", "2874.74332648", "718.68583162", "359.34291581"},
+		{"2029-03-28", "5749.48665297", "1437.37166324", "718.68583162", "28.74743326"},
+		{"2029-03-29", "2874.74332648", "718.68583162", "359.34291581", "14.37371663"},
 	} {
 		net, err := q.Limits(ctx, &distrotypes.QueryLimitsRequest{DistributionType: DistroTypeNetwork, Day: tc.date})
 		require.NoError(t, err, tc.date)
-		require.Equal(t, aTSCOf(tc.network).String(), net.Allocation.String(), tc.date)
-		require.Empty(t, net.RewardTypeLimits)
-		require.Equal(t, uint32(2), net.Algorithm)
+		require.Equal(t, aTSCOf(tc.network).String(), net.DistributionTypeAllocation.String(), tc.date)
 
 		st, err := q.Limits(ctx, &distrotypes.QueryLimitsRequest{DistributionType: DistroTypeStaking, Day: tc.date})
 		require.NoError(t, err, tc.date)
-		require.Equal(t, aTSCOf(tc.staking).String(), st.Allocation.String(), tc.date)
-		require.Len(t, st.RewardTypeLimits, 2)
-		for _, l := range st.RewardTypeLimits {
-			require.Equal(t, aTSCOf(tc.halves).String(), l.Amount.String(), "%s %s", tc.date, l.Id)
-		}
+		require.Equal(t, aTSCOf(tc.staking).String(), st.DistributionTypeAllocation.String(), tc.date)
+
+		within := emission.StakingLimitsForDay(dayOf(t, tc.date))
+		require.Equal(t, aTSCOf(tc.halves).String(), within.Standard.String(), "%s standard", tc.date)
+		require.Equal(t, aTSCOf(tc.halves).String(), within.Extended.String(), "%s extended", tc.date)
+		require.Equal(t, aTSCOf(tc.validators).String(), within.Validators.String(), "%s validators", tc.date)
 	}
+	// The design's cycle-1 table (Technical reference, section 5), in aTSC
+	// as written there.
+	cycle1 := emission.StakingLimitsForDay(dayOf(t, "2027-01-01"))
+	require.Equal(t, "718685831620000000000", cycle1.Standard.String())
+	require.Equal(t, "718685831620000000000", cycle1.Extended.String())
+	require.Equal(t, "28747433260000000000", cycle1.Validators.String())
 
 	// The base amounts behind them: cycle 1's daily 7,186.85831622, and
 	// cycle 2's exactly half the per-cycle amount over the same days.
-	v1 := DistroAlgorithm
-	whole := limits.Rules{BaseDecimals: 18, Precision: distroPrecision, Emission: distroSchedule,
-		Types: map[string][]limits.Rule{"all": {{FromDay: DistroOriginDay, Base: distroSchedule, Shares: []math.LegacyDec{math.LegacyOneDec()}}}}}
-	c1, err := whole.Allocation(ctx, "all", DistroOriginDay, v1)
+	c1, err := DistroLimitRules.AllocationForDay(DistroOriginDay)
 	require.NoError(t, err)
 	require.Equal(t, aTSCOf("7186.85831622").String(), c1.String())
-	c2, err := whole.Allocation(ctx, "all", dayOf(t, "2029-03-29"), v1)
+	c2, err := DistroLimitRules.AllocationForDay(dayOf(t, "2029-03-29"))
 	require.NoError(t, err)
 	half := math.NewIntWithDecimal(5_250_000, 18).QuoRaw(1461)
 	require.Equal(t, half.QuoRaw(1e10).MulRaw(1e10).String(), c2.String())
 	require.Equal(t, aTSCOf("3593.42915811").String(), c2.String())
 
-	// The four-calendar-year cycles (D-3): every boundary on March 29, and
-	// the first 1,460-day cycle 2097-03-29 to 2101-03-28.
+	// The four-calendar-year cycles (D-3): the amount changes on every
+	// March 29 boundary and on no day before it in the cycle.
 	for _, b := range []string{"2029-03-29", "2033-03-29", "2097-03-29", "2101-03-29", "2125-03-29"} {
-		_, start, _, err := limits.Cycle(distroSchedule, dayOf(t, b))
+		at, err := DistroLimitRules.AllocationForDay(dayOf(t, b))
 		require.NoError(t, err)
-		require.Equal(t, b, distrotypes.DateFromDay(start))
-		_, prev, _, err := limits.Cycle(distroSchedule, dayOf(t, b)-1)
+		before, err := DistroLimitRules.AllocationForDay(dayOf(t, b) - 1)
 		require.NoError(t, err)
-		require.NotEqual(t, b, distrotypes.DateFromDay(prev), "the day before %s is in the cycle before", b)
+		require.True(t, at.LT(before), "%s starts a cycle", b)
 	}
-	n, start, days, err := limits.Cycle(distroSchedule, dayOf(t, "2101-03-28"))
+	// 2097-03-29 to 2101-03-28 is one cycle of 1,460 days.
+	first, err := DistroLimitRules.AllocationForDay(dayOf(t, "2097-03-29"))
 	require.NoError(t, err)
-	require.Equal(t, uint32(18), n)
-	require.Equal(t, "2097-03-29", distrotypes.DateFromDay(start))
-	require.Equal(t, uint32(1460), days)
-	c19, err := whole.Allocation(ctx, "all", dayOf(t, "2100-03-01"), v1)
+	last, err := DistroLimitRules.AllocationForDay(dayOf(t, "2101-03-28"))
+	require.NoError(t, err)
+	require.Equal(t, first, last)
+	require.Equal(t, dayOf(t, "2101-03-29")-dayOf(t, "2097-03-29"), uint32(1460))
+	c19, err := DistroLimitRules.AllocationForDay(dayOf(t, "2100-03-01"))
 	require.NoError(t, err)
 	// Cycle 19 is at precision 8 + 6 = 14 decimal places (one more from
 	// cycles 4, 7, 10, 13, 16 and 19).
+	require.Equal(t, uint32(14), emission.PrecisionForDay(dayOf(t, "2100-03-01")))
 	short := math.NewIntWithDecimal(10_500_000, 18).QuoRaw(1 << 18).QuoRaw(1460)
 	require.Equal(t, short.QuoRaw(1e4).MulRaw(1e4).String(), c19.String())
 }
@@ -747,48 +841,4 @@ func TestDistroValidateGenesisWithChain(t *testing.T) {
 	require.NoError(t, validate(build(v4_3FirstDate)))
 	require.ErrorContains(t, validate(build("2026-12-20")),
 		`type state for "network" has start_day 2026-12-02; the type starts on 2026-12-20 in code`)
-}
-
-// TSC's limit rules, pinned rule by rule: one rule per type from the origin
-// day on the shared schedule; network 0.80 with no reward-type limits;
-// staking 0.20 split into "standard" (exactly staking.validator and
-// staking.delegator) and "extended" (exactly staking.extended.delegator),
-// 0.50 each.
-func TestDistroLimitRulesPinned(t *testing.T) {
-	dec := math.LegacyMustNewDecFromStr
-	require.Equal(t, uint32(18), DistroLimitRules.BaseDecimals)
-	require.Equal(t, limits.Schedule{OriginDay: dayOf(t, "2025-03-29"), CycleAmount: math.NewIntWithDecimal(10_500_000, 18),
-		CycleYears: 4, DecayNumerator: 1, DecayDenominator: 2}, distroSchedule)
-	// The emission schedule is the same schedule; the precision is the
-	// nodelabs helper's steps by cycle: 8 from day 0, one more on the first
-	// day of every third cycle from cycle 4, to 18 from cycle 31.
-	require.Equal(t, distroSchedule, DistroLimitRules.Emission)
-	steps, err := limits.PrecisionByCycles(distroSchedule, 8, 3, 18)
-	require.NoError(t, err)
-	require.Equal(t, steps, DistroLimitRules.Precision)
-	require.Equal(t, limits.PrecisionStep{FromDay: 0, Decimals: 8}, DistroLimitRules.Precision[0])
-	require.Len(t, DistroLimitRules.Precision, 11)
-	for i, s := range DistroLimitRules.Precision[1:] {
-		year := 2025 + 4*3*(i+1)
-		require.Equal(t, fmt.Sprintf("%d-03-29", year), distrotypes.DateFromDay(s.FromDay), "step %d", i+1)
-		require.Equal(t, uint32(9+i), s.Decimals)
-	}
-	require.Len(t, DistroLimitRules.Types, 2)
-
-	network := DistroLimitRules.Types["network"]
-	require.Len(t, network, 1)
-	require.Equal(t, DistroOriginDay, network[0].FromDay)
-	require.Equal(t, distroSchedule, network[0].Base)
-	require.Equal(t, []math.LegacyDec{dec("0.8")}, network[0].Shares)
-	require.Empty(t, network[0].RewardTypeLimits, "network has no reward-type limits")
-
-	staking := DistroLimitRules.Types["staking"]
-	require.Len(t, staking, 1)
-	require.Equal(t, DistroOriginDay, staking[0].FromDay)
-	require.Equal(t, distroSchedule, staking[0].Base)
-	require.Equal(t, []math.LegacyDec{dec("0.2")}, staking[0].Shares)
-	require.Equal(t, []distrotypes.RewardTypeLimit{
-		{ID: "standard", Share: dec("0.5"), RewardTypes: []string{"staking.validator", "staking.delegator"}},
-		{ID: "extended", Share: dec("0.5"), RewardTypes: []string{"staking.extended.delegator"}},
-	}, staking[0].RewardTypeLimits)
 }

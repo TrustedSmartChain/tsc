@@ -22,7 +22,7 @@ import (
 // TSC's schedule total through 2026-12-01, the upgrade day and the day
 // before v4_3FirstDate: the 613 days from 2025-03-29 at cycle 1's
 // 7,186.85831622 TSC, 613 x 7,186,858,316,220,000,000,000 aTSC
-// (ScheduledEmissionThrough of DistroLimitRules). The removed module's own
+// (AllocationThroughDay of DistroLimitRules). The removed module's own
 // limit through that day, v4.2.0's pro-rata figure, is
 // v4_3OldLimitThroughUpgradeDay, 1,082,505,133,470 aTSC more.
 const (
@@ -71,7 +71,7 @@ func eventAttr(e sdk.Event, key string) string {
 }
 
 // The upgrade mints the rest of TSC's schedule through the day before the
-// first date, the schedule's own total (ScheduledEmissionThrough) less the
+// first date, the schedule's own total (AllocationThroughDay) less the
 // supply, to the old receiving address, as MsgMint did (through the distro
 // module account, which keeps nothing); the new module stores nothing of
 // the supply. The removed module's own limit through the same day is a little
@@ -89,7 +89,7 @@ func TestV4_3MintsTheRemainder(t *testing.T) {
 	remainder := limit.Sub(supply)
 	require.True(t, remainder.IsPositive())
 	// The figure is the limit rules' own, day by day.
-	through, err := DistroLimitRules.ScheduledEmissionThrough(ctx, dayOf(t, v4_3UpgradeDate))
+	through, err := DistroLimitRules.AllocationThroughDay(dayOf(t, v4_3UpgradeDate))
 	require.NoError(t, err)
 	require.Equal(t, limit, through)
 	require.Equal(t, mustInt(t, "7186858316220000000000").MulRaw(613), limit)
@@ -279,7 +279,7 @@ func TestV4_3NetworkValues(t *testing.T) {
 		setRemovedDistroState(t, chainApp, ctx, p)
 		old, err := legacydistro.TotalDistributableThrough(p, dayOf(t, "2026-12-10"))
 		require.NoError(t, err)
-		schedule, err := DistroLimitRules.ScheduledEmissionThrough(ctx, dayOf(t, "2026-12-10"))
+		schedule, err := DistroLimitRules.AllocationThroughDay(dayOf(t, "2026-12-10"))
 		require.NoError(t, err)
 		require.True(t, schedule.GT(old), "testnet's old schedule started later")
 		raiseSupply(t, chainApp, ctx, supply(old, schedule).Sub(chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount))
@@ -352,7 +352,7 @@ func TestV4_3FirstDateOnUpgradeDay(t *testing.T) {
 	applyV4_3(t, chainApp, ctx)
 
 	const want = "4398357289526640000000000"
-	limit, err := DistroLimitRules.ScheduledEmissionThrough(ctx, upgradeDay-1)
+	limit, err := DistroLimitRules.AllocationThroughDay(upgradeDay - 1)
 	require.NoError(t, err)
 	require.Equal(t, want, limit.String())
 	require.Equal(t, want, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String())

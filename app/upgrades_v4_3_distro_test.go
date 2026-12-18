@@ -28,6 +28,7 @@ import (
 	networktypes "github.com/nodelabs-sdk/nodelabs/x/network/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
+	"github.com/TrustedSmartChain/tsc/v4/emission"
 	nanorewards "github.com/TrustedSmartChain/tsc/v4/x/nanorewards"
 	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
 )
@@ -246,15 +247,14 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.Equal(t, 48*time.Hour, params.Finalization.ChallengePeriod)
 	require.Equal(t, uint32(5), params.Voting.Agents.MaxVotesPerRound)
 	require.Equal(t, uint32(10), params.Voting.Agents.MaxChangesPerDay)
-	// Algorithm 2 from the first date, in the app's code, with its limits
-	// supported; no algorithm 1, and none before the first date. Tree format
+	// Algorithm 2 from the first date, in the app's code; no algorithm 1,
+	// and none before the first date. Tree format
 	// version 1, in code (DistroTreeFormats).
 	dq := distrokeeper.NewQuerier(chainApp.DistroKeeper)
 	algs, err := dq.Algorithms(ctx, &distrotypes.QueryAlgorithmsRequest{})
 	require.NoError(t, err)
 	require.Len(t, algs.Entries, 1)
 	require.Equal(t, distrotypes.NormalizeAlgorithms(DistroAlgorithms(firstDay)), []distrotypes.Algorithm{algs.Entries[0].Algorithm}, "TSC's algorithm in code, in id order")
-	require.True(t, algs.Entries[0].LimitsSupported, algs.Entries[0].LimitsDetail)
 	active, err := dq.ActiveAlgorithm(ctx, &distrotypes.QueryActiveAlgorithmRequest{Day: v4_3FirstDate})
 	require.NoError(t, err)
 	require.Equal(t, uint32(2), active.Entry.Algorithm.Number)
@@ -456,19 +456,39 @@ func TestV4_3RefusesFirstDateBeforeUpgradeDay(t *testing.T) {
 }
 
 // ReplaceEarlierModule keeps refusing limit rules that fail on a type's
-// first date, with ErrInvalidLimitRule as the module's genesis import gives
-// it: here the staking type has no rules.
+// first date, with ErrInvalidTypeConfig as the module's genesis import gives
+// it: here the rules know no staking type (distroRulesWithout).
 func TestV4_3ReplaceRefusesBadLimitRules(t *testing.T) {
+	// The rules fail only once the chain before the upgrade is set up, as
+	// the setup's own genesis runs the module too.
+	prev := distroLimits
+	t.Cleanup(func() { distroLimits = prev })
+	failing := new(bool)
+	distroLimits = func() distrotypes.LimitRules {
+		return distroRulesWithout{LimitRules: DistroLimitRules, distributionType: DistroTypeStaking, on: failing}
+	}
 	env, ctx, _ := setupV4_3(t)
-	// The keeper holds DistroLimitRules by value, but its Types map is
-	// shared: removing staking's rules here removes them from the keeper's.
-	staking := DistroLimitRules.Types[DistroTypeStaking]
-	t.Cleanup(func() { DistroLimitRules.Types[DistroTypeStaking] = staking })
-	delete(DistroLimitRules.Types, DistroTypeStaking)
+	*failing = true
 	err := requireV4_3Refused(t, env.app, ctx, "replace the distro module")
-	require.ErrorIs(t, err, distrotypes.ErrInvalidLimitRule)
-	require.ErrorContains(t, err, `no limit rules for distribution type "staking"`)
-	require.ErrorContains(t, err, "the limit rules do not cover distribution type \"staking\" on its first date not yet finalized, "+v4_3FirstDate)
+	require.ErrorIs(t, err, distrotypes.ErrInvalidTypeConfig)
+	require.ErrorContains(t, err, `the limit rules fail for distribution type "staking" on its first date not yet finalized, `+v4_3FirstDate)
+	require.ErrorContains(t, err, `unknown distribution type: "staking"`)
+}
+
+// distroRulesWithout is TSC's limit rules with one distribution type
+// unknown, as emission answers a type it does not know, while *on is true.
+type distroRulesWithout struct {
+	distrotypes.LimitRules
+	distributionType string
+	on               *bool
+}
+
+// DistributionTypeAllocationForDay implements distrotypes.LimitRules.
+func (r distroRulesWithout) DistributionTypeAllocationForDay(distributionType string, day uint32) (math.Int, error) {
+	if *r.on && distributionType == r.distributionType {
+		return math.Int{}, fmt.Errorf("%w: %q", emission.ErrUnknownDistributionType, distributionType)
+	}
+	return r.LimitRules.DistributionTypeAllocationForDay(distributionType, day)
 }
 
 // Where the stored distro account lacks a permission, or is not a module

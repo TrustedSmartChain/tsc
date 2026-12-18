@@ -258,7 +258,7 @@ func TestV4_3BackfillsDatesBeforeTheUpgradeDay(t *testing.T) {
 	heights := []int64{1, 1, upgradeHeight - 1}
 	useDistroLocalUpgradeValues(t, joinHeights(heights...), "approval.voting_period=1h")
 
-	limit, err := DistroLimitRules.ScheduledEmissionThrough(ctx, firstDay-1)
+	limit, err := DistroLimitRules.AllocationThroughDay(firstDay - 1)
 	require.NoError(t, err)
 	// 609 days, 2025-03-29 to 2026-11-27, at 7,186.85831622 TSC.
 	require.Equal(t, mustInt(t, "7186858316220000000000").MulRaw(609), limit)
@@ -423,7 +423,7 @@ func TestV4_3TableNetworksIgnoreLocalValues(t *testing.T) {
 			// first date: nothing to mint, whatever the network's old
 			// schedule (testnet's started later, and its old limit is
 			// lower).
-			total, err := DistroLimitRules.ScheduledEmissionThrough(ctx, dayOf(t, "2026-12-09"))
+			total, err := DistroLimitRules.AllocationThroughDay(dayOf(t, "2026-12-09"))
 			require.NoError(t, err)
 			raiseSupply(t, env.app, ctx, total.Sub(env.app.BankKeeper.GetSupply(ctx, BaseDenom).Amount))
 			ctx = ctx.WithChainID(n.chainID)
