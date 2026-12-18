@@ -41,8 +41,8 @@
 #      (scripts/gen_size_genesis_v4_3.py STAKE_PLAN: 1,272 delegators, 98%
 #      of them license holders, 6,967 delegations with mainnet's spread per
 #      delegator and per validator, 983 lock accounts with 1 to 215 locks
-#      over 726 unlock dates, and one lock for each other delegator). x/lockup
-#      has no genesis, so they are made on v4.2.0 by transactions:
+#      over 726 unlock dates, and one lock for each other delegator). v4.2.0's
+#      x/lockup has no genesis, so they are made on v4.2.0 by transactions:
 #      MsgMultiSendDelegateAndLock from one funded key, LOCK_TSC (mainnet's
 #      3,172,651 locked, rounded) spread evenly over the outputs, in batches
 #      of STAKE_BATCH outputs; the running validators' own stake is the rest
@@ -55,8 +55,9 @@
 #      it; the invariant test adds the staking delegation-shares check and
 #      the lockup checks (each account's locks are covered by its
 #      delegations; the by-date total equals the sum of the by-address locks).
-#      `tscd export` drops every lock (x/lockup exports nothing), so the
-#      export round trip checks that and does not compare locks.
+#      The export round trip carries every lock (x/lockup's genesis, new in
+#      v4.3): the exported network's total locked must equal the total
+#      before the export.
 #   7. EXPORT=true: `tscd export` of the upgraded chain passes `tscd genesis
 #      validate`, a fresh network of RUNNING nodes starts from it and
 #      produces blocks with matching app hashes, and its own export carries
@@ -579,19 +580,21 @@ if [ "$EXPORT" = "true" ]; then
   done
   ok "the exported network produced heights $EXPORT_HEIGHT to $(( EXPORT_HEIGHT + 3 )) with the same app hashes on its $RUNNING node(s)"
   if [ "$STAKE" = "true" ]; then
-    # x/lockup exports nothing (pre-existing, not v4.3): the exported network
-    # has the delegations but no locks.
-    measure "  locks after the export round trip (x/lockup has no genesis): total locked $(curl -s "$(rest_of 5)/tsc/lockup/total_locked_amount" | jq -c .), before the export $(echo "$STAKE_BEFORE" | grep 'total locked')"
+    # x/lockup's genesis (new in v4.3) carries every lock: the exported
+    # network's total locked is the total before the export.
+    LOCKED_EXPORTED="total locked: $(curl -s "$(rest_of 5)/tsc/lockup/total_locked_amount" | jq -c .)"
+    [ "$LOCKED_EXPORTED" = "$(echo "$STAKE_BEFORE" | grep 'total locked')" ] || die "the export round trip changed the locks: $LOCKED_EXPORTED, before the export $(echo "$STAKE_BEFORE" | grep 'total locked')"
+    measure "  locks after the export round trip: $(jq '.app_state.lockup.locks | length' "$EXPORT_FILE") accounts' locks and $(jq '.app_state.lockup.expiration_queue | length' "$EXPORT_FILE") expiration queue entries exported; $LOCKED_EXPORTED, as before the export"
   fi
   for i in $(rng 0 $(( RUNNING - 1 ))); do stop $(( i + 5 )); done
   "$NEW_BIN" export --home "$(home_of 5)" --output-document "$RUN_DIR/export2.json" > "$RUN_DIR/export2.log" 2>&1 || die "the second export: $(tail -5 "$RUN_DIR/export2.log")"
-  for m in license network distro nanorewards bank staking; do
+  for m in license network distro nanorewards lockup bank staking; do
     a=$(jq -cS ".app_state.$m" "$EXPORT_FILE" | shasum -a 256 | cut -c1-16)
     b=$(jq -cS ".app_state.$m" "$RUN_DIR/export2.json" | shasum -a 256 | cut -c1-16)
     [ "$a" = "$b" ] || die "the $m state differs between the export and the exported network's export ($a, $b)"
   done
-  ok "the exported network's own export carries the same license, network, distro, nanorewards, bank and staking state"
-  measure "export round trip: validate, import on $RUNNING node(s), same app hashes, same license/network/distro/bank state on re-export"
+  ok "the exported network's own export carries the same license, network, distro, nanorewards, lockup, bank and staking state"
+  measure "export round trip: validate, import on $RUNNING node(s), same app hashes, same license/network/distro/lockup/bank state on re-export"
 fi
 
 step "SUCCESS: v4.2.0 -> $UPGRADE_NAME at size ($SHAPE x$SCALE, $RUNNING running)"

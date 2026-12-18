@@ -7,10 +7,18 @@ import (
 	lockupkeeper "github.com/TrustedSmartChain/tsc/v4/x/lockup/keeper"
 )
 
-// RedelegationMarkerDecorator annotates the context for every MsgBeginRedelegate
-// in the transaction so that the lockup BeforeDelegationRemoved hook can
-// distinguish a move-delegation from a plain undelegation and skip the invariant
-// check for the source delegation (which is being re-delegated, not withdrawn).
+// RedelegationMarkerDecorator gives the transaction one lockup redelegation
+// exemption for each top-level MsgBeginRedelegate it carries, keyed by
+// (delegator, source validator). Each exemption lets exactly one source-side
+// reduction of that delegation skip the lockup hooks' lock check, so a
+// redelegation can move locked stake (its destination side is still checked);
+// a second reduction of the same delegation in the same transaction, such as
+// an undelegation beside the redelegation, is checked. See
+// lockupkeeper.WithRedelegating.
+//
+// Only top-level messages are seen here: a MsgBeginRedelegate inside authz
+// MsgExec, or a redelegation through the EVM staking precompile, gets no
+// exemption, so redelegating locked stake that way is refused.
 type RedelegationMarkerDecorator struct{}
 
 func NewRedelegationMarkerDecorator() RedelegationMarkerDecorator {

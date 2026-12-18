@@ -10,24 +10,6 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
-// GetTotalLocked returns the total locked amount
-func (k Keeper) GetTotalLocked(ctx context.Context) (math.Int, error) {
-	store := k.storeService.OpenKVStore(ctx)
-	bz, err := store.Get(types.TotalLockedKey)
-	if err != nil {
-		return math.ZeroInt(), err
-	}
-	if bz == nil {
-		return math.ZeroInt(), nil
-	}
-	var amount math.Int
-	err = amount.Unmarshal(bz)
-	if err != nil {
-		return math.ZeroInt(), err
-	}
-	return amount, nil
-}
-
 // GetLockExpirationKey creates the key for the lock expiration queue
 // Key: Prefix + Timestamp (8 bytes) + Address
 func (k Keeper) GetLockExpirationKey(unlockTime time.Time, addr sdk.AccAddress) []byte {

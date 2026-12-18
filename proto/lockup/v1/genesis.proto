@@ -1,7 +1,39 @@
 syntax = "proto3";
 package lockup.v1;
 
+import "gogoproto/gogo.proto";
+import "cosmos_proto/cosmos.proto";
+import "amino/amino.proto";
+import "google/protobuf/timestamp.proto";
+import "lockup/v1/lock.proto";
+
 option go_package = "github.com/TrustedSmartChain/tsc/v4/x/lockup/types";
 
-// GenesisState defines the module genesis state
-message GenesisState {}
+// GenesisState defines the module genesis state: every record of the module's
+// two stores, in store order.
+message GenesisState {
+  // locks holds each account's locks as stored (the locks-by-address store).
+  repeated AddressLocks locks = 1 [ (gogoproto.nullable) = false, (amino.dont_omitempty) = true ];
+  // expiration_queue holds the expiration queue (the locks-by-date store).
+  repeated ExpirationQueueEntry expiration_queue = 2 [ (gogoproto.nullable) = false, (amino.dont_omitempty) = true ];
+}
+
+// AddressLocks is one account's locks as the module stores them: sorted by
+// unlock date, one lock per date.
+message AddressLocks {
+  string address = 1 [ (cosmos_proto.scalar) = "cosmos.AddressString" ];
+  repeated Lock locks = 2;
+}
+
+// ExpirationQueueEntry is one entry of the expiration queue: the amount an
+// account has locked until an unlock time.
+message ExpirationQueueEntry {
+  google.protobuf.Timestamp unlock_time = 1 [ (gogoproto.nullable) = false, (gogoproto.stdtime) = true ];
+  string address = 2 [ (cosmos_proto.scalar) = "cosmos.AddressString" ];
+  string amount = 3 [
+    (cosmos_proto.scalar)  = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable)   = false,
+    (amino.dont_omitempty) = true
+  ];
+}

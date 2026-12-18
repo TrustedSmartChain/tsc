@@ -10,37 +10,69 @@ import (
 	"github.com/TrustedSmartChain/tsc/v4/x/lockup/types"
 )
 
-// redelegatingKey is the context key used to mark move-delegation operations.
+// redelegatingKey is the context key under which a transaction carries its
+// redelegation exemptions.
 type redelegatingKey struct{}
 
-// redelegatingSet is an immutable set of "delAddr+valSrcAddr" pairs that are
-// being actively moved via MsgBeginRedelegate.
-type redelegatingSet map[string]struct{}
+// redelegationExemptions is one transaction's redelegation exemptions. The
+// ante handler creates it for the transaction's top-level MsgBeginRedelegate
+// messages; the hooks use it up. It lives in the transaction's context only:
+// a block-level context (BeginBlock, EndBlock, genesis, an upgrade handler)
+// never has one.
+type redelegationExemptions struct {
+	// remaining counts, per (delegator, source validator) pair, the
+	// source-side reductions of that delegation still exempt from the lock
+	// check: one per top-level MsgBeginRedelegate of the pair.
+	remaining map[string]int
+	// sharesBefore holds, per pair with an exemption left, the delegation's
+	// shares when BeforeDelegationSharesModified last fired, so that
+	// AfterDelegationModified can tell a reduction (the source side of a
+	// redelegation or an undelegation) from an increase (a delegation, or
+	// the destination side of a redelegation).
+	sharesBefore map[string]math.LegacyDec
+}
 
 func redelegateMapKey(delAddr sdk.AccAddress, valAddr sdk.ValAddress) string {
 	return string(delAddr) + "\x00" + string(valAddr)
 }
 
-// WithRedelegating returns a context annotated with the (delegator, srcValidator)
-// pair that is being moved. Called by the ante handler for MsgBeginRedelegate so
-// that BeforeDelegationRemoved can skip the invariant check for the source
-// delegation, which will be immediately re-delegated to another validator.
+// WithRedelegating returns ctx carrying one more redelegation exemption for
+// the (delegator, source validator) pair. The ante handler calls it once for
+// each top-level MsgBeginRedelegate in a transaction, so each such message
+// exempts exactly one source-side reduction of that delegation from the lock
+// check: the redelegation unbonds from the source before it delegates to the
+// destination, so the total is briefly lower, and the destination side is
+// checked once it is delegated. Any further reduction of the same delegation
+// in the same transaction (an undelegation beside the redelegation, in either
+// order) is checked.
+//
+// Only a top-level MsgBeginRedelegate gets an exemption. A redelegation of
+// locked stake sent through authz MsgExec or the EVM staking precompile is
+// checked on its source side like an undelegation, and so is refused when the
+// stake is locked; the workaround is a top-level MsgBeginRedelegate. That is
+// deliberate (the smallest safe fix): the ante handler sees only the
+// transaction's top-level messages.
 func WithRedelegating(ctx context.Context, delAddr sdk.AccAddress, valSrcAddr sdk.ValAddress) context.Context {
-	existing, _ := ctx.Value(redelegatingKey{}).(redelegatingSet)
-	next := make(redelegatingSet, len(existing)+1)
-	for k := range existing {
-		next[k] = struct{}{}
+	ex, ok := ctx.Value(redelegatingKey{}).(*redelegationExemptions)
+	if !ok {
+		ex = &redelegationExemptions{
+			remaining:    map[string]int{},
+			sharesBefore: map[string]math.LegacyDec{},
+		}
+		ctx = context.WithValue(ctx, redelegatingKey{}, ex)
 	}
-	next[redelegateMapKey(delAddr, valSrcAddr)] = struct{}{}
-	return context.WithValue(ctx, redelegatingKey{}, next)
+	ex.remaining[redelegateMapKey(delAddr, valSrcAddr)]++
+	return ctx
 }
 
-// isRedelegating reports whether the (delAddr, valAddr) pair is currently being
-// moved by a MsgBeginRedelegate.
-func isRedelegating(ctx context.Context, delAddr sdk.AccAddress, valAddr sdk.ValAddress) bool {
-	set, _ := ctx.Value(redelegatingKey{}).(redelegatingSet)
-	_, ok := set[redelegateMapKey(delAddr, valAddr)]
-	return ok
+// inTransaction reports whether ctx belongs to a transaction. baseapp gives
+// every transaction's context the transaction's bytes (getContextForTx), in
+// every mode that runs messages (FinalizeBlock and simulation), and the
+// context of every message inside it (authz MsgExec, an EVM call into a
+// precompile) is derived from that one. A block-level context (BeginBlock,
+// EndBlock, PreBlock with upgrade handlers, InitChain) has none.
+func inTransaction(ctx context.Context) bool {
+	return len(sdk.UnwrapSDKContext(ctx).TxBytes()) > 0
 }
 
 // Hooks wraps the lockup keeper to implement the staking StakingHooks interface.
@@ -48,6 +80,13 @@ func isRedelegating(ctx context.Context, delAddr sdk.AccAddress, valAddr sdk.Val
 // total delegated amount to drop below the total locked amount — regardless of
 // whether the undelegation originates from a Cosmos SDK message or an EVM
 // staking precompile call.
+//
+// The hooks refuse only inside a transaction. Outside one (slashing in
+// BeginBlock, EndBlock, genesis, an upgrade handler) they never refuse: a
+// refusal there would fail the block and halt the chain. After a slash an
+// account's active locks can therefore exceed its delegations; the bank send
+// restriction keeps the difference frozen in its balance, and the locks are
+// not trimmed.
 type Hooks struct {
 	k Keeper
 }
@@ -69,25 +108,41 @@ func (h Hooks) BeforeDelegationCreated(_ context.Context, _ sdk.AccAddress, _ sd
 }
 
 // BeforeDelegationSharesModified is called when an existing delegation's shares
-// are about to be modified (e.g. during Unbond). At this point the delegation
-// still holds its original shares, so we cannot yet verify the post-modification
-// invariant. The check is deferred to AfterDelegationModified /
-// BeforeDelegationRemoved.
-func (h Hooks) BeforeDelegationSharesModified(_ context.Context, _ sdk.AccAddress, _ sdk.ValAddress) error {
+// are about to be modified (by Unbond or Delegate). At this point the
+// delegation still holds its original shares, so we cannot yet verify the
+// post-modification invariant. The check is deferred to
+// AfterDelegationModified / BeforeDelegationRemoved. If the pair still has a
+// redelegation exemption, the shares are noted so AfterDelegationModified can
+// tell whether the delegation was reduced.
+func (h Hooks) BeforeDelegationSharesModified(ctx context.Context, delAddr sdk.AccAddress, valAddr sdk.ValAddress) error {
+	ex, ok := ctx.Value(redelegatingKey{}).(*redelegationExemptions)
+	if !ok {
+		return nil
+	}
+	key := redelegateMapKey(delAddr, valAddr)
+	if ex.remaining[key] == 0 {
+		return nil
+	}
+	delegation, err := h.k.stakingKeeper.GetDelegation(ctx, delAddr, valAddr)
+	if err != nil {
+		delete(ex.sharesBefore, key)
+		return nil
+	}
+	ex.sharesBefore[key] = delegation.Shares
 	return nil
 }
 
 // AfterDelegationModified fires after a delegation's shares have been changed
-// but the delegation record still exists (partial undelegation or re-delegation).
-// We re-check the lockup invariant: totalDelegated >= totalLocked.
-//
-// If this modification is part of a MsgBeginRedelegate, the ante handler will
-// have marked the context via WithRedelegating. In that case we skip the check:
-// the SDK unbonds from the source validator before delegating to the destination,
-// so the total delegated amount is temporarily reduced. The invariant will be
-// enforced once the destination delegation is created.
+// but the delegation record still exists (a partial undelegation, either side
+// of a redelegation, or a delegation). Inside a transaction we re-check the
+// lockup invariant: totalDelegated >= totalLocked, unless this is a reduction
+// that uses up one of the pair's redelegation exemptions (see
+// WithRedelegating).
 func (h Hooks) AfterDelegationModified(ctx context.Context, delAddr sdk.AccAddress, valAddr sdk.ValAddress) error {
-	if isRedelegating(ctx, delAddr, valAddr) {
+	if !inTransaction(ctx) {
+		return nil
+	}
+	if h.useRedelegationExemption(ctx, delAddr, valAddr, false) {
 		return nil
 	}
 	return h.checkLockupInvariant(ctx, delAddr)
@@ -97,18 +152,46 @@ func (h Hooks) AfterDelegationModified(ctx context.Context, delAddr sdk.AccAddre
 // (shares reached zero). The delegation record still exists in the KV store at
 // this point with its ORIGINAL shares (the SDK does not call SetDelegation
 // before RemoveDelegation). We must subtract this delegation's value from the
-// total before checking the invariant.
-//
-// If this removal is part of a MsgBeginRedelegate (move-delegation), the ante
-// handler will have marked the context via WithRedelegating. In that case we
-// skip the check here: the full amount is being re-delegated to another
-// validator and AfterDelegationModified will enforce the invariant once the
-// destination delegation exists.
+// total before checking the invariant. Inside a transaction the check runs
+// unless the removal uses up one of the pair's redelegation exemptions (see
+// WithRedelegating); outside one it never refuses.
 func (h Hooks) BeforeDelegationRemoved(ctx context.Context, delAddr sdk.AccAddress, valAddr sdk.ValAddress) error {
-	if isRedelegating(ctx, delAddr, valAddr) {
+	if !inTransaction(ctx) {
+		return nil
+	}
+	if h.useRedelegationExemption(ctx, delAddr, valAddr, true) {
 		return nil
 	}
 	return h.checkLockupInvariantExcluding(ctx, delAddr, valAddr)
+}
+
+// useRedelegationExemption reports whether this hook call is a source-side
+// reduction of a delegation whose pair still has a redelegation exemption,
+// and if so uses that exemption up. removed is true for BeforeDelegationRemoved
+// (always a reduction); for AfterDelegationModified the delegation counts as
+// reduced only if its shares fell since BeforeDelegationSharesModified.
+func (h Hooks) useRedelegationExemption(ctx context.Context, delAddr sdk.AccAddress, valAddr sdk.ValAddress, removed bool) bool {
+	ex, ok := ctx.Value(redelegatingKey{}).(*redelegationExemptions)
+	if !ok {
+		return false
+	}
+	key := redelegateMapKey(delAddr, valAddr)
+	if ex.remaining[key] == 0 {
+		return false
+	}
+	before, noted := ex.sharesBefore[key]
+	delete(ex.sharesBefore, key)
+	if !removed {
+		if !noted {
+			return false
+		}
+		delegation, err := h.k.stakingKeeper.GetDelegation(ctx, delAddr, valAddr)
+		if err != nil || !delegation.Shares.LT(before) {
+			return false
+		}
+	}
+	ex.remaining[key]--
+	return true
 }
 
 // checkLockupInvariant verifies that the delegator's total delegated amount is
@@ -185,6 +268,8 @@ func (h Hooks) AfterValidatorBeginUnbonding(_ context.Context, _ sdk.ConsAddress
 	return nil
 }
 
+// BeforeValidatorSlashed is a no-op: a slash may leave an account's locks
+// above its delegations (see Hooks).
 func (h Hooks) BeforeValidatorSlashed(_ context.Context, _ sdk.ValAddress, _ math.LegacyDec) error {
 	return nil
 }

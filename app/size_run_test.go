@@ -145,9 +145,8 @@ func TestSizeRunInvariants(t *testing.T) {
 			}); err != nil {
 				return err
 			}
-			// No stored total to compare: x/lockup's GetTotalLocked reads a
-			// key (total_locked) nothing writes, and the total_locked_amount
-			// query sums the expiration queue, as here.
+			// No stored total to compare: x/lockup keeps none, and the
+			// total_locked_amount query sums the expiration queue, as here.
 			total := queue
 			for a, q := range byAddr {
 				addr := sdk.MustAccAddressFromBech32(a)

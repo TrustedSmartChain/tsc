@@ -4,12 +4,19 @@ import (
 	"context"
 	"time"
 
+	errorsmod "cosmossdk.io/errors"
+
 	"github.com/TrustedSmartChain/tsc/v4/x/lockup/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 )
 
+// Extend moves all or part of an account's active lock from one unlock date
+// (from_date) to a later one (to_date), merging into a lock already on that
+// date. It refuses a from_date lock that is no longer active on the block's
+// day, and refuses the whole message if, afterwards, the account's delegations
+// do not cover its active locks.
 func (k msgServer) Extend(goCtx context.Context, msg *types.MsgExtend) (*types.MsgExtendResponse, error) {
 	ctx := sdk.UnwrapSDKContext(goCtx)
 
@@ -58,6 +65,14 @@ func (k msgServer) Extend(goCtx context.Context, msg *types.MsgExtend) (*types.M
 
 		if blockDay.AddDate(2, 0, 0).Before(toDate) {
 			return nil, sdkerrors.ErrInvalidRequest.Wrapf("to date cannot be more than 2 years from now")
+		}
+
+		// Only an active lock can be extended: one that GetLockedAmountByAddress
+		// still counts on the block's day. An expired lock no longer binds
+		// anything, and moving it to a later date would lock again tokens the
+		// account is free to use, without the delegation check MsgLock makes.
+		if !types.IsLocked(blockDay, extension.FromDate) {
+			return nil, sdkerrors.ErrInvalidRequest.Wrapf("lock with unlock date %s is no longer active and cannot be extended", extension.FromDate)
 		}
 
 		existingFromLock, idx, found := k.GetLockByAddressAndDate(ctx, addr, extension.FromDate)
@@ -116,6 +131,27 @@ func (k msgServer) Extend(goCtx context.Context, msg *types.MsgExtend) (*types.M
 			sdk.NewAttribute(types.AttributeKeyUnlockDate, extension.ToDate),
 			sdk.NewAttribute(sdk.AttributeKeyAmount, amountToMove.String()),
 		))
+	}
+
+	// After the extensions, the account's delegations must still cover its
+	// active locks: the check MsgLock makes, with the same error. Moving an
+	// active lock to a later date does not change the active total, so this
+	// refuses only an account already below its locks (after a slash).
+	lockedAmount, err := k.GetLockedAmountByAddress(ctx, addr)
+	if err != nil {
+		return nil, err
+	}
+	totalDelegatedAmount, err := k.GetTotalDelegatedAmount(ctx, addr)
+	if err != nil {
+		return nil, err
+	}
+	if totalDelegatedAmount.LT(*lockedAmount) {
+		return nil, errorsmod.Wrapf(
+			types.ErrInsufficientDelegations,
+			"insufficient delegated tokens to cover the extended locks: %s < %s",
+			totalDelegatedAmount.String(),
+			lockedAmount.String(),
+		)
 	}
 
 	ctx.EventManager().EmitEvents(events)

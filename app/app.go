@@ -589,7 +589,8 @@ func NewChainApp(
 	// Register the staking hooks.
 	// NOTE: stakingKeeper above is passed by reference, so that it will contain these hooks.
 	// The lockup hooks prevent undelegation below the locked amount via any path
-	// (Cosmos SDK msgs, EVM staking precompile, authz, etc.).
+	// (Cosmos SDK msgs, EVM staking precompile, authz, etc.), inside a
+	// transaction only: outside one (slashing in BeginBlock) they never refuse.
 	app.StakingKeeper.SetHooks(
 		stakingtypes.NewMultiStakingHooks(
 			app.DistrKeeper.Hooks(),

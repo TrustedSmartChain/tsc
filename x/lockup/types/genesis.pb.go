@@ -4,17 +4,25 @@
 package types
 
 import (
+	cosmossdk_io_math "cosmossdk.io/math"
 	fmt "fmt"
+	_ "github.com/cosmos/cosmos-proto"
+	_ "github.com/cosmos/cosmos-sdk/types/tx/amino"
+	_ "github.com/cosmos/gogoproto/gogoproto"
 	proto "github.com/cosmos/gogoproto/proto"
+	github_com_cosmos_gogoproto_types "github.com/cosmos/gogoproto/types"
+	_ "google.golang.org/protobuf/types/known/timestamppb"
 	io "io"
 	math "math"
 	math_bits "math/bits"
+	time "time"
 )
 
 // Reference imports to suppress errors if they are not otherwise used.
 var _ = proto.Marshal
 var _ = fmt.Errorf
 var _ = math.Inf
+var _ = time.Kitchen
 
 // This is a compile-time assertion to ensure that this generated file
 // is compatible with the proto package it is being compiled against.
@@ -22,8 +30,13 @@ var _ = math.Inf
 // proto package needs to be updated.
 const _ = proto.GoGoProtoPackageIsVersion3 // please upgrade the proto package
 
-// GenesisState defines the module genesis state
+// GenesisState defines the module genesis state: every record of the module's
+// two stores, in store order.
 type GenesisState struct {
+	// locks holds each account's locks as stored (the locks-by-address store).
+	Locks []AddressLocks `protobuf:"bytes,1,rep,name=locks,proto3" json:"locks"`
+	// expiration_queue holds the expiration queue (the locks-by-date store).
+	ExpirationQueue []ExpirationQueueEntry `protobuf:"bytes,2,rep,name=expiration_queue,json=expirationQueue,proto3" json:"expiration_queue"`
 }
 
 func (m *GenesisState) Reset()         { *m = GenesisState{} }
@@ -59,24 +72,168 @@ func (m *GenesisState) XXX_DiscardUnknown() {
 
 var xxx_messageInfo_GenesisState proto.InternalMessageInfo
 
+func (m *GenesisState) GetLocks() []AddressLocks {
+	if m != nil {
+		return m.Locks
+	}
+	return nil
+}
+
+func (m *GenesisState) GetExpirationQueue() []ExpirationQueueEntry {
+	if m != nil {
+		return m.ExpirationQueue
+	}
+	return nil
+}
+
+// AddressLocks is one account's locks as the module stores them: sorted by
+// unlock date, one lock per date.
+type AddressLocks struct {
+	Address string  `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	Locks   []*Lock `protobuf:"bytes,2,rep,name=locks,proto3" json:"locks,omitempty"`
+}
+
+func (m *AddressLocks) Reset()         { *m = AddressLocks{} }
+func (m *AddressLocks) String() string { return proto.CompactTextString(m) }
+func (*AddressLocks) ProtoMessage()    {}
+func (*AddressLocks) Descriptor() ([]byte, []int) {
+	return fileDescriptor_35a86100e05386ca, []int{1}
+}
+func (m *AddressLocks) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *AddressLocks) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_AddressLocks.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *AddressLocks) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_AddressLocks.Merge(m, src)
+}
+func (m *AddressLocks) XXX_Size() int {
+	return m.Size()
+}
+func (m *AddressLocks) XXX_DiscardUnknown() {
+	xxx_messageInfo_AddressLocks.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_AddressLocks proto.InternalMessageInfo
+
+func (m *AddressLocks) GetAddress() string {
+	if m != nil {
+		return m.Address
+	}
+	return ""
+}
+
+func (m *AddressLocks) GetLocks() []*Lock {
+	if m != nil {
+		return m.Locks
+	}
+	return nil
+}
+
+// ExpirationQueueEntry is one entry of the expiration queue: the amount an
+// account has locked until an unlock time.
+type ExpirationQueueEntry struct {
+	UnlockTime time.Time             `protobuf:"bytes,1,opt,name=unlock_time,json=unlockTime,proto3,stdtime" json:"unlock_time"`
+	Address    string                `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
+	Amount     cosmossdk_io_math.Int `protobuf:"bytes,3,opt,name=amount,proto3,customtype=cosmossdk.io/math.Int" json:"amount"`
+}
+
+func (m *ExpirationQueueEntry) Reset()         { *m = ExpirationQueueEntry{} }
+func (m *ExpirationQueueEntry) String() string { return proto.CompactTextString(m) }
+func (*ExpirationQueueEntry) ProtoMessage()    {}
+func (*ExpirationQueueEntry) Descriptor() ([]byte, []int) {
+	return fileDescriptor_35a86100e05386ca, []int{2}
+}
+func (m *ExpirationQueueEntry) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *ExpirationQueueEntry) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_ExpirationQueueEntry.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *ExpirationQueueEntry) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_ExpirationQueueEntry.Merge(m, src)
+}
+func (m *ExpirationQueueEntry) XXX_Size() int {
+	return m.Size()
+}
+func (m *ExpirationQueueEntry) XXX_DiscardUnknown() {
+	xxx_messageInfo_ExpirationQueueEntry.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_ExpirationQueueEntry proto.InternalMessageInfo
+
+func (m *ExpirationQueueEntry) GetUnlockTime() time.Time {
+	if m != nil {
+		return m.UnlockTime
+	}
+	return time.Time{}
+}
+
+func (m *ExpirationQueueEntry) GetAddress() string {
+	if m != nil {
+		return m.Address
+	}
+	return ""
+}
+
 func init() {
 	proto.RegisterType((*GenesisState)(nil), "lockup.v1.GenesisState")
+	proto.RegisterType((*AddressLocks)(nil), "lockup.v1.AddressLocks")
+	proto.RegisterType((*ExpirationQueueEntry)(nil), "lockup.v1.ExpirationQueueEntry")
 }
 
 func init() { proto.RegisterFile("lockup/v1/genesis.proto", fileDescriptor_35a86100e05386ca) }
 
 var fileDescriptor_35a86100e05386ca = []byte{
-	// 148 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xe2, 0x12, 0xcf, 0xc9, 0x4f, 0xce,
-	0x2e, 0x2d, 0xd0, 0x2f, 0x33, 0xd4, 0x4f, 0x4f, 0xcd, 0x4b, 0x2d, 0xce, 0x2c, 0xd6, 0x2b, 0x28,
-	0xca, 0x2f, 0xc9, 0x17, 0xe2, 0x84, 0x48, 0xe8, 0x95, 0x19, 0x2a, 0xf1, 0x71, 0xf1, 0xb8, 0x43,
-	0xe4, 0x82, 0x4b, 0x12, 0x4b, 0x52, 0x9d, 0x7c, 0x4e, 0x3c, 0x92, 0x63, 0xbc, 0xf0, 0x48, 0x8e,
-	0xf1, 0xc1, 0x23, 0x39, 0xc6, 0x09, 0x8f, 0xe5, 0x18, 0x2e, 0x3c, 0x96, 0x63, 0xb8, 0xf1, 0x58,
-	0x8e, 0x21, 0xca, 0x28, 0x3d, 0xb3, 0x24, 0xa3, 0x34, 0x49, 0x2f, 0x39, 0x3f, 0x57, 0x3f, 0xa4,
-	0xa8, 0xb4, 0xb8, 0x24, 0x35, 0x25, 0x38, 0x37, 0xb1, 0xa8, 0xc4, 0x39, 0x23, 0x31, 0x33, 0x4f,
-	0xbf, 0xa4, 0x38, 0x59, 0xbf, 0xcc, 0x44, 0xbf, 0x42, 0x1f, 0x6a, 0x67, 0x49, 0x65, 0x41, 0x6a,
-	0x71, 0x12, 0x1b, 0xd8, 0x3e, 0x63, 0x40, 0x00, 0x00, 0x00, 0xff, 0xff, 0xa7, 0xac, 0xfd, 0xab,
-	0x8a, 0x00, 0x00, 0x00,
+	// 453 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x8c, 0x52, 0xbf, 0x6e, 0x13, 0x31,
+	0x18, 0x8f, 0x5b, 0x51, 0x88, 0x53, 0xa9, 0x70, 0x0a, 0xea, 0x91, 0xe1, 0xae, 0x8a, 0x84, 0x54,
+	0x21, 0xd5, 0xa6, 0x81, 0x81, 0x95, 0xa0, 0x08, 0x2a, 0x75, 0x21, 0x29, 0x0b, 0x4b, 0xe4, 0x24,
+	0xe6, 0x62, 0xb5, 0xb6, 0x8f, 0xf3, 0xe7, 0xa8, 0x7d, 0x8b, 0xbe, 0x01, 0x2b, 0x23, 0x43, 0x1f,
+	0xa2, 0x63, 0xd5, 0x09, 0x81, 0x54, 0x50, 0x32, 0xf0, 0x1a, 0xc8, 0x67, 0x5f, 0x39, 0x24, 0x06,
+	0x96, 0x93, 0xfd, 0xfd, 0xfe, 0xf8, 0xf7, 0xfd, 0x74, 0x78, 0xfb, 0x44, 0x4f, 0x8f, 0x6d, 0x4e,
+	0x17, 0xfb, 0x34, 0xe3, 0x8a, 0x1b, 0x61, 0x48, 0x5e, 0x68, 0xd0, 0x51, 0xd3, 0x03, 0x64, 0xb1,
+	0xdf, 0x69, 0x67, 0x3a, 0xd3, 0xe5, 0x94, 0xba, 0x93, 0x27, 0x74, 0x1e, 0x4d, 0xb5, 0x91, 0xda,
+	0x8c, 0x3d, 0xe0, 0x2f, 0x01, 0x7a, 0xc0, 0xa4, 0x50, 0x9a, 0x96, 0xdf, 0x30, 0x4a, 0x33, 0xad,
+	0xb3, 0x13, 0x4e, 0xcb, 0xdb, 0xc4, 0x7e, 0xa0, 0x20, 0x24, 0x37, 0xc0, 0x64, 0x1e, 0x08, 0xed,
+	0x3f, 0x41, 0xdc, 0xc9, 0x4f, 0xbb, 0x9f, 0x10, 0xde, 0x7c, 0xed, 0x73, 0x8d, 0x80, 0x01, 0x8f,
+	0x5e, 0xe0, 0x3b, 0x0e, 0x36, 0x31, 0xda, 0x59, 0xdf, 0x6d, 0xf5, 0xb6, 0xc9, 0x6d, 0x4c, 0xf2,
+	0x72, 0x36, 0x2b, 0xb8, 0x31, 0x87, 0x0e, 0xee, 0x37, 0x2f, 0x6f, 0xd2, 0xc6, 0xe7, 0x5f, 0x5f,
+	0x9e, 0xa0, 0xa1, 0x17, 0x44, 0xef, 0xf0, 0x7d, 0x7e, 0x9a, 0x8b, 0x82, 0x81, 0xd0, 0x6a, 0xfc,
+	0xd1, 0x72, 0xcb, 0xe3, 0xb5, 0xd2, 0x24, 0xad, 0x99, 0x0c, 0x6e, 0x29, 0x6f, 0x1d, 0x63, 0xa0,
+	0xa0, 0x38, 0xab, 0x9b, 0x6d, 0xf1, 0xbf, 0x09, 0x5d, 0x81, 0x37, 0xeb, 0x0f, 0x47, 0x3d, 0x7c,
+	0x97, 0xf9, 0x7b, 0x8c, 0x76, 0xd0, 0x6e, 0xb3, 0x1f, 0x5f, 0x5f, 0xec, 0xb5, 0x43, 0x3d, 0x81,
+	0x39, 0x82, 0x42, 0xa8, 0x6c, 0x58, 0x11, 0xa3, 0xc7, 0xd5, 0x52, 0x3e, 0xcf, 0x56, 0x2d, 0x8f,
+	0x33, 0x0d, 0x1b, 0x74, 0xbf, 0x23, 0xdc, 0xfe, 0x57, 0xbe, 0x68, 0x80, 0x5b, 0x56, 0x39, 0xce,
+	0xd8, 0xb5, 0x5a, 0xbe, 0xdb, 0xea, 0x75, 0x88, 0xaf, 0x9c, 0x54, 0x95, 0x93, 0xa3, 0xaa, 0xf2,
+	0xfe, 0x3d, 0xb7, 0xd0, 0xf9, 0x8f, 0x14, 0x0d, 0xb1, 0x17, 0x3a, 0xa8, 0x1e, 0x7d, 0xed, 0x7f,
+	0xa3, 0xbf, 0xc1, 0x1b, 0x4c, 0x6a, 0xab, 0x20, 0x5e, 0x2f, 0x25, 0x4f, 0x9d, 0xf3, 0xb7, 0x9b,
+	0xf4, 0xa1, 0x97, 0x99, 0xd9, 0x31, 0x11, 0x9a, 0x4a, 0x06, 0x73, 0x72, 0xa0, 0xe0, 0xfa, 0x62,
+	0x0f, 0x07, 0xbf, 0x03, 0x05, 0xbe, 0xd1, 0xa0, 0xef, 0x1f, 0x5e, 0x2e, 0x13, 0x74, 0xb5, 0x4c,
+	0xd0, 0xcf, 0x65, 0x82, 0xce, 0x57, 0x49, 0xe3, 0x6a, 0x95, 0x34, 0xbe, 0xae, 0x92, 0xc6, 0xfb,
+	0x5e, 0x26, 0x60, 0x6e, 0x27, 0x64, 0xaa, 0x25, 0x3d, 0x2a, 0xac, 0x01, 0x3e, 0x1b, 0x49, 0x56,
+	0xc0, 0xab, 0x39, 0x13, 0x8a, 0x82, 0x99, 0xd2, 0xc5, 0x73, 0x7a, 0x4a, 0xc3, 0x0f, 0x04, 0x67,
+	0x39, 0x37, 0x93, 0x8d, 0x72, 0xeb, 0x67, 0xbf, 0x03, 0x00, 0x00, 0xff, 0xff, 0x15, 0xa3, 0x9d,
+	0xf4, 0xe0, 0x02, 0x00, 0x00,
 }
 
 func (m *GenesisState) Marshal() (dAtA []byte, err error) {
@@ -99,6 +256,126 @@ func (m *GenesisState) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if len(m.ExpirationQueue) > 0 {
+		for iNdEx := len(m.ExpirationQueue) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.ExpirationQueue[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintGenesis(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0x12
+		}
+	}
+	if len(m.Locks) > 0 {
+		for iNdEx := len(m.Locks) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.Locks[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintGenesis(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0xa
+		}
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *AddressLocks) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *AddressLocks) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *AddressLocks) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.Locks) > 0 {
+		for iNdEx := len(m.Locks) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.Locks[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintGenesis(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0x12
+		}
+	}
+	if len(m.Address) > 0 {
+		i -= len(m.Address)
+		copy(dAtA[i:], m.Address)
+		i = encodeVarintGenesis(dAtA, i, uint64(len(m.Address)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *ExpirationQueueEntry) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *ExpirationQueueEntry) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *ExpirationQueueEntry) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	{
+		size := m.Amount.Size()
+		i -= size
+		if _, err := m.Amount.MarshalTo(dAtA[i:]); err != nil {
+			return 0, err
+		}
+		i = encodeVarintGenesis(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x1a
+	if len(m.Address) > 0 {
+		i -= len(m.Address)
+		copy(dAtA[i:], m.Address)
+		i = encodeVarintGenesis(dAtA, i, uint64(len(m.Address)))
+		i--
+		dAtA[i] = 0x12
+	}
+	n1, err1 := github_com_cosmos_gogoproto_types.StdTimeMarshalTo(m.UnlockTime, dAtA[i-github_com_cosmos_gogoproto_types.SizeOfStdTime(m.UnlockTime):])
+	if err1 != nil {
+		return 0, err1
+	}
+	i -= n1
+	i = encodeVarintGenesis(dAtA, i, uint64(n1))
+	i--
+	dAtA[i] = 0xa
 	return len(dAtA) - i, nil
 }
 
@@ -119,6 +396,54 @@ func (m *GenesisState) Size() (n int) {
 	}
 	var l int
 	_ = l
+	if len(m.Locks) > 0 {
+		for _, e := range m.Locks {
+			l = e.Size()
+			n += 1 + l + sovGenesis(uint64(l))
+		}
+	}
+	if len(m.ExpirationQueue) > 0 {
+		for _, e := range m.ExpirationQueue {
+			l = e.Size()
+			n += 1 + l + sovGenesis(uint64(l))
+		}
+	}
+	return n
+}
+
+func (m *AddressLocks) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.Address)
+	if l > 0 {
+		n += 1 + l + sovGenesis(uint64(l))
+	}
+	if len(m.Locks) > 0 {
+		for _, e := range m.Locks {
+			l = e.Size()
+			n += 1 + l + sovGenesis(uint64(l))
+		}
+	}
+	return n
+}
+
+func (m *ExpirationQueueEntry) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = github_com_cosmos_gogoproto_types.SizeOfStdTime(m.UnlockTime)
+	n += 1 + l + sovGenesis(uint64(l))
+	l = len(m.Address)
+	if l > 0 {
+		n += 1 + l + sovGenesis(uint64(l))
+	}
+	l = m.Amount.Size()
+	n += 1 + l + sovGenesis(uint64(l))
 	return n
 }
 
@@ -157,6 +482,339 @@ func (m *GenesisState) Unmarshal(dAtA []byte) error {
 			return fmt.Errorf("proto: GenesisState: illegal tag %d (wire type %d)", fieldNum, wire)
 		}
 		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Locks", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenesis
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Locks = append(m.Locks, AddressLocks{})
+			if err := m.Locks[len(m.Locks)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ExpirationQueue", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenesis
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ExpirationQueue = append(m.ExpirationQueue, ExpirationQueueEntry{})
+			if err := m.ExpirationQueue[len(m.ExpirationQueue)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipGenesis(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *AddressLocks) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowGenesis
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: AddressLocks: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: AddressLocks: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Address", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenesis
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Address = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Locks", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenesis
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Locks = append(m.Locks, &Lock{})
+			if err := m.Locks[len(m.Locks)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipGenesis(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *ExpirationQueueEntry) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowGenesis
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: ExpirationQueueEntry: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: ExpirationQueueEntry: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field UnlockTime", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenesis
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := github_com_cosmos_gogoproto_types.StdTimeUnmarshal(&m.UnlockTime, dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Address", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenesis
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Address = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Amount", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenesis
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenesis
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Amount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := skipGenesis(dAtA[iNdEx:])
