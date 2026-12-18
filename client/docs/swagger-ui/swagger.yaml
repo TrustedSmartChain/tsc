@@ -4420,6 +4420,43 @@ paths:
 
                       disables the charge; chains that want it seed a
                       denominated value.
+                  max_gasless_gas:
+                    type: string
+                    format: uint64
+                    description: >-
+                      max_gasless_gas is deprecated and read-only. The Params
+                      query returns it
+
+                      for nodes on older software, which declare it as the gas
+                      of every
+
+                      zero-fee transaction; its value comes from the chain's
+                      code, zero when
+
+                      the chain sets none. It is never stored, and it is ignored
+                      when sent in
+
+                      an update or a genesis. The limits on a zero-fee
+                      transaction are code
+
+                      (the feeexempt package).
+                  max_gasless_msgs:
+                    type: string
+                    format: uint64
+                    description: >-
+                      max_gasless_msgs is deprecated and read-only. The Params
+                      query returns it
+
+                      for nodes on older software, which send no zero-fee
+                      transaction with
+
+                      more messages than it; its value comes from the chain's
+                      code, zero when
+
+                      the chain sets none. It is never stored, and it is ignored
+                      when sent in
+
+                      an update or a genesis.
                   owner:
                     type: string
                     description: >-
@@ -5266,6 +5303,43 @@ paths:
 
                       disables the charge; chains that want it seed a
                       denominated value.
+                  max_gasless_gas:
+                    type: string
+                    format: uint64
+                    description: >-
+                      max_gasless_gas is deprecated and read-only. The Params
+                      query returns it
+
+                      for nodes on older software, which declare it as the gas
+                      of every
+
+                      zero-fee transaction; its value comes from the chain's
+                      code, zero when
+
+                      the chain sets none. It is never stored, and it is ignored
+                      when sent in
+
+                      an update or a genesis. The limits on a zero-fee
+                      transaction are code
+
+                      (the feeexempt package).
+                  max_gasless_msgs:
+                    type: string
+                    format: uint64
+                    description: >-
+                      max_gasless_msgs is deprecated and read-only. The Params
+                      query returns it
+
+                      for nodes on older software, which send no zero-fee
+                      transaction with
+
+                      more messages than it; its value comes from the chain's
+                      code, zero when
+
+                      the chain sets none. It is never stored, and it is ignored
+                      when sent in
+
+                      an update or a genesis.
                   owner:
                     type: string
                     description: >-
@@ -5351,9 +5425,7 @@ paths:
             type: object
             properties:
               entry:
-                description: >-
-                  entry is the algorithm, with whether the limit rules support
-                  it.
+                description: entry is the algorithm.
                 type: object
                 properties:
                   algorithm:
@@ -5472,43 +5544,6 @@ paths:
                         description: >-
                           distribution_types are the types that have a
                           distribution on its dates.
-                  limits_supported:
-                    type: boolean
-                    description: >-
-                      limits_supported is whether the network's limit rules give
-                      limits for
-
-                      the algorithm. They are read, as a vote reads them, for
-                      each
-
-                      distribution type it lists, on the algorithm's effective
-                      date.
-                  limits_reason:
-                    type: string
-                    description: >-
-                      limits_reason is empty when limits_supported is true, and
-                      otherwise
-
-                      why the first type that failed could not be read:
-
-                      unsupported_algorithm, error or panic (D-150).
-                  limits_detail:
-                    type: string
-                    description: >-
-                      limits_detail is the algorithm number for
-                      unsupported_algorithm, the
-
-                      error's message for error, and empty for panic.
-                  limits_distribution_type:
-                    type: string
-                    description: >-
-                      limits_distribution_type and limits_day are the type and
-                      date whose
-
-                      read failed, when limits_supported is false.
-                  limits_day:
-                    type: string
-                    description: limits_day is a YYYY-MM-DD date.
             description: >-
               QueryActiveAlgorithmResponse is the response type for
 
@@ -5553,7 +5588,7 @@ paths:
     get:
       summary: |-
         Algorithms queries every algorithm in the running code, in number
-        order, and whether its limit rules support each.
+        order.
       operationId: Algorithms
       responses:
         '200':
@@ -5682,48 +5717,9 @@ paths:
                           description: >-
                             distribution_types are the types that have a
                             distribution on its dates.
-                    limits_supported:
-                      type: boolean
-                      description: >-
-                        limits_supported is whether the network's limit rules
-                        give limits for
-
-                        the algorithm. They are read, as a vote reads them, for
-                        each
-
-                        distribution type it lists, on the algorithm's effective
-                        date.
-                    limits_reason:
-                      type: string
-                      description: >-
-                        limits_reason is empty when limits_supported is true,
-                        and otherwise
-
-                        why the first type that failed could not be read:
-
-                        unsupported_algorithm, error or panic (D-150).
-                    limits_detail:
-                      type: string
-                      description: >-
-                        limits_detail is the algorithm number for
-                        unsupported_algorithm, the
-
-                        error's message for error, and empty for panic.
-                    limits_distribution_type:
-                      type: string
-                      description: >-
-                        limits_distribution_type and limits_day are the type and
-                        date whose
-
-                        read failed, when limits_supported is false.
-                    limits_day:
-                      type: string
-                      description: limits_day is a YYYY-MM-DD date.
                   description: >-
-                    AlgorithmEntry is one algorithm from the running code, with
-                    whether the
-
-                    network's limit rules support it (D-150, D-192).
+                    AlgorithmEntry is one algorithm from the running code
+                    (D-192).
                 description: >-
                   entries are the algorithms in the running code, in number
                   order. The
@@ -5757,9 +5753,8 @@ paths:
   /nodelabs/distro/algorithms/{number}:
     get:
       summary: |-
-        Algorithm queries one algorithm in the running code (D-192), and
-        whether its limit rules support it (D-150). It fails with
-        ErrAlgorithmNotFound for a number the code does not define.
+        Algorithm queries one algorithm in the running code (D-192). It fails
+        with ErrAlgorithmNotFound for a number the code does not define.
       operationId: Algorithm
       responses:
         '200':
@@ -5886,48 +5881,7 @@ paths:
                         description: >-
                           distribution_types are the types that have a
                           distribution on its dates.
-                  limits_supported:
-                    type: boolean
-                    description: >-
-                      limits_supported is whether the network's limit rules give
-                      limits for
-
-                      the algorithm. They are read, as a vote reads them, for
-                      each
-
-                      distribution type it lists, on the algorithm's effective
-                      date.
-                  limits_reason:
-                    type: string
-                    description: >-
-                      limits_reason is empty when limits_supported is true, and
-                      otherwise
-
-                      why the first type that failed could not be read:
-
-                      unsupported_algorithm, error or panic (D-150).
-                  limits_detail:
-                    type: string
-                    description: >-
-                      limits_detail is the algorithm number for
-                      unsupported_algorithm, the
-
-                      error's message for error, and empty for panic.
-                  limits_distribution_type:
-                    type: string
-                    description: >-
-                      limits_distribution_type and limits_day are the type and
-                      date whose
-
-                      read failed, when limits_supported is false.
-                  limits_day:
-                    type: string
-                    description: limits_day is a YYYY-MM-DD date.
-                description: >-
-                  AlgorithmEntry is one algorithm from the running code, with
-                  whether the
-
-                  network's limit rules support it (D-150, D-192).
+                description: AlgorithmEntry is one algorithm from the running code (D-192).
             description: QueryAlgorithmResponse is the response type for Query/Algorithm.
         default:
           description: An unexpected error response.
@@ -9763,10 +9717,10 @@ paths:
   /nodelabs/distro/limits/{distribution_type}/{day}:
     get:
       summary: |-
-        Limits queries the limits the network's code gives a type's date now:
-        the maximum and each reward-type group (D-148). Nothing about them is
-        stored. It fails with ErrUnsupportedAlgorithm or ErrLimitUnavailable
-        when they cannot be read (D-150).
+        Limits queries the distribution type's allocation the network's code
+        gives a date now (D-148, D-197). Nothing about it is stored. Limits the
+        network applies in its summary check are not included. It fails with
+        ErrLimitUnavailable when the limit rules fail (D-150).
       operationId: Limits
       responses:
         '200':
@@ -9774,62 +9728,21 @@ paths:
           schema:
             type: object
             properties:
-              allocation:
+              distribution_type_allocation:
                 type: string
                 description: >-
-                  allocation is the maximum, in base units, already truncated to
-                  the
+                  distribution_type_allocation is the most the distribution type
+                  can pay
 
-                  algorithm's precision.
-              reward_type_limits:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    id:
-                      type: string
-                      description: id is the limit's id in the network's rules.
-                    share:
-                      type: string
-                      description: share is the fraction of the allocation, in (0, 1].
-                    reward_types:
-                      type: array
-                      items:
-                        type: string
-                      description: >-
-                        reward_types are the reward types whose summary totals
-                        it caps together.
-                    amount:
-                      type: string
-                      description: amount is the limit, in base units.
-                  description: >-
-                    RewardTypeLimitAmount is one of the network's reward-type
-                    limits for a
-
-                    date, as the module reads it (D-148): its share of the
-                    allocation and the
-
-                    amount, floor(allocation x share) to a whole base unit, with
-                    no
-
-                    truncation to a precision (D-170). It is never stored.
-                description: reward_type_limits are the reward-type groups within it.
-              algorithm:
-                type: integer
-                format: int64
-                description: >-
-                  algorithm is the number of the algorithm the running code
-                  gives the
-
-                  date, which the limits were read for (D-149).
+                  for the date, in base units
+                  (DistributionTypeAllocationForDay).
             description: >-
               QueryLimitsResponse is the response type for Query/Limits: the
-              limits the
 
-              network's code gives the date now. The date need not have a
-              distribution
+              distribution type's allocation the network's code gives the date
+              now. The
 
-              yet.
+              date need not have a distribution yet.
         default:
           description: An unexpected error response.
           schema:
@@ -11143,10 +11056,11 @@ paths:
     get:
       summary: |-
         Totals queries the module's running totals, minted_total and
-        finalized_total (D-166), the schedule's emission from the earliest
-        type's start date through yesterday, and, when supply.check is on, the
-        reward coin's supply and its limit through yesterday (D-164): the
-        figures each claim is checked against.
+        finalized_total (D-166), the network's schedule through yesterday and
+        the part of it from the earliest type's start date, and, when
+        supply.check is on, the reward coin's supply and its limit through
+        yesterday (D-164): the figures each claim is checked against. It fails
+        with ErrLimitUnavailable when the schedule cannot be read (D-150).
       operationId: Totals
       responses:
         '200':
@@ -11167,21 +11081,20 @@ paths:
                 description: through_day is yesterday, YYYY-MM-DD.
               start_day:
                 type: string
-                description: >-
-                  start_day is the earliest type's start date, YYYY-MM-DD; empty
-                  when the
-
-                  network defines no type.
-              scheduled_emission:
+                description: start_day is the earliest type's start date, YYYY-MM-DD.
+              allocation_from_start_day:
                 type: string
                 description: >-
-                  scheduled_emission is the schedule's emission from start_day
-                  through
+                  allocation_from_start_day is the part of
+                  allocation_through_day from
 
-                  through_day, which minted_total may not pass. Unset when the
-                  schedule
+                  start_day: the schedule's total through through_day less its
+                  total
 
-                  cannot be read (schedule_error).
+                  through the day before start_day, which minted_total may not
+                  pass
+
+                  (D-166). 0 when through_day is before start_day.
               supply_check:
                 type: boolean
                 description: supply_check is the coded supply.check.
@@ -11193,22 +11106,13 @@ paths:
               supply_limit:
                 type: string
                 description: >-
-                  supply_limit is supply.base plus the schedule's total through
+                  supply_limit is supply.base plus allocation_through_day, which
+                  the
 
-                  through_day, which the supply may not pass, when supply_check
-                  is on and
+                  supply may not pass, when supply_check is on. Unset when that
+                  sum does
 
-                  the schedule can be read. Unset when that sum does not fit in
-                  256 bits:
-
-                  no supply can then pass it.
-              schedule_error:
-                type: string
-                description: >-
-                  schedule_error is why the schedule cannot be read, empty when
-                  it can.
-
-                  A claim in this state fails with ErrLimitUnavailable (D-150).
+                  not fit in 256 bits: no supply can then pass it.
               max_supply:
                 type: string
                 description: >-
@@ -11217,6 +11121,13 @@ paths:
 
                   supply may not pass (D-189). Unset when it is 0, meaning no
                   maximum.
+              allocation_through_day:
+                type: string
+                description: >-
+                  allocation_through_day is the network's schedule from its
+                  first day
+
+                  through through_day (AllocationThroughDay, D-164, D-166).
             description: >-
               QueryTotalsResponse is the response type for Query/Totals.
               "Yesterday" is
@@ -17276,6 +17187,39 @@ definitions:
           a bank transfer to the fee collector, on top of regular gas. Empty
 
           disables the charge; chains that want it seed a denominated value.
+      max_gasless_gas:
+        type: string
+        format: uint64
+        description: >-
+          max_gasless_gas is deprecated and read-only. The Params query returns
+          it
+
+          for nodes on older software, which declare it as the gas of every
+
+          zero-fee transaction; its value comes from the chain's code, zero when
+
+          the chain sets none. It is never stored, and it is ignored when sent
+          in
+
+          an update or a genesis. The limits on a zero-fee transaction are code
+
+          (the feeexempt package).
+      max_gasless_msgs:
+        type: string
+        format: uint64
+        description: >-
+          max_gasless_msgs is deprecated and read-only. The Params query returns
+          it
+
+          for nodes on older software, which send no zero-fee transaction with
+
+          more messages than it; its value comes from the chain's code, zero
+          when
+
+          the chain sets none. It is never stored, and it is ignored when sent
+          in
+
+          an update or a genesis.
       owner:
         type: string
         description: >-
@@ -17995,6 +17939,42 @@ definitions:
               a bank transfer to the fee collector, on top of regular gas. Empty
 
               disables the charge; chains that want it seed a denominated value.
+          max_gasless_gas:
+            type: string
+            format: uint64
+            description: >-
+              max_gasless_gas is deprecated and read-only. The Params query
+              returns it
+
+              for nodes on older software, which declare it as the gas of every
+
+              zero-fee transaction; its value comes from the chain's code, zero
+              when
+
+              the chain sets none. It is never stored, and it is ignored when
+              sent in
+
+              an update or a genesis. The limits on a zero-fee transaction are
+              code
+
+              (the feeexempt package).
+          max_gasless_msgs:
+            type: string
+            format: uint64
+            description: >-
+              max_gasless_msgs is deprecated and read-only. The Params query
+              returns it
+
+              for nodes on older software, which send no zero-fee transaction
+              with
+
+              more messages than it; its value comes from the chain's code, zero
+              when
+
+              the chain sets none. It is never stored, and it is ignored when
+              sent in
+
+              an update or a genesis.
           owner:
             type: string
             description: >-
@@ -18342,6 +18322,42 @@ definitions:
               a bank transfer to the fee collector, on top of regular gas. Empty
 
               disables the charge; chains that want it seed a denominated value.
+          max_gasless_gas:
+            type: string
+            format: uint64
+            description: >-
+              max_gasless_gas is deprecated and read-only. The Params query
+              returns it
+
+              for nodes on older software, which declare it as the gas of every
+
+              zero-fee transaction; its value comes from the chain's code, zero
+              when
+
+              the chain sets none. It is never stored, and it is ignored when
+              sent in
+
+              an update or a genesis. The limits on a zero-fee transaction are
+              code
+
+              (the feeexempt package).
+          max_gasless_msgs:
+            type: string
+            format: uint64
+            description: >-
+              max_gasless_msgs is deprecated and read-only. The Params query
+              returns it
+
+              for nodes on older software, which send no zero-fee transaction
+              with
+
+              more messages than it; its value comes from the chain's code, zero
+              when
+
+              the chain sets none. It is never stored, and it is ignored when
+              sent in
+
+              an update or a genesis.
           owner:
             type: string
             description: >-
@@ -18678,34 +18694,7 @@ definitions:
             description: >-
               distribution_types are the types that have a distribution on its
               dates.
-      limits_supported:
-        type: boolean
-        description: |-
-          limits_supported is whether the network's limit rules give limits for
-          the algorithm. They are read, as a vote reads them, for each
-          distribution type it lists, on the algorithm's effective date.
-      limits_reason:
-        type: string
-        description: |-
-          limits_reason is empty when limits_supported is true, and otherwise
-          why the first type that failed could not be read:
-          unsupported_algorithm, error or panic (D-150).
-      limits_detail:
-        type: string
-        description: |-
-          limits_detail is the algorithm number for unsupported_algorithm, the
-          error's message for error, and empty for panic.
-      limits_distribution_type:
-        type: string
-        description: |-
-          limits_distribution_type and limits_day are the type and date whose
-          read failed, when limits_supported is false.
-      limits_day:
-        type: string
-        description: limits_day is a YYYY-MM-DD date.
-    description: |-
-      AlgorithmEntry is one algorithm from the running code, with whether the
-      network's limit rules support it (D-150, D-192).
+    description: AlgorithmEntry is one algorithm from the running code (D-192).
   distro.v2.AlgorithmInUse:
     type: object
     properties:
@@ -21350,7 +21339,7 @@ definitions:
     type: object
     properties:
       entry:
-        description: entry is the algorithm, with whether the limit rules support it.
+        description: entry is the algorithm.
         type: object
         properties:
           algorithm:
@@ -21464,41 +21453,6 @@ definitions:
                 description: >-
                   distribution_types are the types that have a distribution on
                   its dates.
-          limits_supported:
-            type: boolean
-            description: >-
-              limits_supported is whether the network's limit rules give limits
-              for
-
-              the algorithm. They are read, as a vote reads them, for each
-
-              distribution type it lists, on the algorithm's effective date.
-          limits_reason:
-            type: string
-            description: >-
-              limits_reason is empty when limits_supported is true, and
-              otherwise
-
-              why the first type that failed could not be read:
-
-              unsupported_algorithm, error or panic (D-150).
-          limits_detail:
-            type: string
-            description: >-
-              limits_detail is the algorithm number for unsupported_algorithm,
-              the
-
-              error's message for error, and empty for panic.
-          limits_distribution_type:
-            type: string
-            description: >-
-              limits_distribution_type and limits_day are the type and date
-              whose
-
-              read failed, when limits_supported is false.
-          limits_day:
-            type: string
-            description: limits_day is a YYYY-MM-DD date.
     description: |-
       QueryActiveAlgorithmResponse is the response type for
       Query/ActiveAlgorithm: the algorithm the running code gives the date. Its
@@ -21637,46 +21591,7 @@ definitions:
                 description: >-
                   distribution_types are the types that have a distribution on
                   its dates.
-          limits_supported:
-            type: boolean
-            description: >-
-              limits_supported is whether the network's limit rules give limits
-              for
-
-              the algorithm. They are read, as a vote reads them, for each
-
-              distribution type it lists, on the algorithm's effective date.
-          limits_reason:
-            type: string
-            description: >-
-              limits_reason is empty when limits_supported is true, and
-              otherwise
-
-              why the first type that failed could not be read:
-
-              unsupported_algorithm, error or panic (D-150).
-          limits_detail:
-            type: string
-            description: >-
-              limits_detail is the algorithm number for unsupported_algorithm,
-              the
-
-              error's message for error, and empty for panic.
-          limits_distribution_type:
-            type: string
-            description: >-
-              limits_distribution_type and limits_day are the type and date
-              whose
-
-              read failed, when limits_supported is false.
-          limits_day:
-            type: string
-            description: limits_day is a YYYY-MM-DD date.
-        description: >-
-          AlgorithmEntry is one algorithm from the running code, with whether
-          the
-
-          network's limit rules support it (D-150, D-192).
+        description: AlgorithmEntry is one algorithm from the running code (D-192).
     description: QueryAlgorithmResponse is the response type for Query/Algorithm.
   distro.v2.QueryAlgorithmsInUseResponse:
     type: object
@@ -21839,46 +21754,7 @@ definitions:
                   description: >-
                     distribution_types are the types that have a distribution on
                     its dates.
-            limits_supported:
-              type: boolean
-              description: >-
-                limits_supported is whether the network's limit rules give
-                limits for
-
-                the algorithm. They are read, as a vote reads them, for each
-
-                distribution type it lists, on the algorithm's effective date.
-            limits_reason:
-              type: string
-              description: >-
-                limits_reason is empty when limits_supported is true, and
-                otherwise
-
-                why the first type that failed could not be read:
-
-                unsupported_algorithm, error or panic (D-150).
-            limits_detail:
-              type: string
-              description: >-
-                limits_detail is the algorithm number for unsupported_algorithm,
-                the
-
-                error's message for error, and empty for panic.
-            limits_distribution_type:
-              type: string
-              description: >-
-                limits_distribution_type and limits_day are the type and date
-                whose
-
-                read failed, when limits_supported is false.
-            limits_day:
-              type: string
-              description: limits_day is a YYYY-MM-DD date.
-          description: >-
-            AlgorithmEntry is one algorithm from the running code, with whether
-            the
-
-            network's limit rules support it (D-150, D-192).
+          description: AlgorithmEntry is one algorithm from the running code (D-192).
         description: |-
           entries are the algorithms in the running code, in number order. The
           list is fixed in code and bounded, so it is not paginated.
@@ -24541,53 +24417,15 @@ definitions:
   distro.v2.QueryLimitsResponse:
     type: object
     properties:
-      allocation:
+      distribution_type_allocation:
         type: string
         description: |-
-          allocation is the maximum, in base units, already truncated to the
-          algorithm's precision.
-      reward_type_limits:
-        type: array
-        items:
-          type: object
-          properties:
-            id:
-              type: string
-              description: id is the limit's id in the network's rules.
-            share:
-              type: string
-              description: share is the fraction of the allocation, in (0, 1].
-            reward_types:
-              type: array
-              items:
-                type: string
-              description: >-
-                reward_types are the reward types whose summary totals it caps
-                together.
-            amount:
-              type: string
-              description: amount is the limit, in base units.
-          description: >-
-            RewardTypeLimitAmount is one of the network's reward-type limits for
-            a
-
-            date, as the module reads it (D-148): its share of the allocation
-            and the
-
-            amount, floor(allocation x share) to a whole base unit, with no
-
-            truncation to a precision (D-170). It is never stored.
-        description: reward_type_limits are the reward-type groups within it.
-      algorithm:
-        type: integer
-        format: int64
-        description: |-
-          algorithm is the number of the algorithm the running code gives the
-          date, which the limits were read for (D-149).
+          distribution_type_allocation is the most the distribution type can pay
+          for the date, in base units (DistributionTypeAllocationForDay).
     description: |-
-      QueryLimitsResponse is the response type for Query/Limits: the limits the
-      network's code gives the date now. The date need not have a distribution
-      yet.
+      QueryLimitsResponse is the response type for Query/Limits: the
+      distribution type's allocation the network's code gives the date now. The
+      date need not have a distribution yet.
   distro.v2.QueryParamsResponse:
     type: object
     properties:
@@ -25264,17 +25102,14 @@ definitions:
         description: through_day is yesterday, YYYY-MM-DD.
       start_day:
         type: string
-        description: >-
-          start_day is the earliest type's start date, YYYY-MM-DD; empty when
-          the
-
-          network defines no type.
-      scheduled_emission:
+        description: start_day is the earliest type's start date, YYYY-MM-DD.
+      allocation_from_start_day:
         type: string
         description: |-
-          scheduled_emission is the schedule's emission from start_day through
-          through_day, which minted_total may not pass. Unset when the schedule
-          cannot be read (schedule_error).
+          allocation_from_start_day is the part of allocation_through_day from
+          start_day: the schedule's total through through_day less its total
+          through the day before start_day, which minted_total may not pass
+          (D-166). 0 when through_day is before start_day.
       supply_check:
         type: boolean
         description: supply_check is the coded supply.check.
@@ -25283,26 +25118,20 @@ definitions:
         description: supply is the reward coin's total supply, when supply_check is on.
       supply_limit:
         type: string
-        description: >-
-          supply_limit is supply.base plus the schedule's total through
-
-          through_day, which the supply may not pass, when supply_check is on
-          and
-
-          the schedule can be read. Unset when that sum does not fit in 256
-          bits:
-
-          no supply can then pass it.
-      schedule_error:
-        type: string
         description: |-
-          schedule_error is why the schedule cannot be read, empty when it can.
-          A claim in this state fails with ErrLimitUnavailable (D-150).
+          supply_limit is supply.base plus allocation_through_day, which the
+          supply may not pass, when supply_check is on. Unset when that sum does
+          not fit in 256 bits: no supply can then pass it.
       max_supply:
         type: string
         description: |-
           max_supply is the coded supply.max_supply, which the reward coin's
           supply may not pass (D-189). Unset when it is 0, meaning no maximum.
+      allocation_through_day:
+        type: string
+        description: |-
+          allocation_through_day is the network's schedule from its first day
+          through through_day (AllocationThroughDay, D-164, D-166).
     description: |-
       QueryTotalsResponse is the response type for Query/Totals. "Yesterday" is
       the day before the queried block's UTC date, the last day a claim in that
@@ -26177,30 +26006,6 @@ definitions:
         type: string
         description: amount is in base units.
     description: RewardTypeAmount is a summary's total for one reward type.
-  distro.v2.RewardTypeLimitAmount:
-    type: object
-    properties:
-      id:
-        type: string
-        description: id is the limit's id in the network's rules.
-      share:
-        type: string
-        description: share is the fraction of the allocation, in (0, 1].
-      reward_types:
-        type: array
-        items:
-          type: string
-        description: >-
-          reward_types are the reward types whose summary totals it caps
-          together.
-      amount:
-        type: string
-        description: amount is the limit, in base units.
-    description: |-
-      RewardTypeLimitAmount is one of the network's reward-type limits for a
-      date, as the module reads it (D-148): its share of the allocation and the
-      amount, floor(allocation x share) to a whole base unit, with no
-      truncation to a precision (D-170). It is never stored.
   distro.v2.RootTally:
     type: object
     properties:
