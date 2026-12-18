@@ -44,6 +44,34 @@ func stakingVote(t *testing.T, agent string, snapshotHeight int64, label string,
 	return votetest.Seal(m, gaslessTestChainID, 3)
 }
 
+// A summary that lists one reward type twice is refused with an error, not
+// with reasons: its totals cannot be given to emission.CheckSummary as one
+// value each. The first validators' total is over its limit and the second
+// is not, so a check that kept either one alone would answer differently.
+func TestDistroSummaryCheckRefusesRewardTypeListedTwice(t *testing.T) {
+	day := dayOf(t, v4_3FirstDate)
+	validators := mustDistroAmount(summaryValidatorsLimit)
+	summary := func(totals ...distrotypes.RewardTypeAmount) distrotypes.DistributionSummary {
+		return distrotypes.DistributionSummary{RewardDenom: DistroRewardDenom, RewardTypeTotals: totals}
+	}
+	over := distrotypes.RewardTypeAmount{RewardType: DistroRewardStakingValidator, Amount: validators.Add(math.OneInt())}
+	under := distrotypes.RewardTypeAmount{RewardType: DistroRewardStakingValidator, Amount: math.OneInt()}
+
+	for _, totals := range [][]distrotypes.RewardTypeAmount{{over, under}, {under, over}} {
+		reasons, err := DistroSummaryCheck.CheckSummary(DistroTypeStaking, day, summary(totals...))
+		require.ErrorContains(t, err, "is listed twice")
+		require.Nil(t, reasons)
+	}
+
+	// Each alone is checked as usual.
+	reasons, err := DistroSummaryCheck.CheckSummary(DistroTypeStaking, day, summary(over))
+	require.NoError(t, err)
+	require.Equal(t, []string{"tsc.staking.validator_over_limit"}, reasons)
+	reasons, err = DistroSummaryCheck.CheckSummary(DistroTypeStaking, day, summary(under))
+	require.NoError(t, err)
+	require.Empty(t, reasons)
+}
+
 // TSC's summary check at a vote, on TSC's app: a zero-fee vote, delivered in
 // a real block, on a staking summary over one of the three limits within
 // Staking fails with the module's ErrSummaryCheckFailed naming TSC's reason,
