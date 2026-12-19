@@ -12,6 +12,8 @@ import (
 
 	// "cosmossdk.io/client/v2/autocli"
 
+	"cosmossdk.io/core/appmodule"
+
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
@@ -32,6 +34,7 @@ var (
 	_ module.AppModuleBasic   = AppModuleBasic{}
 	_ module.AppModuleGenesis = AppModule{}
 	_ module.AppModule        = AppModule{}
+	_ appmodule.HasEndBlocker = AppModule{}
 
 	// _ autocli.HasAutoCLIConfig = AppModule{}
 )
@@ -132,6 +135,12 @@ func (a AppModule) QuerierRoute() string {
 func (a AppModule) RegisterServices(cfg module.Configurator) {
 	types.RegisterMsgServer(cfg.MsgServer(), keeper.NewMsgServerImpl(a.keeper))
 	types.RegisterQueryServer(cfg.QueryServer(), keeper.NewQuerier(a.keeper))
+}
+
+// EndBlock prunes expired locks, at most keeper.MaxPrunedPerBlock expiration
+// queue entries per block (see Keeper.PruneExpiredLocks).
+func (a AppModule) EndBlock(ctx context.Context) error {
+	return a.keeper.EndBlocker(ctx)
 }
 
 // ConsensusVersion is a sequence number for state-breaking change of the

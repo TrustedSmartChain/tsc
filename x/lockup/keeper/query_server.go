@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"strings"
@@ -38,6 +39,12 @@ func (k Keeper) ActiveLocks(goCtx context.Context, req *types.QueryActiveLocksRe
 
 	var startKey []byte
 	if req.Pagination != nil && len(req.Pagination.Key) != 0 {
+		// The key is where the previous page stopped: an expiration queue
+		// key. A key outside the queue's prefix would start the iterator in
+		// another store's records and read them as queue entries.
+		if !bytes.HasPrefix(req.Pagination.Key, types.LocksByDateKey) {
+			return nil, status.Error(codes.InvalidArgument, "pagination key is not an expiration queue key")
+		}
 		startKey = req.Pagination.Key
 	} else {
 		startKey = types.LocksByDateKey
@@ -188,12 +195,7 @@ func (k Keeper) AccountLocks(goCtx context.Context, req *types.QueryAccountLocks
 		}
 	}
 
-	startIdx := offset
-	endIdx := offset + limit
-	if endIdx > uint64(len(addressList)) {
-		endIdx = uint64(len(addressList))
-	}
-
+	startIdx, endIdx := pageBounds(uint64(len(addressList)), offset, limit)
 	paginatedAddresses := addressList[startIdx:endIdx]
 	accountLocks := make([]types.AccountLocksResource, 0, len(paginatedAddresses))
 
@@ -291,12 +293,7 @@ func (k Keeper) Locks(goCtx context.Context, req *types.QueryLocksRequest) (*typ
 		}
 	}
 
-	startIdx := offset
-	endIdx := offset + limit
-	if endIdx > uint64(len(activeLockResources)) {
-		endIdx = uint64(len(activeLockResources))
-	}
-
+	startIdx, endIdx := pageBounds(uint64(len(activeLockResources)), offset, limit)
 	paginatedLocks := activeLockResources[startIdx:endIdx]
 
 	var nextKey []byte
@@ -311,6 +308,19 @@ func (k Keeper) Locks(goCtx context.Context, req *types.QueryLocksRequest) (*typ
 			Total:   uint64(len(activeLockResources)),
 		},
 	}, nil
+}
+
+// pageBounds returns the bounds [start, end) of the page of a list of n items
+// that starts at offset and holds at most limit items. An offset at or past
+// the end gives an empty page, and offset + limit never overflows.
+func pageBounds(n, offset, limit uint64) (start, end uint64) {
+	if offset >= n {
+		return n, n
+	}
+	if limit > n-offset {
+		return offset, n
+	}
+	return offset, offset + limit
 }
 
 func prefixEndBytes(prefix []byte) []byte {

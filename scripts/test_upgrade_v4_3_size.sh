@@ -588,12 +588,34 @@ if [ "$EXPORT" = "true" ]; then
   fi
   for i in $(rng 0 $(( RUNNING - 1 ))); do stop $(( i + 5 )); done
   "$NEW_BIN" export --home "$(home_of 5)" --output-document "$RUN_DIR/export2.json" > "$RUN_DIR/export2.log" 2>&1 || die "the second export: $(tail -5 "$RUN_DIR/export2.log")"
-  for m in license network distro nanorewards lockup bank staking; do
+  for m in license network distro nanorewards bank staking; do
     a=$(jq -cS ".app_state.$m" "$EXPORT_FILE" | shasum -a 256 | cut -c1-16)
     b=$(jq -cS ".app_state.$m" "$RUN_DIR/export2.json" | shasum -a 256 | cut -c1-16)
     [ "$a" = "$b" ] || die "the $m state differs between the export and the exported network's export ($a, $b)"
   done
-  ok "the exported network's own export carries the same license, network, distro, nanorewards, lockup, bank and staking state"
+  # x/lockup prunes expired locks at the end of every block, so the exported
+  # network's own export holds the first export's lockup state less what it
+  # pruned: the re-export must be a subset, record for record, and everything
+  # missing must have expired by today (UTC), the latest day a block of the
+  # exported network can have pruned on.
+  python3 - "$EXPORT_FILE" "$RUN_DIR/export2.json" "$(date -u +%F)" <<'PY' || die "the lockup state of the exported network's export is not the export's less expired locks"
+import json, sys
+a = json.load(open(sys.argv[1]))["app_state"]["lockup"]
+b = json.load(open(sys.argv[2]))["app_state"]["lockup"]
+today = sys.argv[3]
+def queue(s):
+    return {(e["unlock_time"], e["address"]): e["amount"] for e in s.get("expiration_queue", [])}
+def locks(s):
+    return {(al["address"], l["unlock_date"]): l["amount"] for al in s.get("locks", []) for l in al["locks"]}
+qa, qb, la, lb = queue(a), queue(b), locks(a), locks(b)
+bad = [k for k in qb if qa.get(k) != qb[k]] + [k for k in lb if la.get(k) != lb[k]]
+bad += [k for k in qa if k not in qb and k[0][:10] > today]
+bad += [k for k in la if k not in lb and k[1] > today]
+pruned = (len(qa) - len(qb), len(la) - len(lb))
+print("  lockup re-export: %d queue entries and %d locks pruned since the export, all expired" % pruned)
+sys.exit(1 if bad else 0)
+PY
+  ok "the exported network's own export carries the same license, network, distro, nanorewards, bank and staking state, and the lockup state less expired locks"
   measure "export round trip: validate, import on $RUNNING node(s), same app hashes, same license/network/distro/lockup/bank state on re-export"
 fi
 

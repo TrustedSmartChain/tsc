@@ -133,3 +133,38 @@ func TestInitGenesisValidates(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorContains(t, module.AppModuleBasic{}.ValidateGenesis(cdc, nil, bz), "negative amount")
 }
+
+// A note of a delegation's shares (the staking hooks write one and delete it
+// within one staking change) is never exported, and InitGenesis writes none:
+// the genesis reads and writes only the two lock prefixes.
+func TestGenesisCarriesNoNote(t *testing.T) {
+	f := setupLockupTest(t)
+	f.seedLocks(t)
+	want, err := f.k.ExportGenesis(f.ctx)
+	require.NoError(t, err)
+
+	vals, _ := f.addDelegations(t, f.addrs[0], 1, 2)
+	h := f.k.Hooks()
+	require.NoError(t, h.BeforeDelegationSharesModified(f.inTx(), f.addrs[0], vals[0]))
+	notes := func(f *testFixture) int {
+		n := 0
+		for _, r := range f.storeRecords(t) {
+			if r[0][0] == types.SharesBeforeKey[0] {
+				n++
+			}
+		}
+		return n
+	}
+	require.Equal(t, 1, notes(f), "the Before hook wrote a note")
+
+	got, err := f.k.ExportGenesis(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	g := setupLockupTest(t)
+	require.NoError(t, g.k.InitGenesis(g.ctx, got))
+	require.Zero(t, notes(g))
+
+	require.NoError(t, h.AfterDelegationModified(f.inTx(), f.addrs[0], vals[0]))
+	require.Zero(t, notes(f), "the After hook deleted it")
+}

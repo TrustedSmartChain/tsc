@@ -26,6 +26,7 @@ import (
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 
 	"cosmossdk.io/math"
+	storetypes "cosmossdk.io/store/types"
 
 	clienttx "github.com/cosmos/cosmos-sdk/client/tx"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
@@ -65,6 +66,10 @@ type lockupEnv struct {
 	// slashes); valB is the genesis validator.
 	valA, valB   sdk.ValAddress
 	valAConsAddr sdk.ConsAddress
+	// opPriv is A's operator key.
+	opPriv cryptotypes.PrivKey
+	// proposer is the blocks' proposer (A unless a test changes it).
+	proposer sdk.ConsAddress
 
 	delPriv cryptotypes.PrivKey
 	del     sdk.AccAddress
@@ -115,6 +120,8 @@ func setupLockupEnv(t *testing.T) *lockupEnv {
 	env.valA = sdk.ValAddress(op)
 	consPub := ed25519.GenPrivKey().PubKey()
 	env.valAConsAddr = sdk.ConsAddress(consPub.Address())
+	env.opPriv = opPriv
+	env.proposer = env.valAConsAddr
 	createA, err := stakingtypes.NewMsgCreateValidator(
 		env.valA.String(), consPub,
 		sdk.NewCoin(env.bondDenom(), tsc(500)),
@@ -203,7 +210,7 @@ func (env *lockupEnv) finalize(misbehavior []abci.Misbehavior, txs ...[]byte) (*
 	res, err := env.app.FinalizeBlock(&abci.RequestFinalizeBlock{
 		Height: h, Time: tm, Txs: txs, Misbehavior: misbehavior,
 		// The EVM reads the block's proposer as its coinbase.
-		ProposerAddress: env.valAConsAddr,
+		ProposerAddress: env.proposer,
 	})
 	if err != nil {
 		return res, err
@@ -211,7 +218,21 @@ func (env *lockupEnv) finalize(misbehavior []abci.Misbehavior, txs ...[]byte) (*
 	_, err = env.app.Commit()
 	require.NoError(env.t, err)
 	env.ctx = env.app.NewUncachedContext(false, cmtproto.Header{Height: h + 1, ChainID: lockupTestChainID, Time: tm.Add(time.Minute)})
+	env.requireNoNotes()
 	return res, nil
+}
+
+// requireNoNotes checks that the committed lockup store holds no note of a
+// delegation's shares: the staking hooks write one and delete it within one
+// staking change.
+func (env *lockupEnv) requireNoNotes() {
+	env.t.Helper()
+	store := env.ctx.KVStore(env.app.GetKey(lockuptypes.StoreKey))
+	iter := storetypes.KVStorePrefixIterator(store, lockuptypes.SharesBeforeKey)
+	defer iter.Close()
+	if iter.Valid() {
+		require.Failf(env.t, "a note was committed", "a note of a delegation's shares is in committed state: %X", iter.Key())
+	}
 }
 
 // deliver runs txs in a block that must not fail, and returns each tx's result.
@@ -619,4 +640,50 @@ func TestLockupRedelegationThroughPrecompileRefused(t *testing.T) {
 	require.Empty(t, evmFailure(res))
 	require.Equal(t, tsc(60), env.delegation(env.valA))
 	require.Equal(t, tsc(40), env.delegation(env.valB))
+}
+
+// TestLockupGas logs the gas a delegation, an undelegation and a
+// redelegation use, by a Cosmos tx (the tx's gas) and through the staking
+// precompile (the EVM call's gas), for an account with active locks and for
+// one with none, for comparing the cost of the lockup hooks across changes.
+// Every tx must succeed.
+func TestLockupGas(t *testing.T) {
+	for _, locked := range []bool{true, false} {
+		lock := math.ZeroInt()
+		if locked {
+			lock = tsc(100)
+		}
+		env := setupLockupEnv(t)
+		env.delegateAndLock(lock, map[string]math.Int{env.valA.String(): tsc(150)})
+		env.deliver()
+		for _, c := range []struct {
+			name string
+			msg  sdk.Msg
+		}{
+			{"delegation", env.delegate(env.valA, tsc(10))},
+			{"undelegation", env.undelegate(env.valA, tsc(10))},
+			{"redelegation", env.redelegate(env.valA, env.valB, tsc(10))},
+		} {
+			res := env.deliver(env.signedTx(env.delPriv, c.msg))
+			require.Equal(t, uint32(0), res[0].Code, res[0].Log)
+			t.Logf("gas: cosmos tx %s, locked account %v: %d", c.name, locked, res[0].GasUsed)
+		}
+
+		env = setupLockupEnv(t)
+		s := env.useEthDelegator()
+		env.delegateAndLock(lock, map[string]math.Int{env.valA.String(): tsc(150)})
+		env.deliver()
+		for _, c := range []struct {
+			name  string
+			input []byte
+		}{
+			{"delegation", stakingInput(t, stakingprecompile.DelegateMethod, s.from, env.valA.String(), tsc(10).BigInt())},
+			{"undelegation", stakingInput(t, stakingprecompile.UndelegateMethod, s.from, env.valA.String(), tsc(10).BigInt())},
+			{"redelegation", stakingInput(t, stakingprecompile.RedelegateMethod, s.from, env.valA.String(), env.valB.String(), tsc(10).BigInt())},
+		} {
+			failure, used := env.evmOutcome(env.deliver(env.evmTxBytes(s, stakingPrecompile, c.input, 1_000_000))[0])
+			require.Empty(t, failure)
+			t.Logf("gas: precompile %s, locked account %v: %d", c.name, locked, used)
+		}
+	}
 }

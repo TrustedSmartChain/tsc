@@ -17,11 +17,14 @@ import (
 
 	"cosmossdk.io/log"
 	sdkmath "cosmossdk.io/math"
+	storetypes "cosmossdk.io/store/types"
 
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/query"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
+
+	lockuptypes "github.com/TrustedSmartChain/tsc/v4/x/lockup/types"
 )
 
 // TestSizeRunInvariants opens the state of a stopped node of
@@ -169,6 +172,50 @@ func TestSizeRunInvariants(t *testing.T) {
 				return fmt.Errorf("SIZE_RUN_STAKE=true but no lock is active")
 			}
 			t.Logf("size_run %d lock accounts, total locked %s", len(byAddr), total)
+			return nil
+		})
+		// Every stored lock has its expiration queue entry (the same amount,
+		// at the start of its date) and every entry its lock. A lock with no
+		// entry is never pruned; an entry with no lock is pruned with nothing
+		// to remove. The note prefix of the staking hooks is empty.
+		run("lockup stores agree", func(c sdk.Context) error {
+			gs, err := chainApp.LockupKeeper.ExportGenesis(c)
+			if err != nil {
+				return err
+			}
+			queue := map[string]sdkmath.Int{}
+			for _, e := range gs.ExpirationQueue {
+				k := e.Address + "/" + e.UnlockTime.UTC().Format(time.RFC3339)
+				cur, ok := queue[k]
+				if !ok {
+					cur = sdkmath.ZeroInt()
+				}
+				queue[k] = cur.Add(e.Amount)
+			}
+			noEntry := 0
+			for _, al := range gs.Locks {
+				for _, l := range al.Locks {
+					k := al.Address + "/" + l.UnlockDate + "T00:00:00Z"
+					q, ok := queue[k]
+					if !ok || !q.Equal(l.Amount) {
+						noEntry++
+						continue
+					}
+					delete(queue, k)
+				}
+			}
+			noLock := len(queue)
+			iter := storetypes.KVStorePrefixIterator(c.KVStore(chainApp.GetKey(lockuptypes.StoreKey)), lockuptypes.SharesBeforeKey)
+			notes := 0
+			for ; iter.Valid(); iter.Next() {
+				notes++
+			}
+			iter.Close()
+			t.Logf("size_run lockup: %d accounts with locks, %d queue entries; %d locks without their queue entry, %d queue entries without their lock, %d notes",
+				len(gs.Locks), len(gs.ExpirationQueue), noEntry, noLock, notes)
+			if noEntry != 0 || noLock != 0 || notes != 0 {
+				return fmt.Errorf("the lockup stores disagree")
+			}
 			return nil
 		})
 	}

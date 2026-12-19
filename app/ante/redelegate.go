@@ -11,7 +11,7 @@ import (
 // exemption for each top-level MsgBeginRedelegate it carries, keyed by
 // (delegator, source validator). Each exemption lets exactly one source-side
 // reduction of that delegation skip the lockup hooks' lock check, so a
-// redelegation can move locked stake (its destination side is still checked);
+// redelegation can move locked stake (its destination side is an increase);
 // a second reduction of the same delegation in the same transaction, such as
 // an undelegation beside the redelegation, is checked. See
 // lockupkeeper.WithRedelegating.

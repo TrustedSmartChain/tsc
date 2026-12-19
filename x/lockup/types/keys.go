@@ -17,4 +17,13 @@ var (
 	// address bytes, value a Locks list sorted by unlock date, one entry per
 	// date.
 	LocksByAddressKey = []byte("locks_by_address")
+
+	// SharesBeforeKey prefixes the staking hooks' note of a delegation's
+	// shares before a staking change: key prefix + length of the delegator
+	// address (1 byte) + delegator address bytes + length of the validator
+	// address (1 byte) + validator address bytes, value the shares
+	// (math.LegacyDec). A note is written and deleted within one staking
+	// change, so committed state never holds one. The prefix sorts before
+	// both lock prefixes, outside every range the module iterates.
+	SharesBeforeKey = []byte{0x01}
 )
