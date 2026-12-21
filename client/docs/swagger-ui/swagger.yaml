@@ -2275,6 +2275,55 @@ paths:
                       format: byte
       tags:
         - Query
+  /nodelabs/license/tx/clear_access:
+    post:
+      summary: |-
+        ClearAccess removes every grant in the module, whoever holds it (D-206).
+        Signer must be the owner. It is a message of its own so that it cannot
+        be sent by mistake as a revoke. Until the owner grants again, nobody can
+        send a protected message. Emits one revoke_access event per account.
+      operationId: ClearAccess
+      responses:
+        '200':
+          description: A successful response.
+          schema:
+            type: object
+            description: MsgClearAccessResponse is the Msg/ClearAccess response type.
+        default:
+          description: An unexpected error response.
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                format: int32
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type_url:
+                      type: string
+                    value:
+                      type: string
+                      format: byte
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              owner:
+                type: string
+                description: owner is the signer and must be the current module owner.
+            description: MsgClearAccess is the Msg/ClearAccess request type.
+      tags:
+        - Msg
   /nodelabs/license/tx/create_license_type:
     post:
       summary: |-
@@ -2497,15 +2546,87 @@ paths:
             description: MsgIssueLicenses is the Msg/IssueLicenses request type.
       tags:
         - Msg
+  /nodelabs/license/tx/renounce_access:
+    post:
+      summary: |-
+        RenounceAccess removes the signer's own grants: the listed (action,
+        scope) pairs, ignoring pairs not held, or with all every grant it holds
+        (D-207). Signer is the grantee; no owner is needed. It never touches
+        another account's grants.
+      operationId: RenounceAccess
+      responses:
+        '200':
+          description: A successful response.
+          schema:
+            type: object
+            description: MsgRenounceAccessResponse is the Msg/RenounceAccess response type.
+        default:
+          description: An unexpected error response.
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                format: int32
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type_url:
+                      type: string
+                    value:
+                      type: string
+                      format: byte
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              grantee:
+                type: string
+                description: grantee is the signer, the account giving up its own grants.
+              actions:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    action:
+                      type: string
+                    scope:
+                      type: string
+                  description: >-
+                    ActionScope identifies a single (action, scope) pair to
+                    revoke. An empty
+
+                    scope targets the module-wide grant.
+                description: >-
+                  actions are the (action, scope) pairs to give up. Pairs that
+                  are not
+
+                  held are ignored. Empty if and only if all is set.
+              all:
+                type: boolean
+                description: >-
+                  all gives up every grant the signer holds, in every scope. Set
+                  if and
+
+                  only if actions is empty.
+            description: MsgRenounceAccess is the Msg/RenounceAccess request type.
+      tags:
+        - Msg
   /nodelabs/license/tx/revoke_access:
     post:
-      summary: >-
-        RevokeAccess removes the given (action, scope) pairs from a grantee.
-        Pairs
-
-        that are not currently granted are silently ignored. Signer must be the
-
-        module owner.
+      summary: |-
+        RevokeAccess removes the given (action, scope) pairs from a grantee, or
+        with all every grant the grantee holds (D-205). Pairs that are not
+        currently granted are silently ignored. Signer must be the module owner.
       operationId: RevokeAccess
       responses:
         '200':
@@ -2566,7 +2687,14 @@ paths:
                   actions are the (action, scope) pairs to remove. Pairs that
                   are not
 
-                  granted are ignored.
+                  granted are ignored. Empty if and only if all is set.
+              all:
+                type: boolean
+                description: >-
+                  all removes every grant the grantee holds, in every scope
+                  (D-205). Set
+
+                  if and only if actions is empty.
             description: MsgRevokeAccess is the Msg/RevokeAccess request type.
       tags:
         - Msg
@@ -4630,6 +4758,55 @@ paths:
               request type.
       tags:
         - Msg
+  /nodelabs/network/tx/clear_access:
+    post:
+      summary: |-
+        ClearAccess removes every grant in the module, whoever holds it (D-206).
+        Signer must be the owner. It is a message of its own so that it cannot
+        be sent by mistake as a revoke. Until the owner grants again, nobody can
+        send a protected message. Emits one revoke_access event per account.
+      operationId: NetworkClearAccess
+      responses:
+        '200':
+          description: A successful response.
+          schema:
+            type: object
+            description: MsgClearAccessResponse is the Msg/ClearAccess response type.
+        default:
+          description: An unexpected error response.
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                format: int32
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type_url:
+                      type: string
+                    value:
+                      type: string
+                      format: byte
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              owner:
+                type: string
+                description: owner is the signer and must be the current module owner.
+            description: MsgClearAccess is the Msg/ClearAccess request type.
+      tags:
+        - Msg
   /nodelabs/network/tx/create_node_type:
     post:
       summary: >-
@@ -4959,12 +5136,87 @@ paths:
             description: MsgGrantAccess is the Msg/GrantAccess request type.
       tags:
         - Msg
+  /nodelabs/network/tx/renounce_access:
+    post:
+      summary: |-
+        RenounceAccess removes the signer's own grants: the listed (action,
+        scope) pairs, ignoring pairs not held, or with all every grant it holds
+        (D-207). Signer is the grantee; no owner is needed. It never touches
+        another account's grants.
+      operationId: NetworkRenounceAccess
+      responses:
+        '200':
+          description: A successful response.
+          schema:
+            type: object
+            description: MsgRenounceAccessResponse is the Msg/RenounceAccess response type.
+        default:
+          description: An unexpected error response.
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                format: int32
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type_url:
+                      type: string
+                    value:
+                      type: string
+                      format: byte
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              grantee:
+                type: string
+                description: grantee is the signer, the account giving up its own grants.
+              actions:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    action:
+                      type: string
+                    scope:
+                      type: string
+                  description: >-
+                    ActionScope identifies a single (action, scope) pair to
+                    revoke. An empty
+
+                    scope targets the module-wide grant.
+                description: >-
+                  actions are the (action, scope) pairs to give up. Pairs that
+                  are not
+
+                  held are ignored. Empty if and only if all is set.
+              all:
+                type: boolean
+                description: >-
+                  all gives up every grant the signer holds, in every scope. Set
+                  if and
+
+                  only if actions is empty.
+            description: MsgRenounceAccess is the Msg/RenounceAccess request type.
+      tags:
+        - Msg
   /nodelabs/network/tx/revoke_access:
     post:
       summary: |-
-        RevokeAccess removes the given actions from a grantee. Actions that are
-        not currently granted are silently ignored. Signer must be the module
-        owner.
+        RevokeAccess removes the given actions from a grantee, or with all every
+        grant the grantee holds (D-205). Actions that are not currently granted
+        are silently ignored. Signer must be the module owner.
       operationId: NetworkRevokeAccess
       responses:
         '200':
@@ -5025,7 +5277,14 @@ paths:
                   actions are the (action, scope) pairs to remove. Pairs that
                   are not
 
-                  granted are ignored.
+                  granted are ignored. Empty if and only if all is set.
+              all:
+                type: boolean
+                description: >-
+                  all removes every grant the grantee holds, in every scope
+                  (D-205). Set
+
+                  if and only if actions is empty.
             description: MsgRevokeAccess is the Msg/RevokeAccess request type.
       tags:
         - Msg
@@ -13037,6 +13296,55 @@ paths:
             description: MsgClaim is the Msg/Claim request type.
       tags:
         - Msg
+  /nodelabs/distro/tx/clear_access:
+    post:
+      summary: |-
+        ClearAccess removes every grant in the module, whoever holds it (D-206).
+        Signer must be the owner. It is a message of its own so that it cannot
+        be sent by mistake as a revoke. Until the owner grants again, nobody can
+        send a protected message. Emits one revoke_access event per account.
+      operationId: DistroClearAccess
+      responses:
+        '200':
+          description: A successful response.
+          schema:
+            type: object
+            description: MsgClearAccessResponse is the Msg/ClearAccess response type.
+        default:
+          description: An unexpected error response.
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                format: int32
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type_url:
+                      type: string
+                    value:
+                      type: string
+                      format: byte
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              owner:
+                type: string
+                description: owner is the current owner.
+            description: MsgClearAccess is the Msg/ClearAccess request type.
+      tags:
+        - Msg
   /nodelabs/distro/tx/close_challenge:
     post:
       summary: |-
@@ -13537,6 +13845,81 @@ paths:
               type.
       tags:
         - Msg
+  /nodelabs/distro/tx/renounce_access:
+    post:
+      summary: |-
+        RenounceAccess removes the signer's own grants: the listed (action,
+        scope) pairs, ignoring pairs not held, or with all every grant it holds
+        (D-207). Signer is the grantee; no owner is needed. It never touches
+        another account's grants.
+      operationId: DistroRenounceAccess
+      responses:
+        '200':
+          description: A successful response.
+          schema:
+            type: object
+            description: MsgRenounceAccessResponse is the Msg/RenounceAccess response type.
+        default:
+          description: An unexpected error response.
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                format: int32
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type_url:
+                      type: string
+                    value:
+                      type: string
+                      format: byte
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              grantee:
+                type: string
+                description: grantee is the signer, the account giving up its own grants.
+              actions:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    action:
+                      type: string
+                    scope:
+                      type: string
+                  description: >-
+                    ActionScope identifies a single (action, scope) pair to
+                    revoke. An empty
+
+                    scope targets the module-wide grant.
+                description: >-
+                  actions are the (action, scope) pairs to give up. Pairs that
+                  are not
+
+                  held are ignored. Empty if and only if all is set.
+              all:
+                type: boolean
+                description: >-
+                  all gives up every grant the signer holds, in every scope. Set
+                  if and
+
+                  only if actions is empty.
+            description: MsgRenounceAccess is the Msg/RenounceAccess request type.
+      tags:
+        - Msg
   /nodelabs/distro/tx/reset_distribution:
     post:
       summary: |-
@@ -13742,9 +14125,11 @@ paths:
         - Msg
   /nodelabs/distro/tx/revoke_access:
     post:
-      summary: |-
-        RevokeAccess removes (action, scope) pairs, ignoring pairs not held.
-        Signer must be the owner.
+      summary: >-
+        RevokeAccess removes (action, scope) pairs, ignoring pairs not held, or
+
+        with all every grant the grantee holds (D-205). Signer must be the
+        owner.
       operationId: DistroRevokeAccess
       responses:
         '200':
@@ -13801,7 +14186,18 @@ paths:
                     revoke. An empty
 
                     scope targets the module-wide grant.
-                description: actions are the (action, scope) pairs to remove.
+                description: >-
+                  actions are the (action, scope) pairs to remove. Pairs that
+                  are not
+
+                  held are ignored. Empty if and only if all is set.
+              all:
+                type: boolean
+                description: >-
+                  all removes every grant the grantee holds, in every scope
+                  (D-205). Set
+
+                  if and only if actions is empty.
             description: MsgRevokeAccess is the Msg/RevokeAccess request type.
       tags:
         - Msg
@@ -16737,6 +17133,16 @@ definitions:
         type: string
         format: uint64
     description: IssueLicenseEntry defines a single issuance within a MsgIssueLicenses.
+  license.v1.MsgClearAccess:
+    type: object
+    properties:
+      owner:
+        type: string
+        description: owner is the signer and must be the current module owner.
+    description: MsgClearAccess is the Msg/ClearAccess request type.
+  license.v1.MsgClearAccessResponse:
+    type: object
+    description: MsgClearAccessResponse is the Msg/ClearAccess response type.
   license.v1.MsgCreateLicenseType:
     type: object
     properties:
@@ -16837,6 +17243,38 @@ definitions:
       MsgIssueLicensesResponse is the Msg/IssueLicenses response type.
       Ids are the issued license ids, flattened in entry order. Ids are unique
       chain-wide, so each one identifies its license without its type.
+  license.v1.MsgRenounceAccess:
+    type: object
+    properties:
+      grantee:
+        type: string
+        description: grantee is the signer, the account giving up its own grants.
+      actions:
+        type: array
+        items:
+          type: object
+          properties:
+            action:
+              type: string
+            scope:
+              type: string
+          description: >-
+            ActionScope identifies a single (action, scope) pair to revoke. An
+            empty
+
+            scope targets the module-wide grant.
+        description: |-
+          actions are the (action, scope) pairs to give up. Pairs that are not
+          held are ignored. Empty if and only if all is set.
+      all:
+        type: boolean
+        description: |-
+          all gives up every grant the signer holds, in every scope. Set if and
+          only if actions is empty.
+    description: MsgRenounceAccess is the Msg/RenounceAccess request type.
+  license.v1.MsgRenounceAccessResponse:
+    type: object
+    description: MsgRenounceAccessResponse is the Msg/RenounceAccess response type.
   license.v1.MsgRevokeAccess:
     type: object
     properties:
@@ -16862,7 +17300,12 @@ definitions:
             scope targets the module-wide grant.
         description: |-
           actions are the (action, scope) pairs to remove. Pairs that are not
-          granted are ignored.
+          granted are ignored. Empty if and only if all is set.
+      all:
+        type: boolean
+        description: |-
+          all removes every grant the grantee holds, in every scope (D-205). Set
+          if and only if actions is empty.
     description: MsgRevokeAccess is the Msg/RevokeAccess request type.
   license.v1.MsgRevokeAccessResponse:
     type: object
@@ -18061,6 +18504,16 @@ definitions:
     description: >-
       MsgAuthorizeActivationKeyResponse is the Msg/AuthorizeActivationKey
       response type.
+  network.v1.MsgClearAccess:
+    type: object
+    properties:
+      owner:
+        type: string
+        description: owner is the signer and must be the current module owner.
+    description: MsgClearAccess is the Msg/ClearAccess request type.
+  network.v1.MsgClearAccessResponse:
+    type: object
+    description: MsgClearAccessResponse is the Msg/ClearAccess response type.
   network.v1.MsgCreateNodeType:
     type: object
     properties:
@@ -18177,6 +18630,38 @@ definitions:
   network.v1.MsgGrantAccessResponse:
     type: object
     description: MsgGrantAccessResponse is the Msg/GrantAccess response type.
+  network.v1.MsgRenounceAccess:
+    type: object
+    properties:
+      grantee:
+        type: string
+        description: grantee is the signer, the account giving up its own grants.
+      actions:
+        type: array
+        items:
+          type: object
+          properties:
+            action:
+              type: string
+            scope:
+              type: string
+          description: >-
+            ActionScope identifies a single (action, scope) pair to revoke. An
+            empty
+
+            scope targets the module-wide grant.
+        description: |-
+          actions are the (action, scope) pairs to give up. Pairs that are not
+          held are ignored. Empty if and only if all is set.
+      all:
+        type: boolean
+        description: |-
+          all gives up every grant the signer holds, in every scope. Set if and
+          only if actions is empty.
+    description: MsgRenounceAccess is the Msg/RenounceAccess request type.
+  network.v1.MsgRenounceAccessResponse:
+    type: object
+    description: MsgRenounceAccessResponse is the Msg/RenounceAccess response type.
   network.v1.MsgRevokeAccess:
     type: object
     properties:
@@ -18202,7 +18687,12 @@ definitions:
             scope targets the module-wide grant.
         description: |-
           actions are the (action, scope) pairs to remove. Pairs that are not
-          granted are ignored.
+          granted are ignored. Empty if and only if all is set.
+      all:
+        type: boolean
+        description: |-
+          all removes every grant the grantee holds, in every scope (D-205). Set
+          if and only if actions is empty.
     description: MsgRevokeAccess is the Msg/RevokeAccess request type.
   network.v1.MsgRevokeAccessResponse:
     type: object
@@ -27442,6 +27932,16 @@ definitions:
       result, in the message's order, and the total the message paid. A message
       that fails has no response: its error's text gives the rewards that
       stopped it.
+  distro.v2.MsgClearAccess:
+    type: object
+    properties:
+      owner:
+        type: string
+        description: owner is the current owner.
+    description: MsgClearAccess is the Msg/ClearAccess request type.
+  distro.v2.MsgClearAccessResponse:
+    type: object
+    description: MsgClearAccessResponse is the Msg/ClearAccess response type.
   distro.v2.MsgCloseChallenge:
     type: object
     properties:
@@ -27632,6 +28132,38 @@ definitions:
     description: >-
       MsgRemoveTrustedMembersResponse is the Msg/RemoveTrustedMembers response
       type.
+  distro.v2.MsgRenounceAccess:
+    type: object
+    properties:
+      grantee:
+        type: string
+        description: grantee is the signer, the account giving up its own grants.
+      actions:
+        type: array
+        items:
+          type: object
+          properties:
+            action:
+              type: string
+            scope:
+              type: string
+          description: >-
+            ActionScope identifies a single (action, scope) pair to revoke. An
+            empty
+
+            scope targets the module-wide grant.
+        description: |-
+          actions are the (action, scope) pairs to give up. Pairs that are not
+          held are ignored. Empty if and only if all is set.
+      all:
+        type: boolean
+        description: |-
+          all gives up every grant the signer holds, in every scope. Set if and
+          only if actions is empty.
+    description: MsgRenounceAccess is the Msg/RenounceAccess request type.
+  distro.v2.MsgRenounceAccessResponse:
+    type: object
+    description: MsgRenounceAccessResponse is the Msg/RenounceAccess response type.
   distro.v2.MsgResetDistribution:
     type: object
     properties:
@@ -27725,7 +28257,14 @@ definitions:
             empty
 
             scope targets the module-wide grant.
-        description: actions are the (action, scope) pairs to remove.
+        description: |-
+          actions are the (action, scope) pairs to remove. Pairs that are not
+          held are ignored. Empty if and only if all is set.
+      all:
+        type: boolean
+        description: |-
+          all removes every grant the grantee holds, in every scope (D-205). Set
+          if and only if actions is empty.
     description: MsgRevokeAccess is the Msg/RevokeAccess request type.
   distro.v2.MsgRevokeAccessResponse:
     type: object

@@ -47,7 +47,9 @@
           "UpdateParams": "NetworkUpdateParams",
           "TransferOwnership": "NetworkTransferOwnership",
           "GrantAccess": "NetworkGrantAccess",
-          "RevokeAccess": "NetworkRevokeAccess"
+          "RevokeAccess": "NetworkRevokeAccess",
+          "ClearAccess": "NetworkClearAccess",
+          "RenounceAccess": "NetworkRenounceAccess"
         }
       }
     },
@@ -73,6 +75,8 @@
           "TransferOwnership": "DistroTransferOwnership",
           "GrantAccess": "DistroGrantAccess",
           "RevokeAccess": "DistroRevokeAccess",
+          "ClearAccess": "DistroClearAccess",
+          "RenounceAccess": "DistroRenounceAccess",
           "Vote": "DistroVote"
         }
       }
