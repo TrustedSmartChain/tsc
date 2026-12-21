@@ -1,0 +1,17 @@
+syntax = "proto3";
+package tscdistro.v1;
+
+import "gogoproto/gogo.proto";
+import "tscdistro/v1/tscdistro.proto";
+
+option go_package = "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types";
+
+// GenesisState is the tscdistro module's genesis state: every Nano reward
+// release and every wallet hold. Both are kept in the module's own store,
+// tscdistro: the releases at collection prefix 104, the wallet holds at 101.
+message GenesisState {
+  // releases are every Nano reward release.
+  repeated NanoRewardRelease releases = 1 [(gogoproto.nullable) = false];
+  // wallet_holds are every wallet on hold.
+  repeated WalletHold wallet_holds = 2 [(gogoproto.nullable) = false];
+}

@@ -81,13 +81,16 @@ ifeq ($(LINK_STATICALLY),true)
 endif
 # The distro values of a chain not in the first-date table
 # (app/distro_first_dates.go), compiled in by build and install. None of them
-# applies to mainnet or testnet.
+# applies to mainnet, the only network in the table; the public testnet,
+# relaunched from genesis, takes them like any other chain.
 #   DISTRO_LOCAL_FIRST_DATE (YYYY-MM-DD, UTC): the distro first date
 #     (app.DistroLocalFirstDate). Unset, such a chain starts on its genesis
 #     day. For the v4.3 upgrade it is the upgrade day or a later day, or an
 #     earlier day with DISTRO_LOCAL_SNAPSHOT_HEIGHTS. It is also the day
 #     TSC's algorithm 2 takes effect on the chain. The upgrade mints TSC's
-#     schedule through the day before it.
+#     schedule through the day before it. The chain's claims are checked
+#     against that schedule, so its supply must not be above the schedule's
+#     total through the day before its first date.
 #   DISTRO_LOCAL_SNAPSHOT_HEIGHTS (comma-separated block heights): one
 #     snapshot height for each date from the first date through the day
 #     before the v4.3 upgrade day, in date order
@@ -96,16 +99,12 @@ endif
 #   DISTRO_LOCAL_PARAMS (comma-separated key=duration): timing params the
 #     v4.3 upgrade writes in place of the launch values, from
 #     approval.voting_period, approval.min_interval, approval.tally_interval,
-#     finalization.challenge_period and finalization.min_interval
-#     (app.DistroLocalParams), e.g. approval.voting_period=1h.
-#   DISTRO_LOCAL_SUPPLY (comma-separated key=value): the distro supply check
-#     (app.DistroLocalSupply), off when unset. check=true,base=N turns it on
-#     with base N, the aTSC supply the schedule does not count, a plain
-#     whole number (e.g. check=true,base=0); check=false is the same as
-#     unset. Mainnet's check is on with base 0 and testnet's off, in the
-#     table. The node refuses to start on a value it cannot read.
+#     finalization.challenge_period, finalization.min_interval and
+#     finalization.min_challenge_window (app.DistroLocalParams), e.g.
+#     approval.voting_period=1h,finalization.challenge_period=10m,finalization.min_challenge_window=0s.
+#     The window must be 0 or at least the voting period plus the challenge
+#     period. The node refuses to start on a value the upgrade cannot use.
 # The v4.3 upgrade refuses values it cannot use, before it changes any state.
-# (DISTRO_LOCAL_SUPPLY is read when the node starts, and a bad one stops it.)
 ifneq ($(strip $(DISTRO_LOCAL_FIRST_DATE)),)
   ldflags += -X github.com/TrustedSmartChain/tsc/v4/app.DistroLocalFirstDate=$(DISTRO_LOCAL_FIRST_DATE)
 endif
@@ -114,9 +113,6 @@ ifneq ($(strip $(DISTRO_LOCAL_SNAPSHOT_HEIGHTS)),)
 endif
 ifneq ($(strip $(DISTRO_LOCAL_PARAMS)),)
   ldflags += -X github.com/TrustedSmartChain/tsc/v4/app.DistroLocalParams=$(DISTRO_LOCAL_PARAMS)
-endif
-ifneq ($(strip $(DISTRO_LOCAL_SUPPLY)),)
-  ldflags += -X github.com/TrustedSmartChain/tsc/v4/app.DistroLocalSupply=$(DISTRO_LOCAL_SUPPLY)
 endif
 ldflags += $(LDFLAGS)
 ldflags := $(strip $(ldflags))

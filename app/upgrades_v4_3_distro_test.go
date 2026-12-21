@@ -29,8 +29,8 @@ import (
 
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
 	"github.com/TrustedSmartChain/tsc/v4/emission"
-	nanorewards "github.com/TrustedSmartChain/tsc/v4/x/nanorewards"
-	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
+	tscdistro "github.com/TrustedSmartChain/tsc/v4/x/tscdistro"
+	tscdistrotypes "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types"
 )
 
 // The gasless env's blocks start on 2026-12-01 (gaslessTestBlockTime), the
@@ -144,6 +144,7 @@ func seedV4_3Licenses(t *testing.T, env *gaslessEnv, ctx sdk.Context) {
 // v4_3Snapshot is the state a refused v4.3 upgrade must leave as it was.
 type v4_3Snapshot struct {
 	distro        map[string][]byte
+	tscdistro     map[string][]byte
 	networkParams []byte
 	versions      map[string]uint64
 	license       map[string][]byte
@@ -159,6 +160,7 @@ func takeV4_3Snapshot(t *testing.T, chainApp *ChainApp, ctx sdk.Context) v4_3Sna
 	require.NoError(t, err)
 	return v4_3Snapshot{
 		distro:        distroStoreKeys(t, chainApp, ctx),
+		tscdistro:     storeKeys(t, chainApp, ctx, tscdistrotypes.StoreKey),
 		networkParams: ctx.KVStore(chainApp.GetKey(networktypes.StoreKey)).Get(networktypes.ParamsPrefix),
 		versions:      vm,
 		license:       storeKeys(t, chainApp, ctx, licensetypes.StoreKey),
@@ -183,7 +185,7 @@ func requireV4_3Refused(t *testing.T, chainApp *ChainApp, ctx sdk.Context, want 
 // module's keys gone, the new module's genesis in place with TSC's emission
 // settings and parameters, x/license exactly as it was, no Nano reward
 // release, the version map (distro goes up from 2 to 3, license stays at 2,
-// nanorewards is added at 1), the module account. Then,
+// tscdistro is added at 1), the module account. Then,
 // in real blocks: an old MsgMint fails cleanly, authorizing a voting agent
 // needs a fee, the first distributions open when blocks reach the day after
 // the first date, and a zero-fee vote from the authorized agent is admitted
@@ -212,8 +214,8 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), vm[distrotypes.ModuleName], "setup: the removed module's version")
 	require.Equal(t, uint64(2), vm[licensetypes.ModuleName], "setup: x/license at version 2, as on mainnet")
-	_, hasNano := vm[nanorewardstypes.ModuleName]
-	require.False(t, hasNano, "setup: nanorewards is new in v4.3")
+	_, hasNano := vm[tscdistrotypes.ModuleName]
+	require.False(t, hasNano, "setup: tscdistro is new in v4.3")
 	licenseBefore := storeKeys(t, chainApp, ctx, licensetypes.StoreKey)
 	require.NotEmpty(t, licenseBefore)
 	ctx = ctx.WithEventManager(sdk.NewEventManager())
@@ -243,8 +245,9 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, exported.Grants)
 	require.Empty(t, exported.TrustedMembers, "no trusted member: they are added by message after the upgrade")
-	require.Equal(t, 24*time.Hour, params.Approval.VotingPeriod)
+	require.Equal(t, 4*time.Hour, params.Approval.VotingPeriod)
 	require.Equal(t, 48*time.Hour, params.Finalization.ChallengePeriod)
+	require.Equal(t, 72*time.Hour, params.Finalization.MinChallengeWindow)
 	require.Equal(t, uint32(5), params.Voting.Agents.MaxVotesPerRound)
 	require.Equal(t, uint32(10), params.Voting.Agents.MaxChangesPerDay)
 	// Algorithm 2 from the first date, in the app's code; no algorithm 1,
@@ -269,15 +272,12 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	rts, err := dq.RewardTypes(ctx, &distrotypes.QueryRewardTypesRequest{Algorithm: 2})
 	require.NoError(t, err)
 	require.Len(t, rts.RewardTypes, 5, "algorithm 2 defines TSC's five reward types")
-	// The supply check is off on a chain not in the table with no build-time
-	// value.
-	require.False(t, chainApp.DistroKeeper.GetConfig().Supply.Check)
 	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(ctx))
 
 	// The version map: distro is what the new module reports, 3 (its version
 	// 1 plus distroConsensusVersionOffset), above the removed module's 2;
 	// network is migrated; license stays at 2, the version mainnet runs;
-	// nanorewards is new, at 1.
+	// tscdistro is new, at 1.
 	vm, err = chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), vm[distrotypes.ModuleName])
@@ -286,8 +286,8 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	require.Equal(t, uint64(network.ConsensusVersion), vm[networktypes.ModuleName])
 	require.Equal(t, uint64(2), vm[licensetypes.ModuleName])
 	require.Equal(t, uint64(license.ConsensusVersion), vm[licensetypes.ModuleName])
-	require.Equal(t, uint64(1), vm[nanorewardstypes.ModuleName])
-	require.Equal(t, uint64(nanorewards.ConsensusVersion), vm[nanorewardstypes.ModuleName])
+	require.Equal(t, uint64(1), vm[tscdistrotypes.ModuleName])
+	require.Equal(t, uint64(tscdistro.ConsensusVersion), vm[tscdistrotypes.ModuleName])
 
 	// x/license is not touched: no license, count or setting changes, and
 	// no license event.
@@ -297,14 +297,12 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 		require.NotContains(t, e.Type, "license", "the upgrade emitted a license event: %s", e.Type)
 	}
 
-	// No Nano reward release; the distro store holds nothing at prefix 128
-	// or above.
-	nanoGenesis, err := chainApp.NanoRewardsKeeper.ExportGenesis(ctx)
+	// No Nano reward release, and the tscdistro store is empty; the distro
+	// store holds nothing at prefix 100 or above.
+	nanoGenesis, err := chainApp.TSCDistroKeeper.ExportGenesis(ctx)
 	require.NoError(t, err)
 	require.Empty(t, nanoGenesis.Releases)
-	for k := range distroStoreKeys(t, chainApp, ctx) {
-		require.Less(t, k[0], byte(distrotypes.FirstNetworkPrefix), "a key at a network prefix: %x", k)
-	}
+	requireReleasesOnlyInTSCDistro(t, chainApp, ctx, 0)
 
 	// The module account already had both permissions: left as it was.
 	require.Equal(t, accBefore, chainApp.AccountKeeper.GetAccount(ctx, maddr))
@@ -613,26 +611,4 @@ func TestV4_3ReadsRemovedParamsWithMaxSupply(t *testing.T) {
 	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), vm[distrotypes.ModuleName])
-}
-
-// TestV4_3StartsWithNoNanoRewardRelease: a record at the releases' prefix
-// (128) of the distro store before the upgrade is one the release check
-// sees; the upgrade clears the distro store (ReplaceEarlierModule) before
-// x/nanorewards starts, so the check then passes and no release is left.
-func TestV4_3StartsWithNoNanoRewardRelease(t *testing.T) {
-	env, ctx, _ := setupV4_3(t)
-	chainApp := env.app
-	op := v4_3Addr("a stale release")
-	require.NoError(t, chainApp.NanoRewardsKeeper.Releases.Set(ctx, collections.Join(sdk.MustAccAddressFromBech32(op), uint32(20600)), nanorewardstypes.NanoRewardRelease{
-		Operator: op, HoldStartDate: 20600, ReleasedHeight: 1,
-		ReleasedTime: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), ReleasedBy: op,
-	}))
-	require.ErrorContains(t, chainApp.checkNanoRewardReleasesStored(ctx), "1 Nano reward releases are stored")
-
-	applyV4_3(t, chainApp, ctx)
-
-	require.NoError(t, chainApp.checkNanoRewardReleasesStored(ctx))
-	released, err := chainApp.NanoRewardsKeeper.IsReleased(ctx, sdk.MustAccAddressFromBech32(op), 20600)
-	require.NoError(t, err)
-	require.False(t, released)
 }

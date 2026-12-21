@@ -92,16 +92,13 @@ func useMaxVoteConfig(t *testing.T) {
 	require.Len(t, maxRewardDenom, distrotypes.MaxRewardDenomBytes)
 	prev := distroConfig
 	t.Cleanup(func() { distroConfig = prev })
-	distroConfig = func(chainID string) (distrotypes.Config, error) {
-		c, err := prev(chainID)
-		if err != nil {
-			return c, err
-		}
+	distroConfig = func() distrotypes.Config {
+		c := prev()
 		c.RewardDenom = maxRewardDenom
 		c.Limits.MaxProofDepth = 64
 		c.Limits.MaxImplementationIdBytes = distrotypes.MaxImplementationIDBytes
 		c.Limits.AllowLongRewardTypeIds = true
-		return c, nil
+		return c
 	}
 }
 

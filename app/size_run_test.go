@@ -220,8 +220,8 @@ func TestSizeRunInvariants(t *testing.T) {
 		})
 	}
 
-	run("nanorewards genesis", func(c sdk.Context) error {
-		gs, err := chainApp.NanoRewardsKeeper.ExportGenesis(c)
+	run("tscdistro genesis", func(c sdk.Context) error {
+		gs, err := chainApp.TSCDistroKeeper.ExportGenesis(c)
 		if err != nil {
 			return err
 		}

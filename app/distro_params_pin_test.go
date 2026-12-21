@@ -9,8 +9,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"cosmossdk.io/log"
 	"cosmossdk.io/math"
 
+	dbm "github.com/cosmos/cosmos-db"
+	"github.com/cosmos/cosmos-sdk/client/flags"
+	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
@@ -24,13 +28,16 @@ func TestDistroParamsPin(t *testing.T) {
 	want := distrotypes.Params{
 		Owner: "",
 		Approval: distrotypes.ApprovalParams{
-			VotingPeriod:  24 * time.Hour,
+			// TSC design decision D-22.
+			VotingPeriod:  4 * time.Hour,
 			MinInterval:   12 * time.Hour,
 			TallyInterval: time.Hour,
 		},
 		Finalization: distrotypes.FinalizationParams{
 			ChallengePeriod: 48 * time.Hour,
 			MinInterval:     12 * time.Hour,
+			// TSC design decision D-23.
+			MinChallengeWindow: 72 * time.Hour,
 		},
 		Challenges: distrotypes.ChallengeParams{
 			Bond: sdk.Coin{Denom: "aTSC", Amount: bond},
@@ -78,32 +85,29 @@ func TestDistroConfigPin(t *testing.T) {
 			MaxUriBytes:              256,
 			MaxProofDepth:            32,
 			MaxClaimsPerMsg:          100,
-			MaxWalletsPerHoldMsg:     100,
 			AllowLongRewardTypeIds:   false,
 		},
 		// Claim chunks kept (the module's default, D-188).
 		Performance: distrotypes.PerformanceConfig{MaxFinalizationsPerBlock: 1, MaxPrunePerBlock: 500, PruneClaimChunks: false},
-		// The check off here: DistroConfigFor sets it by network. The
-		// maximum supply, 21,000,000 TSC, on every chain (the module's
-		// D-189).
-		Supply: distrotypes.SupplyConfig{Check: false, Base: math.ZeroInt(), MaxSupply: maxSupply},
+		// The maximum supply, 21,000,000 TSC, on every chain (the module's
+		// D-189), and no other supply setting (D-164).
+		Supply: distrotypes.SupplyConfig{MaxSupply: maxSupply},
 		Voting: distrotypes.VotingConfig{Groups: distrotypes.VoterGroups{
-			// TSC design decisions D-10, D-11 and D-12, confirmed by the
-			// owner on 2026-12-11; a disabled group's threshold is 0 (the
-			// module's D-156). The license weights are D-6 (a Trust license
-			// 1, a Nano license 0.05) and the cap per holder D-7 (200).
-			License: distrotypes.LicenseVoterGroup{
+			// TSC design decisions D-10, D-11 and D-25; a disabled group's
+			// threshold is 0 (the module's D-156), and a disabled license
+			// group has no weights and no cap (D-202). D-6 and D-7 hold the
+			// weights and the cap for when an upgrade enables it.
+			License: &distrotypes.LicenseVoterGroup{
 				Enabled: false, Threshold: math.LegacyZeroDec(),
-				Weights: []distrotypes.LicenseWeight{
-					{LicenseType: "tsc.node.trust", Weight: math.LegacyMustNewDecFromStr("1")},
-					{LicenseType: "tsc.node.nano", Weight: math.LegacyMustNewDecFromStr("0.05")},
-				},
-				MaxWeightPerHolder: math.LegacyMustNewDecFromStr("200"),
+				Weights:            nil,
+				MaxWeightPerHolder: math.LegacyZeroDec(),
 			},
-			Validator:   distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
-			Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
-			Trusted:     distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.75")},
+			Validator:   &distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
+			Stakeholder: &distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
+			Trusted:     &distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
 		}},
+		// Claims and voting-agent messages pay the normal fee.
+		FeeExemptions: distrotypes.FeeExemptionsConfig{SelfClaims: false, VotingAgentMessages: false},
 	}
 	require.Equal(t, want, DistroConfig())
 	// The encoded form too, so a decimal that compares equal in memory but
@@ -115,19 +119,59 @@ func TestDistroConfigPin(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, wantBz, gotBz)
 	require.NoError(t, DistroConfig().Validate())
+	// The license group, disabled, has nothing else set.
+	require.Empty(t, DistroConfig().Voting.Groups.License.Weights)
+	require.True(t, DistroConfig().Voting.Groups.License.MaxWeightPerHolder.IsZero())
+}
 
-	// DistroConfigFor is DistroConfig with the chain's supply check: on with
-	// base 0 for mainnet's chain ID, off with base 0 for testnet's and for
-	// every chain not in the table built without DistroLocalSupply.
-	for chainID, check := range map[string]bool{"tsc_87878-1": true, "tsc_8878788-4": false, "tsc_87878-2": false, "chain-test": false, "": false} {
-		c, err := DistroConfigFor(chainID)
-		require.NoError(t, err, chainID)
-		w := want
-		w.Supply = distrotypes.SupplyConfig{Check: check, Base: math.ZeroInt(), MaxSupply: maxSupply}
-		require.Equal(t, w, c, chainID)
-		require.True(t, c.Supply.Base.IsZero(), chainID)
-		require.Equal(t, "21000000000000000000000000", c.Supply.MaxSupply.String(), chainID)
+// The keeper's own check of the voter groups: the module refuses TSC's
+// config with the license group given weights or a cap while it is
+// disabled (the module's D-202), and with any group left undefined, so the
+// node does not start; TSC's own config passes.
+func TestDistroConfigLicenseGroupDisabled(t *testing.T) {
+	require.NoError(t, DistroConfig().Validate())
+	withWeights := DistroConfig()
+	withWeights.Voting.Groups.License = &distrotypes.LicenseVoterGroup{
+		Enabled: false, Threshold: math.LegacyZeroDec(),
+		Weights: []distrotypes.LicenseWeight{
+			{LicenseType: DistroTrustLicenseType, Weight: math.LegacyOneDec()},
+			{LicenseType: DistroNanoLicenseType, Weight: math.LegacyMustNewDecFromStr("0.05")},
+		},
+		MaxWeightPerHolder: math.LegacyZeroDec(),
 	}
+	require.ErrorIs(t, withWeights.Validate(), distrotypes.ErrInvalidConfig)
+	require.ErrorContains(t, withWeights.Validate(), "voting.groups.license.weights")
+	withCap := DistroConfig()
+	withCap.Voting.Groups.License = &distrotypes.LicenseVoterGroup{Enabled: false, Threshold: math.LegacyZeroDec(), MaxWeightPerHolder: math.LegacyNewDec(200)}
+	require.ErrorContains(t, withCap.Validate(), "voting.groups.license.max_weight_per_holder")
+	undefined := DistroConfig()
+	undefined.Voting.Groups.Stakeholder = nil
+	require.ErrorIs(t, undefined.Validate(), distrotypes.ErrInvalidConfig)
+
+	// The app builds its keeper from distroConfig: built with the weights,
+	// the node does not start.
+	build := func() {
+		NewChainApp(log.NewNopLogger(), dbm.NewMemDB(), nil, false,
+			simtestutil.AppOptionsMap{flags.FlagHome: t.TempDir(), flags.FlagChainID: "chain-test"})
+	}
+	require.NotPanics(t, build)
+	prev := distroConfig
+	t.Cleanup(func() { distroConfig = prev })
+	distroConfig = func() distrotypes.Config { return withWeights }
+	require.Contains(t, panicText(t, build), "voting.groups.license.weights")
+}
+
+// panicText runs f, which must panic, and returns what it panicked with as
+// text.
+func panicText(t *testing.T, f func()) (text string) {
+	t.Helper()
+	defer func() {
+		r := recover()
+		require.NotNil(t, r, "no panic")
+		text = fmt.Sprint(r)
+	}()
+	f()
+	return ""
 }
 
 // The fields of the params and the config that TSC leaves at their zero
@@ -141,15 +185,17 @@ var (
 		"Challenges.Slashing.Recipient": "the community pool destination takes no recipient",
 	}
 	distroConfigZeroOnPurpose = map[string]string{
-		"Approval.Lockstep":                   "lockstep is deferred in the module and must be false",
-		"Limits.AllowLongRewardTypeIds":       "reward type ids longer than 32 bytes are refused (the module's FB-4 and its default); every TSC id fits",
-		"Performance.PruneClaimChunks":        "claim chunks are kept (the module's default, D-188; the TSC design's Technical reference, section 3)",
-		"Supply.Check":                        "differs by network; DistroConfigFor sets it (on for mainnet)",
-		"Supply.Base":                         "differs by network; DistroConfigFor sets it (0 on mainnet)",
-		"Voting.Groups.License.Enabled":       "disabled at launch (TSC design decision D-10); the weights are set so an upgrade can enable it",
-		"Voting.Groups.License.Threshold":     "a disabled group's threshold is 0 (the module's D-156)",
-		"Voting.Groups.Stakeholder.Enabled":   "disabled at launch (TSC design decision D-10)",
-		"Voting.Groups.Stakeholder.Threshold": "a disabled group's threshold is 0 (the module's D-156)",
+		"Approval.Lockstep":                        "lockstep is deferred in the module and must be false",
+		"Limits.AllowLongRewardTypeIds":            "reward type ids longer than 32 bytes are refused (the module's FB-4 and its default); every TSC id fits",
+		"Performance.PruneClaimChunks":             "claim chunks are kept (the module's default, D-188; the TSC design's Technical reference, section 3)",
+		"Voting.Groups.License.Enabled":            "disabled at launch (TSC design decision D-10)",
+		"Voting.Groups.License.Threshold":          "a disabled group's threshold is 0 (the module's D-156)",
+		"Voting.Groups.License.Weights":            "a disabled license group has no weights (the module's D-202); D-6 holds them for when an upgrade enables it",
+		"Voting.Groups.License.MaxWeightPerHolder": "a disabled license group has no cap (the module's D-202); D-7 holds it for when an upgrade enables it",
+		"FeeExemptions.SelfClaims":                 "claims pay the normal fee (the TSC design's Technical reference, section 3)",
+		"FeeExemptions.VotingAgentMessages":        "authorizing and revoking voting agents pay the normal fee (the TSC design's Technical reference, section 3)",
+		"Voting.Groups.Stakeholder.Enabled":        "disabled at launch (TSC design decision D-10)",
+		"Voting.Groups.Stakeholder.Threshold":      "a disabled group's threshold is 0 (the module's D-156)",
 	}
 )
 
@@ -195,7 +241,13 @@ func zeroLeaves(t *testing.T, v reflect.Value, path string, out *[]string) {
 		for i := 0; i < v.Len(); i++ {
 			zeroLeaves(t, v.Index(i), fmt.Sprintf("%s[%d]", path, i), out)
 		}
-	case reflect.Ptr, reflect.Map, reflect.Interface:
+	case reflect.Ptr:
+		if v.IsNil() {
+			add()
+			return
+		}
+		zeroLeaves(t, v.Elem(), path, out)
+	case reflect.Map, reflect.Interface:
 		t.Fatalf("%s is a %s: teach zeroLeaves how to read it", path, v.Kind())
 	default:
 		if v.IsZero() {

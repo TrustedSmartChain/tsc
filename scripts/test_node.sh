@@ -224,10 +224,10 @@ from_scratch () {
   # parameters, with no algorithm, no supply cap and no decimals:
   # algorithm 2 and the 21,000,000 TSC maximum supply are in tscd's code. A
   # chain ID not in app/distro_first_dates.go (any local chain, including
-  # this script's default tsc_8878788-1; the table holds only tsc_87878-1
-  # and tsc_8878788-4) has algorithm 2 take effect, and its types start, on
+  # this script's default tsc_8878788-1; the table holds only mainnet,
+  # tsc_87878-1) has algorithm 2 take effect, and its types start, on
   # the day of its genesis time. The owner and the trusted voter group are set
-  # here: the trusted group is enabled at 75% (with the validators at 51%,
+  # here: the trusted group is enabled at 51% (with the validators at 51%,
   # the launch groups), and with no members no date could be approved. KEY3,
   # a throwaway local test key, is the one member. Real trusted addresses never go in this repository: on mainnet
   # and testnet the members are added by MsgAddTrustedMembers after the

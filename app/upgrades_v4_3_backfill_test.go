@@ -9,102 +9,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"cosmossdk.io/collections"
-	"cosmossdk.io/math"
+	"cosmossdk.io/log"
 
+	dbm "github.com/cosmos/cosmos-db"
+	"github.com/cosmos/cosmos-sdk/client/flags"
+	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
 )
-
-// useDistroLocalSupply sets DistroLocalSupply for the apps the test builds
-// after it.
-func useDistroLocalSupply(t *testing.T, v string) {
-	t.Helper()
-	prev := DistroLocalSupply
-	t.Cleanup(func() { DistroLocalSupply = prev })
-	DistroLocalSupply = v
-}
-
-// DistroLocalSupply's form: empty or check=false is off with base 0,
-// check=true,base=N is on with base N, and anything else is refused, naming
-// the value. It applies to a chain not in the table only.
-func TestParseDistroLocalSupply(t *testing.T) {
-	for in, want := range map[string]distrotypes.SupplyConfig{
-		"":                       {Check: false, Base: math.ZeroInt()},
-		"check=false":            {Check: false, Base: math.ZeroInt()},
-		"check=true,base=0":      {Check: true, Base: math.ZeroInt()},
-		"base=0,check=true":      {Check: true, Base: math.ZeroInt()},
-		"check=true,base=123456": {Check: true, Base: math.NewInt(123456)},
-		"check=true,base=21000000000000000000000000": {Check: true, Base: math.NewIntWithDecimal(21_000_000, 18)},
-	} {
-		got, err := parseDistroLocalSupply(in)
-		require.NoError(t, err, in)
-		require.Equal(t, want.Check, got.Check, in)
-		require.True(t, want.Base.Equal(got.Base), in)
-	}
-	for _, tc := range []struct{ in, want string }{
-		{"check=true", "check=true needs a base"},
-		{"base=0", "check is required"},
-		{"check=false,base=0", "a base is given with check=false"},
-		{"check=yes,base=0", `check is "yes"; it must be true or false`},
-		{"check=TRUE,base=0", `check is "TRUE"`},
-		{"check=true,base=-1", `"-1" is not a plain non-negative whole number of aTSC`},
-		{"check=true,base=+1", `"+1" is not a plain`},
-		{"check=true,base=01", `"01" is not a plain`},
-		{"check=true,base=1e18", `"1e18" is not a plain`},
-		{"check=true,base=", `"" is not a plain`},
-		{"check=true,base= 1", `" 1" is not a plain`},
-		{"check=true,base=1,base=2", "base is given more than once"},
-		{"check=true,check=true,base=1", "check is given more than once"},
-		{"check=true,cap=1", `has key "cap"; the keys are check and base`},
-		{"check=true,base=1,", `entry 3, "", is not key=value`},
-		{"on", `entry 1, "on", is not key=value`},
-	} {
-		_, err := parseDistroLocalSupply(tc.in)
-		require.ErrorContains(t, err, tc.want, tc.in)
-		require.ErrorContains(t, err, "DistroLocalSupply", tc.in)
-	}
-
-	// A chain not in the table reads it; a table network never does.
-	useDistroLocalSupply(t, "check=true,base=7")
-	c, err := DistroConfigFor("tsc_9000-1")
-	require.NoError(t, err)
-	require.True(t, c.Supply.Check)
-	require.Equal(t, "7", c.Supply.Base.String())
-	for _, n := range distroNetworks {
-		c, err := DistroConfigFor(n.chainID)
-		require.NoError(t, err, n.name)
-		require.Equal(t, n.supplyCheck, c.Supply.Check, n.name)
-		require.True(t, c.Supply.Base.IsZero(), n.name)
-	}
-	useDistroLocalSupply(t, "check=maybe")
-	_, err = DistroConfigFor("tsc_9000-1")
-	require.ErrorContains(t, err, "DistroLocalSupply")
-	_, err = DistroConfigFor("tsc_87878-1")
-	require.NoError(t, err, "mainnet does not read it")
-}
-
-// A chain not in the table built with DistroLocalSupply runs the upgrade with
-// that supply check; built without it, the check is off. The upgrade refuses
-// an app whose supply check is not its chain's.
-func TestV4_3LocalSupplyCheck(t *testing.T) {
-	t.Run("on", func(t *testing.T) {
-		useDistroLocalSupply(t, "check=true,base=1000")
-		env, ctx, _ := setupV4_3(t)
-		applyV4_3(t, env.app, ctx)
-		supply := env.app.DistroKeeper.GetConfig().Supply
-		require.True(t, supply.Check)
-		require.Equal(t, "1000", supply.Base.String())
-	})
-	t.Run("a build that differs from the chain's", func(t *testing.T) {
-		useDistroLocalSupply(t, "check=true,base=1000")
-		env, ctx, _ := setupV4_3(t)
-		DistroLocalSupply = "check=true,base=999"
-		requireV4_3Refused(t, env.app, ctx, "the app was built with the distro supply check true and base 1000, but chain chain-test has check true and base 999")
-	})
-}
 
 // useDistroLocalUpgradeValues sets DistroLocalSnapshotHeights and
 // DistroLocalParams for the test.
@@ -203,6 +118,30 @@ func TestParseDistroLocalParams(t *testing.T) {
 	require.Equal(t, want, p)
 	require.Equal(t, "approval.voting_period=1h0m0s,approval.min_interval=0s,approval.tally_interval=1m0s,finalization.challenge_period=30m0s,finalization.min_interval=2m0s", o.String())
 
+	// The minimum challenge window (D-23): set like the other durations, 0
+	// turning it off, so a rehearsal need not wait 72 hours.
+	for in, w := range map[string]time.Duration{
+		"finalization.min_challenge_window=0s": 0,
+		"approval.voting_period=1h,finalization.challenge_period=10m,finalization.min_challenge_window=70m": 70 * time.Minute,
+		"approval.voting_period=1h,finalization.challenge_period=10m,finalization.min_challenge_window=2h":  2 * time.Hour,
+		"finalization.min_challenge_window=52h":   52 * time.Hour,
+		"finalization.min_challenge_window=1440h": 60 * 24 * time.Hour,
+	} {
+		o, err := parseDistroLocalParams(in)
+		require.NoError(t, err, in)
+		p := DistroParams()
+		o.apply(&p)
+		require.Equal(t, w, p.Finalization.MinChallengeWindow, in)
+		require.NoError(t, p.Validate(), in)
+	}
+	// Shortening a period keeps the launch window, 72 hours, which is still
+	// at least their sum.
+	o, err = parseDistroLocalParams("approval.voting_period=1h,finalization.challenge_period=10m")
+	require.NoError(t, err)
+	p = DistroParams()
+	o.apply(&p)
+	require.Equal(t, 72*time.Hour, p.Finalization.MinChallengeWindow)
+
 	// One key leaves the others at DistroParams'.
 	o, err = parseDistroLocalParams("approval.voting_period=1h")
 	require.NoError(t, err)
@@ -220,8 +159,16 @@ func TestParseDistroLocalParams(t *testing.T) {
 		{"approval.min_interval=-1s", "approval.min_interval"},                  // negative
 		{"finalization.challenge_period=721h", "finalization.challenge_period"}, // above 30 days
 		{"finalization.min_interval=169h", "finalization.min_interval"},         // above 7 days
+		// The window is 0 or at least the voting period plus the challenge
+		// period (4h + 48h with TSC's launch values), and at most 60 days.
+		{"finalization.min_challenge_window=51h", "finalization.min_challenge_window 51h0m0s is less than approval.voting_period 4h0m0s plus finalization.challenge_period 48h0m0s"},
+		{"approval.voting_period=1h,finalization.challenge_period=10m,finalization.min_challenge_window=69m", "finalization.min_challenge_window 1h9m0s is less than"},
+		{"approval.voting_period=72h", "finalization.min_challenge_window 72h0m0s is less than approval.voting_period 72h0m0s"},
+		{"finalization.min_challenge_window=1441h", "finalization.min_challenge_window"}, // above 60 days
+		{"finalization.min_challenge_window=-1m", "finalization.min_challenge_window"},
+		{"finalization.min_challenge_window=90s", "finalization.min_challenge_window"}, // not whole minutes
 		{"approval.voting_period=1h,approval.voting_period=2h", "approval.voting_period is given more than once"},
-		{"approval.votingperiod=1h", `has key "approval.votingperiod"; the keys are approval.voting_period, approval.min_interval, approval.tally_interval, finalization.challenge_period, finalization.min_interval`},
+		{"approval.votingperiod=1h", `has key "approval.votingperiod"; the keys are approval.voting_period, approval.min_interval, approval.tally_interval, finalization.challenge_period, finalization.min_interval, finalization.min_challenge_window`},
 		{"voting.agents.max_per_operator=1h", `has key "voting.agents.max_per_operator"`},
 		{"approval.voting_period", `entry 1, "approval.voting_period", is not key=duration`},
 		{"approval.voting_period=1h,", `entry 2, "", is not key=duration`},
@@ -238,6 +185,29 @@ func TestParseDistroLocalParams(t *testing.T) {
 	// The range errors are the module's own.
 	_, err = parseDistroLocalParams("approval.voting_period=59m")
 	require.ErrorIs(t, err, distrotypes.ErrInvalidParams)
+	_, err = parseDistroLocalParams("finalization.min_challenge_window=51h")
+	require.ErrorIs(t, err, distrotypes.ErrInvalidParams)
+}
+
+// A build-time DistroLocalParams the upgrade could not use stops the node
+// when it starts, on a chain outside the table, naming the value; a table
+// network never reads it, and a usable value starts.
+func TestDistroLocalParamsCheckedAtStart(t *testing.T) {
+	build := func(chainID string) func() {
+		return func() {
+			NewChainApp(log.NewNopLogger(), dbm.NewMemDB(), nil, false,
+				simtestutil.AppOptionsMap{flags.FlagHome: t.TempDir(), flags.FlagChainID: chainID})
+		}
+	}
+	useDistroLocalUpgradeValues(t, "", "approval.voting_period=1h,finalization.challenge_period=10m,finalization.min_challenge_window=0s")
+	require.NotPanics(t, build("chain-test"))
+	useDistroLocalUpgradeValues(t, "", "finalization.min_challenge_window=51h")
+	require.Contains(t, panicText(t, build("chain-test")),
+		`DistroLocalParams "finalization.min_challenge_window=51h": finalization.min_challenge_window 51h0m0s is less than approval.voting_period 4h0m0s plus finalization.challenge_period 48h0m0s: it is 0 or at least 52h0m0s: invalid params`)
+	require.Panics(t, build("tsc_8878788-4"), "the public testnet is outside the table")
+	require.NotPanics(t, build("tsc_87878-1"), "mainnet never reads it")
+	require.NoError(t, checkDistroLocalParamsAtStart("tsc_87878-1"))
+	require.Error(t, checkDistroLocalParamsAtStart(""))
 }
 
 // A chain not in distroNetworks, first date three days before the upgrade
@@ -317,8 +287,8 @@ func TestV4_3BackfillsDatesBeforeTheUpgradeDay(t *testing.T) {
 }
 
 // Without the launch voting period's override, the same backfill's first
-// tally is a day (less the tolerance) after the upgrade block: the override
-// is what moves it.
+// tally is TSC's 4-hour voting period (less the tolerance) after the upgrade
+// block: the override is what moves it.
 func TestV4_3BackfillWithLaunchVotingPeriod(t *testing.T) {
 	env, ctx, _ := setupV4_3At(t, v4_3BackfillFirstDate, time.Time{})
 	h := ctx.BlockHeight() - 1
@@ -329,10 +299,11 @@ func TestV4_3BackfillWithLaunchVotingPeriod(t *testing.T) {
 	d, err := env.app.DistroKeeper.Distributions.Get(env.ctx, collections.Join(DistroTypeNetwork, dayOf(t, v4_3BackfillFirstDate)))
 	require.NoError(t, err)
 	require.Equal(t, distrotypes.StatusVoting, d.Status)
-	require.True(t, upgradeTime.Add(24*time.Hour-DistroConfig().Approval.VotingPeriodTolerance).Equal(d.NextTallyTime), d.NextTallyTime)
+	require.True(t, upgradeTime.Add(4*time.Hour-DistroConfig().Approval.VotingPeriodTolerance).Equal(d.NextTallyTime), d.NextTallyTime)
 	params, err := env.app.DistroKeeper.GetParams(env.ctx)
 	require.NoError(t, err)
-	require.Equal(t, 24*time.Hour, params.Approval.VotingPeriod)
+	require.Equal(t, 4*time.Hour, params.Approval.VotingPeriod)
+	require.Equal(t, 72*time.Hour, params.Finalization.MinChallengeWindow)
 }
 
 // On a chain not in distroNetworks the upgrade refuses wrong build-time
@@ -361,6 +332,8 @@ func TestV4_3RefusesWrongLocalValues(t *testing.T) {
 			"DistroLocalSnapshotHeights is set, but the distro first date 2026-12-02 is not before the upgrade day 2026-12-01"},
 		{"a voting period below the module's minimum", v4_3BackfillFirstDate, func(int64) string { return "1,1,1" }, "approval.voting_period=30m",
 			"approval.voting_period"},
+		{"a window below the voting and challenge periods", v4_3FirstDate, func(int64) string { return "" }, "finalization.min_challenge_window=51h",
+			"finalization.min_challenge_window 51h0m0s is less than"},
 		{"an unknown param", v4_3FirstDate, func(int64) string { return "" }, "approval.quorum=1h",
 			`has key "approval.quorum"`},
 		{"a param that is not a duration", v4_3FirstDate, func(int64) string { return "" }, "approval.voting_period=one hour",
@@ -394,11 +367,8 @@ func TestV4_3TableNetworksIgnoreLocalValues(t *testing.T) {
 			_, err = distroUpgradeLocalValues("tsc_9000-1", dayOf(t, "2027-01-01"), time.Date(2027, 1, 9, 12, 0, 0, 0, time.UTC), 100)
 			require.Error(t, err)
 		})
-		// After testnet's old start date, so either network's removed
-		// params are read.
 		upgradeTime := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
 		t.Run(n.name+" first date before the upgrade day", func(t *testing.T) {
-			useDistroChainConfig(t, n.chainID)
 			env, ctx, _ := setupV4_3At(t, "2026-12-08", upgradeTime)
 			setDistroNetworkFirstDate(t, n.name, "2026-12-08")
 			p := removedDistroParams()
@@ -409,8 +379,6 @@ func TestV4_3TableNetworksIgnoreLocalValues(t *testing.T) {
 				"the distro first date is 2026-12-08, but the upgrade runs on 2026-12-09, so it must be that day or later")
 		})
 		t.Run(n.name+" params and snapshots unchanged", func(t *testing.T) {
-			useDistroChainConfig(t, n.chainID)
-			useDistroLocalSupply(t, "check=true,base=5")
 			env, ctx, _ := setupV4_3At(t, "2026-12-10", upgradeTime)
 			setDistroNetworkFirstDate(t, n.name, "2026-12-10")
 			p := removedDistroParams()
@@ -418,11 +386,9 @@ func TestV4_3TableNetworksIgnoreLocalValues(t *testing.T) {
 			setRemovedDistroState(t, env.app, ctx, p)
 			// Values that would change the params, and heights that would
 			// be refused, on a chain not in the table.
-			useDistroLocalUpgradeValues(t, "1,2,3", "approval.voting_period=1h,finalization.challenge_period=0s")
+			useDistroLocalUpgradeValues(t, "1,2,3", "approval.voting_period=1h,finalization.challenge_period=0s,finalization.min_challenge_window=0s")
 			// The supply at TSC's schedule total through the day before the
-			// first date: nothing to mint, whatever the network's old
-			// schedule (testnet's started later, and its old limit is
-			// lower).
+			// first date: nothing to mint.
 			total, err := DistroLimitRules.AllocationThroughDay(dayOf(t, "2026-12-09"))
 			require.NoError(t, err)
 			raiseSupply(t, env.app, ctx, total.Sub(env.app.BankKeeper.GetSupply(ctx, BaseDenom).Amount))
@@ -436,10 +402,22 @@ func TestV4_3TableNetworksIgnoreLocalValues(t *testing.T) {
 			gs, err := env.app.DistroKeeper.ExportGenesis(ctx)
 			require.NoError(t, err)
 			require.Empty(t, gs.Snapshots)
-			// The supply check is the table's, not DistroLocalSupply's.
-			supply := env.app.DistroKeeper.GetConfig().Supply
-			require.Equal(t, n.supplyCheck, supply.Check)
-			require.True(t, supply.Base.IsZero())
 		})
 	}
+}
+
+// A build-time DistroLocalParams with a minimum challenge window is what
+// the upgrade stores on a chain outside the table, with TSC's other values.
+func TestV4_3LocalChallengeWindowApplied(t *testing.T) {
+	useDistroLocalUpgradeValues(t, "", "approval.voting_period=1h,finalization.challenge_period=10m,finalization.min_challenge_window=2h")
+	env, ctx, _ := setupV4_3(t)
+	applyV4_3(t, env.app, ctx)
+	p, err := env.app.DistroKeeper.GetParams(ctx)
+	require.NoError(t, err)
+	require.Equal(t, time.Hour, p.Approval.VotingPeriod)
+	require.Equal(t, 10*time.Minute, p.Finalization.ChallengePeriod)
+	require.Equal(t, 2*time.Hour, p.Finalization.MinChallengeWindow)
+	want := DistroParams()
+	require.Equal(t, want.Approval.TallyInterval, p.Approval.TallyInterval)
+	require.Equal(t, want.Finalization.MinInterval, p.Finalization.MinInterval)
 }

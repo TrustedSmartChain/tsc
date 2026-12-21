@@ -144,7 +144,7 @@ func addTrustedMembersByGrant(t *testing.T, chainApp *ChainApp, ctx sdk.Context,
 // license and stakeholder disabled), with two trusted members added after
 // the upgrade as launch day does (addTrustedMembersByGrant): the first
 // date's network distribution is approved only when the validators (51% of
-// the power) and at least 75% of the trusted members vote for its root: with
+// the power) and at least 51% of the trusted members vote for its root: with
 // two members, both. Validators alone, trusted members alone, license
 // holders alone (however many: the license group is off, so their votes are
 // counted and carry no weight in the outcome), license holders with the
@@ -177,50 +177,56 @@ func TestV4_3LaunchVoterGroupsApproval(t *testing.T) {
 	})
 }
 
-// The trusted threshold is 0.75 (TSC design decisions D-11 and D-12, the
-// owner's confirmation of 2026-12-11): with four trusted members, three
-// voting for the root is enough and two is not, however much validator
-// power agrees (here all of it, and every license holder too).
-func TestV4_3TrustedThresholdIs75Percent(t *testing.T) {
-	require.True(t, DistroConfig().Voting.Groups.Trusted.Threshold.Equal(math.LegacyMustNewDecFromStr("0.75")), "the trusted threshold is 0.75")
+// The trusted threshold is 0.51 (TSC design decision D-25 of 2026-12-21):
+// with five trusted members, three voting for the root is enough and two is
+// not, however much validator power agrees (here all of it, and every
+// license holder too).
+func TestV4_3TrustedThresholdIs51Percent(t *testing.T) {
+	require.True(t, DistroConfig().Voting.Groups.Trusted.Threshold.Equal(math.LegacyMustNewDecFromStr("0.51")), "the trusted threshold is 0.51")
 	for _, tc := range []struct {
 		trusted  int
 		approved bool
 	}{
-		{4, true},
+		{5, true},
 		{3, true},
 		{2, false},
 	} {
-		t.Run(fmt.Sprintf("4 members, %d vote", tc.trusted), func(t *testing.T) {
-			require.Equal(t, tc.approved, launchGroupsApprove(t, 4, 1, tc.trusted, 60))
+		t.Run(fmt.Sprintf("5 members, %d vote", tc.trusted), func(t *testing.T) {
+			require.Equal(t, tc.approved, launchGroupsApprove(t, 5, 1, tc.trusted, 60))
 		})
 	}
 }
 
 // The launch groups' thresholds as the tally applies them (TSC D-10 to
-// D-12): validator power at 51% of the eligible power is enough and just
-// under it is not; three of four trusted members is enough and two is not.
+// D-12, D-25): validator power at 51% of the eligible power is enough and
+// just under it is not; three of five trusted members is enough and two is
+// not, and of 100 members 51 is enough and 50 is not.
 // The chain tests above run one validator, so the validator split is
 // checked here against the module's own rule.
 func TestDistroLaunchThresholds(t *testing.T) {
 	g := DistroConfig().Voting.Groups
 	require.True(t, g.Validator.Threshold.Equal(math.LegacyMustNewDecFromStr("0.51")), "the validator threshold is 0.51")
+	require.True(t, g.Trusted.Threshold.Equal(math.LegacyMustNewDecFromStr("0.51")), "the trusted threshold is 0.51")
 	require.NoError(t, distrotypes.ValidateVoterGroupSettings(g))
-	eligible := distrotypes.EligibleTotals{LicenseWeight: math.LegacyNewDec(20_000), ValidatorPower: math.NewInt(10_000),
-		Stake: math.NewInt(1_000_000), TrustedMemberCount: 4}
 	for _, tc := range []struct {
 		name    string
 		power   int64
+		members uint64
 		trusted uint64
 		met     bool
 	}{
-		{"51% of the power, every trusted member", 5_100, 4, true},
-		{"50.99% of the power, every trusted member", 5_099, 4, false},
-		{"all the power, 3 of 4 trusted members", 10_000, 3, true},
-		{"all the power, 2 of 4 trusted members", 10_000, 2, false},
-		{"51% of the power, 3 of 4 trusted members", 5_100, 3, true},
+		{"51% of the power, every trusted member", 5_100, 5, 5, true},
+		{"50.99% of the power, every trusted member", 5_099, 5, 5, false},
+		{"all the power, 3 of 5 trusted members", 10_000, 5, 3, true},
+		{"all the power, 2 of 5 trusted members", 10_000, 5, 2, false},
+		{"51% of the power, 3 of 5 trusted members", 5_100, 5, 3, true},
+		{"all the power, 1 of 2 trusted members", 10_000, 2, 1, false},
+		{"all the power, 51 of 100 trusted members", 10_000, 100, 51, true},
+		{"all the power, 50 of 100 trusted members", 10_000, 100, 50, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			eligible := distrotypes.EligibleTotals{LicenseWeight: math.LegacyNewDec(20_000), ValidatorPower: math.NewInt(10_000),
+				Stake: math.NewInt(1_000_000), TrustedMemberCount: tc.members}
 			rt := distrotypes.RootTally{LicenseWeight: math.LegacyZeroDec(), ValidatorPower: math.NewInt(tc.power),
 				Stake: math.ZeroInt(), TrustedVotes: tc.trusted}
 			require.Equal(t, tc.met, distrotypes.RootMeetsGroups(rt, eligible, g))

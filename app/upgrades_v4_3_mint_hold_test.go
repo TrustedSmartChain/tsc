@@ -136,7 +136,7 @@ func TestV4_3FirstDateSeveralDaysLater(t *testing.T) {
 }
 
 // With the supply at or above the schedule's total, nothing is minted
-// (testnet's case), and the supply is as it was.
+// (the running testnet's case), and the supply is as it was.
 func TestV4_3MintsNothingAtOrAboveTheLimit(t *testing.T) {
 	for _, over := range []int64{0, 1, 1_000_000} {
 		env, ctx, _ := setupV4_3(t)
@@ -196,27 +196,16 @@ func TestV4_3RefusesBadReceivingAddress(t *testing.T) {
 	})
 }
 
-// useDistroChainConfig builds the apps the test makes after it with the
-// distro config of chainID (DistroConfigFor), as a node of that chain is
-// built, whatever chain the test app itself runs.
-func useDistroChainConfig(t *testing.T, chainID string) {
-	t.Helper()
-	prev := distroConfig
-	t.Cleanup(func() { distroConfig = prev })
-	distroConfig = func(string) (distrotypes.Config, error) { return prev(chainID) }
-}
-
 // The networks' values: mainnet refuses while its first date is unset, and
-// with one set its owner is its table entry, its supply check is on with
-// base 0 and it has no trusted member; an app built with another chain's
-// supply check refuses; a network with no owner in the table refuses;
-// testnet's removed module started on 2025-07-22, its owner is its table
-// entry, its supply check is off, and with its supply above TSC's schedule
-// total nothing is minted, while with its supply between its old limit and
-// that total the upgrade refuses to mint more than its old schedule allowed.
+// with one set its owner is its table entry and it has no trusted member; a
+// network with no owner in the table refuses; mainnet's removed module must
+// have started on 2025-03-29. A table network whose removed module started
+// later (testnet's did, 2025-07-22; this one is the test's own) has a lower
+// old limit than TSC's schedule total: with its supply above that total
+// nothing is minted, while with its supply between the two the upgrade
+// refuses to mint more than its old schedule allowed.
 func TestV4_3NetworkValues(t *testing.T) {
 	t.Run("mainnet first date not set", func(t *testing.T) {
-		useDistroChainConfig(t, "tsc_87878-1")
 		env, ctx, _ := setupV4_3(t)
 		// This build sets mainnet's first date (2027-01-01); clear it to
 		// check the refusal of a build without one.
@@ -224,7 +213,6 @@ func TestV4_3NetworkValues(t *testing.T) {
 		requireV4_3Refused(t, env.app, ctx.WithChainID("tsc_87878-1"), "the distro first date of mainnet (chain tsc_87878-1) is not set in this build")
 	})
 	t.Run("mainnet", func(t *testing.T) {
-		useDistroChainConfig(t, "tsc_87878-1")
 		env, ctx, _ := setupV4_3(t)
 		setDistroNetworkFirstDate(t, "mainnet", v4_3FirstDate)
 		ctx = ctx.WithChainID("tsc_87878-1")
@@ -235,26 +223,16 @@ func TestV4_3NetworkValues(t *testing.T) {
 		gs, err := env.app.DistroKeeper.ExportGenesis(ctx)
 		require.NoError(t, err)
 		require.Empty(t, gs.TrustedMembers, "no trusted member on mainnet either: they are added by message on upgrade day")
-		supply := env.app.DistroKeeper.GetConfig().Supply
-		require.True(t, supply.Check, "mainnet's supply check is on")
-		require.True(t, supply.Base.IsZero(), "mainnet's supply base is 0")
-	})
-	t.Run("mainnet on an app built without its supply check", func(t *testing.T) {
-		env, ctx, _ := setupV4_3(t)
-		setDistroNetworkFirstDate(t, "mainnet", v4_3FirstDate)
-		requireV4_3Refused(t, env.app, ctx.WithChainID("tsc_87878-1"),
-			"the app was built with the distro supply check false and base 0, but chain tsc_87878-1 has check true and base 0")
 	})
 	t.Run("owner not set", func(t *testing.T) {
 		env, ctx, _ := setupV4_3(t)
 		addDistroNetwork(t, distroNetwork{
 			name: "ownerless", chainID: "tsc_99999-1",
-			firstDate: v4_3FirstDate, oldStartDate: "2025-03-29", supplyBase: "0",
+			firstDate: v4_3FirstDate, oldStartDate: "2025-03-29",
 		})
 		requireV4_3Refused(t, env.app, ctx.WithChainID("tsc_99999-1"), "the distro module owner of ownerless (chain tsc_99999-1) is not set in this build")
 	})
 	t.Run("mainnet start date", func(t *testing.T) {
-		useDistroChainConfig(t, "tsc_87878-1")
 		env, ctx, _ := setupV4_3(t)
 		setDistroNetworkFirstDate(t, "mainnet", v4_3FirstDate)
 		p := removedDistroParams()
@@ -262,18 +240,23 @@ func TestV4_3NetworkValues(t *testing.T) {
 		setRemovedDistroState(t, env.app, ctx, p)
 		requireV4_3Refused(t, env.app, ctx.WithChainID("tsc_87878-1"), "distribution_start_date is 2025-07-22; on this chain it must be 2025-03-29")
 	})
-	t.Run("testnet start date", func(t *testing.T) {
+	// lateOwner is the test network's owner, a key made up for the test.
+	lateOwner := sdk.AccAddress([]byte("v4.3 late net owner.")).String()
+	addLate := func(t *testing.T, firstDate string) {
+		addDistroNetwork(t, distroNetwork{name: "late", chainID: "tsc_7777-1", firstDate: firstDate, oldStartDate: "2025-07-22", owner: lateOwner})
+	}
+	t.Run("a later old start date", func(t *testing.T) {
 		env, ctx, _ := setupV4_3(t)
-		setDistroNetworkFirstDate(t, "testnet", v4_3FirstDate)
-		requireV4_3Refused(t, env.app, ctx.WithChainID("tsc_8878788-4"), "distribution_start_date is 2025-03-29; on this chain it must be 2025-07-22")
+		addLate(t, v4_3FirstDate)
+		requireV4_3Refused(t, env.app, ctx.WithChainID("tsc_7777-1"), "distribution_start_date is 2025-03-29; on this chain it must be 2025-07-22")
 	})
-	// testnetState is a testnet-shaped chain upgrading on 2026-12-09 with
-	// first date 2026-12-11, its supply raised to supply.
-	testnetState := func(t *testing.T, supply func(old, schedule math.Int) math.Int) (*gaslessEnv, sdk.Context, math.Int, math.Int) {
+	// lateState is such a chain upgrading on 2026-12-09 with first date
+	// 2026-12-11, its supply raised to supply.
+	lateState := func(t *testing.T, supply func(old, schedule math.Int) math.Int) (*gaslessEnv, sdk.Context, math.Int, math.Int) {
 		env, ctx, _ := setupV4_3At(t, "2026-12-11", time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC))
 		chainApp := env.app
-		setDistroNetworkFirstDate(t, "testnet", "2026-12-11")
-		ctx = ctx.WithChainID("tsc_8878788-4").WithEventManager(sdk.NewEventManager())
+		addLate(t, "2026-12-11")
+		ctx = ctx.WithChainID("tsc_7777-1").WithEventManager(sdk.NewEventManager())
 		p := removedDistroParams()
 		p.DistributionStartDate = "2025-07-22"
 		setRemovedDistroState(t, chainApp, ctx, p)
@@ -281,12 +264,12 @@ func TestV4_3NetworkValues(t *testing.T) {
 		require.NoError(t, err)
 		schedule, err := DistroLimitRules.AllocationThroughDay(dayOf(t, "2026-12-10"))
 		require.NoError(t, err)
-		require.True(t, schedule.GT(old), "testnet's old schedule started later")
+		require.True(t, schedule.GT(old), "the old schedule started later")
 		raiseSupply(t, chainApp, ctx, supply(old, schedule).Sub(chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount))
 		return env, ctx.WithEventManager(sdk.NewEventManager()), old, schedule
 	}
-	t.Run("testnet", func(t *testing.T) {
-		env, ctx, _, schedule := testnetState(t, func(_, schedule math.Int) math.Int { return schedule.AddRaw(1) })
+	t.Run("supply above the schedule's total", func(t *testing.T) {
+		env, ctx, _, schedule := lateState(t, func(_, schedule math.Int) math.Int { return schedule.AddRaw(1) })
 		chainApp := env.app
 		supply := chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount
 
@@ -294,7 +277,7 @@ func TestV4_3NetworkValues(t *testing.T) {
 
 		params, err := chainApp.DistroKeeper.GetParams(ctx)
 		require.NoError(t, err)
-		require.Equal(t, "tsc1a467v4dw9xrtn6ktur2parfxqnd03999u9h9hn", params.Owner)
+		require.Equal(t, lateOwner, params.Owner)
 		require.Equal(t, supply, chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount)
 		require.Equal(t, schedule.AddRaw(1), supply)
 		require.Empty(t, remainderMintEvents(ctx))
@@ -303,17 +286,54 @@ func TestV4_3NetworkValues(t *testing.T) {
 		require.Empty(t, gs.Grants)
 		require.Empty(t, gs.TrustedMembers)
 		require.Equal(t, DistroParams().Voting, params.Voting, "the voter groups are DistroParams'")
-		require.False(t, chainApp.DistroKeeper.GetConfig().Supply.Check, "testnet's supply check is off")
 	})
-	// Testnet's old schedule started on 2025-07-22, so TSC's schedule total
-	// through the day before its first date is above what its old module
-	// allowed. With the supply between the two, the upgrade would mint past
-	// the old schedule's limit: it refuses, leaving the state as it was.
-	t.Run("testnet supply below the schedule's total", func(t *testing.T) {
-		env, ctx, old, schedule := testnetState(t, func(old, _ math.Int) math.Int { return old })
+	// With the supply between the two, the upgrade would mint past the old
+	// schedule's limit: it refuses, leaving the state as it was.
+	t.Run("supply below the schedule's total", func(t *testing.T) {
+		env, ctx, old, schedule := lateState(t, func(old, _ math.Int) math.Int { return old })
 		err := requireV4_3Refused(t, env.app, ctx, "is above the removed distro module's own limit")
 		require.ErrorContains(t, err, fmt.Sprintf("TSC's schedule total through that day, %s, is above the removed distro module's own limit, %s, by %s; minting more than the old schedule allowed needs a decision",
 			schedule, old, schedule.Sub(old)))
+	})
+}
+
+// The public testnet, tsc_8878788-4, is not in the network table (the TSC
+// design's task T-21): it behaves as any chain outside it. Its removed
+// module must have started on 2025-03-29, mainnet's date (the one running
+// today, started on 2025-07-22, is refused), its owner is x/license's, its
+// first date and timing params come from the build, and algorithm 2 takes
+// effect on that first date.
+func TestV4_3PublicTestnetIsOutsideTheTable(t *testing.T) {
+	const testnet = "tsc_8878788-4"
+	require.Nil(t, distroNetworkOf(testnet))
+	t.Run("the running testnet's old start date", func(t *testing.T) {
+		env, ctx, _ := setupV4_3(t)
+		p := removedDistroParams()
+		p.DistributionStartDate = "2025-07-22"
+		setRemovedDistroState(t, env.app, ctx, p)
+		requireV4_3Refused(t, env.app, ctx.WithChainID(testnet), "distribution_start_date is 2025-07-22; on this chain it must be 2025-03-29")
+	})
+	t.Run("relaunched", func(t *testing.T) {
+		env, ctx, _ := setupV4_3(t)
+		useDistroLocalUpgradeValues(t, "", "approval.voting_period=1h")
+		ctx = ctx.WithChainID(testnet)
+		applyV4_3(t, env.app, ctx)
+		params, err := env.app.DistroKeeper.GetParams(ctx)
+		require.NoError(t, err)
+		lp, err := env.app.LicenseKeeper.GetParams(ctx)
+		require.NoError(t, err)
+		require.Equal(t, lp.Owner, params.Owner, "x/license's owner, as on any chain outside the table")
+		require.Equal(t, time.Hour, params.Approval.VotingPeriod, "the build's timing params apply")
+		first := dayOf(t, v4_3FirstDate)
+		require.Equal(t, first, env.app.distroFirstDay, "the build's first date")
+		for _, dt := range env.app.DistroKeeper.TypeDefinitions().List() {
+			require.Equal(t, first, dt.StartDay, dt.Id)
+		}
+		n, ok := env.app.DistroKeeper.TypeDefinitions().AlgorithmFor(first)
+		require.True(t, ok)
+		require.Equal(t, DistroAlgorithm, n, "algorithm 2 from the first date")
+		_, ok = env.app.DistroKeeper.TypeDefinitions().AlgorithmFor(first - 1)
+		require.False(t, ok, "no algorithm before it")
 	})
 }
 

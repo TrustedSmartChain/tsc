@@ -25,8 +25,8 @@ import (
 	"github.com/nodelabs-sdk/nodelabs/x/distro/networktest"
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 
-	nanorewardskeeper "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/keeper"
-	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
+	tscdistrokeeper "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/keeper"
+	tscdistrotypes "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
 	"github.com/TrustedSmartChain/tsc/v4/emission"
@@ -71,7 +71,7 @@ func distroDefinitions(firstDay uint32) distrotypes.Definitions {
 	return distrotypes.Definitions{
 		Config:         DistroConfig(),
 		Algorithms:     DistroAlgorithms(firstDay),
-		ClaimCheck:     nanorewardskeeper.Keeper{},
+		ClaimCheck:     tscdistrokeeper.Keeper{},
 		NetworkActions: DistroNetworkActions(),
 	}
 }
@@ -104,8 +104,7 @@ func writtenDistroSchedule(t *testing.T) []networktest.ScheduleAmount {
 // The module's test helper (networktest.CheckNetwork) on TSC's config,
 // algorithms, limit rules, summary check and written schedule amounts, with
 // the algorithms compared with the written-out copy (D-192), and on the
-// genesis the v4.3 upgrade builds for mainnet and testnet and the default
-// genesis. On mainnet the copy's effective date is written as a number,
+// genesis the v4.3 upgrade builds for mainnet and the default genesis. On mainnet the copy's effective date is written as a number,
 // 20819, 2027-01-01 (D-9), so the code's date for mainnet is checked too. The
 // other first dates (each set in distroNetworks, a local chain's, dates
 // across precision steps) check the rest of the network for an algorithm
@@ -118,9 +117,10 @@ func TestDistroNetworkCheck(t *testing.T) {
 	mainnetDay, err := distroFirstDay("tsc_87878-1", func() (time.Time, bool) { return time.Time{}, false }, time.Now())
 	require.NoError(t, err)
 	require.NoError(t, check(mainnetDay, writtenDistroAlgorithms(20819), DistroGenesis()))
-	// The genesis the v4.3 upgrade gives the module on mainnet and testnet:
-	// TSC's params with the network's owner, no snapshot.
-	for _, chainID := range []string{"tsc_87878-1", "tsc_8878788-4"} {
+	// The genesis the v4.3 upgrade gives the module on mainnet, the one
+	// network in the table: TSC's params with the network's owner, no
+	// snapshot.
+	for _, chainID := range []string{"tsc_87878-1"} {
 		n := distroNetworkOf(chainID)
 		require.NotNil(t, n, chainID)
 		require.NotEmpty(t, n.owner, chainID)
@@ -210,7 +210,7 @@ func TestDistroNetworkCheck(t *testing.T) {
 
 // The chain's distribution type and reward type ids are emission's, the ids
 // its summary check knows, and the ones the algorithms list: a change to
-// either side fails here. network.node.nano is also x/nanorewards' id, which
+// either side fails here. network.node.nano is also x/tscdistro's id, which
 // its claim check matches.
 func TestDistroTypeIDsAreEmissions(t *testing.T) {
 	require.Equal(t, "network", emission.DistributionTypeNetwork)
@@ -227,7 +227,7 @@ func TestDistroTypeIDsAreEmissions(t *testing.T) {
 		require.Equal(t, pair[0], pair[1], "emission's id")
 		require.Equal(t, pair[1], pair[2], "the app's id is emission's")
 	}
-	require.Equal(t, nanorewardstypes.NanoRewardType, emission.RewardTypeNetworkNodeNano)
+	require.Equal(t, tscdistrotypes.NanoRewardType, emission.RewardTypeNetworkNodeNano)
 
 	// Every reward type the algorithm lists for a type is one emission's
 	// summary check accepts for it, and every one it accepts is listed: a
@@ -284,14 +284,25 @@ func TestDistroNetworkDefinition(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, DistroAlgorithm, n)
 
-	// TSC's own action, unscoped (section 6), which the distro module
-	// accepts as a network action.
-	require.Equal(t, []distrotypes.NetworkAction{{Name: "tsc.rewards.nano.release", Scoped: false}}, DistroNetworkActions())
+	// TSC's own actions, unscoped (sections 6 and 10), which the distro
+	// module accepts as network actions: its naming rule takes them, and
+	// "wallet" is no longer a category the module keeps for itself (its
+	// D-204), though these start with "tsc".
+	require.Equal(t, []distrotypes.NetworkAction{
+		{Name: "tsc.rewards.nano.release", Scoped: false},
+		{Name: "tsc.rewards.wallet.hold", Scoped: false},
+		{Name: "tsc.rewards.wallet.release", Scoped: false},
+	}, DistroNetworkActions())
 	require.NoError(t, distrotypes.ValidateNetworkActions(DistroNetworkActions()))
+	for _, a := range DistroNetworkActions() {
+		require.NoError(t, distrotypes.ValidateActionName(a.Name), a.Name)
+	}
+	require.NotContains(t, distrotypes.ModuleActionCategories, "wallet")
 
 	p := DistroParams()
-	require.Equal(t, 24*time.Hour, p.Approval.VotingPeriod)
+	require.Equal(t, 4*time.Hour, p.Approval.VotingPeriod)
 	require.Equal(t, 48*time.Hour, p.Finalization.ChallengePeriod)
+	require.Equal(t, 72*time.Hour, p.Finalization.MinChallengeWindow)
 	require.Equal(t, uint32(5), p.Voting.Agents.MaxVotesPerRound)
 	require.Equal(t, uint32(10), p.Voting.Agents.MaxChangesPerDay)
 
@@ -440,19 +451,9 @@ var distroNetworksPin = map[string]distroNetwork{
 		firstDate:    "2027-01-01", // TSC design decision D-9
 		oldStartDate: "2025-03-29",
 		owner:        "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl",
-		// The supply check on, base 0 (the TSC design's Technical
-		// reference, section 3).
-		supplyCheck: true,
-		supplyBase:  "0",
 	},
-	"tsc_8878788-4": {
-		name: "testnet", chainID: "tsc_8878788-4",
-		firstDate:    "", // TO SET AT RELEASE
-		oldStartDate: "2025-07-22",
-		owner:        "tsc1a467v4dw9xrtn6ktur2parfxqnd03999u9h9hn",
-		supplyCheck:  false,
-		supplyBase:   "0",
-	},
+	// The public testnet is not in the table (the TSC design's task T-21):
+	// it is relaunched from genesis and takes its values from its build.
 }
 
 // TestDistroFirstDates pins the network table, and checks how a chain ID
@@ -490,7 +491,7 @@ func TestDistroFirstDates(t *testing.T) {
 
 	// The old start date each chain's upgrade expects: the network's, or
 	// the coded origin for a chain not in the table.
-	for chainID, want := range map[string]string{"tsc_87878-1": "2025-03-29", "tsc_8878788-4": "2025-07-22", "tsc_8878788-1": "2025-03-29", "chain-test": "2025-03-29"} {
+	for chainID, want := range map[string]string{"tsc_87878-1": "2025-03-29", "tsc_8878788-4": "2025-03-29", "tsc_8878788-5": "2025-03-29", "tsc_8878788-1": "2025-03-29", "chain-test": "2025-03-29"} {
 		d, err := distroOldStartDay(chainID)
 		require.NoError(t, err, chainID)
 		require.Equal(t, want, distrotypes.DateFromDay(d), chainID)
@@ -500,19 +501,21 @@ func TestDistroFirstDates(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, DistroOriginDay, mainnetOld, "mainnet's oldStartDate and DistroOriginDay must be the same day")
 
-	// An unset entry makes the upgrade refuse on that chain.
+	// An unset entry makes the upgrade refuse on that chain (none is unset
+	// today; a network added to the table before its date is chosen).
 	for _, n := range distroNetworks {
-		if n.firstDate == "" {
-			require.ErrorContains(t, checkDistroFirstDay(n.chainID, dayOf(t, "2027-01-10"), time.Date(2027, 1, 9, 12, 0, 0, 0, time.UTC)),
-				"is not set in this build", n.name)
-		}
+		require.NotEmpty(t, n.firstDate, n.name)
 	}
+	addDistroNetwork(t, distroNetwork{name: "unset", chainID: "tsc_7777-1", oldStartDate: "2025-03-29", owner: distroNetworksPin["tsc_87878-1"].owner})
+	require.ErrorContains(t, checkDistroFirstDay("tsc_7777-1", dayOf(t, "2027-01-10"), time.Date(2027, 1, 9, 12, 0, 0, 0, time.UTC)),
+		"is not set in this build")
 
 	// Only the full chain ID finds an entry: another revision of the same
 	// chain (devnet and the local scripts' tsc_8878788-1, a testnet
-	// relaunched from genesis) is another chain.
+	// relaunched from genesis) is another chain. The public testnet's,
+	// tsc_8878788-4, is in no entry: it is a chain outside the table.
 	for chainID, want := range map[string]string{
-		"tsc_87878-1": "mainnet", "tsc_8878788-4": "testnet",
+		"tsc_87878-1": "mainnet", "tsc_8878788-4": "",
 		"tsc_87878-2": "", "tsc_8878788-1": "", "tsc_8878788-5": "",
 		"tsc_878780-1": "", "tsc_9000-1": "", "localchain_9000-2": "", "chain-test": "", "": "",
 	} {
@@ -545,7 +548,9 @@ func TestDistroFirstDates(t *testing.T) {
 	require.Equal(t, "2027-02-03", day("tsc_8878788-1", noGenesis))
 	// An unset entry falls back to the same rule, so a chain begun from
 	// genesis with that ID still starts.
-	setDistroNetworkFirstDate(t, "testnet", "")
+	require.Equal(t, "2027-02-03", day("tsc_7777-1", noGenesis))
+	// The public testnet takes the local rule like any chain outside the
+	// table.
 	require.Equal(t, "2027-02-03", day("tsc_8878788-4", noGenesis))
 
 	// A set entry is its chain's date, never the local rule's, and only for
@@ -811,15 +816,15 @@ func TestDistroValidateGenesisWithoutChain(t *testing.T) {
 			throwaway.AppCodec(), throwaway.TxConfig(), throwaway.AppCodec().MustMarshalJSON(&gs))
 	}
 	grantee := sdk.AccAddress(make([]byte, 20)).String()
-	require.NoError(t, validateGrants(accesstypes.Grant{Grantee: grantee, Action: nanorewardstypes.ActionRelease}))
+	require.NoError(t, validateGrants(accesstypes.Grant{Grantee: grantee, Action: tscdistrotypes.ActionRelease}))
 	require.NoError(t, validateGrants(
-		accesstypes.Grant{Grantee: grantee, Action: nanorewardstypes.ActionRelease},
+		accesstypes.Grant{Grantee: grantee, Action: tscdistrotypes.ActionRelease},
 		accesstypes.Grant{Grantee: grantee, Action: distrotypes.ActionTrustedAdd}))
-	require.ErrorContains(t, validateGrants(accesstypes.Grant{Grantee: grantee, Action: nanorewardstypes.ActionRelease, Scope: DistroTypeNetwork}), "module-wide")
+	require.ErrorContains(t, validateGrants(accesstypes.Grant{Grantee: grantee, Action: tscdistrotypes.ActionRelease, Scope: DistroTypeNetwork}), "module-wide")
 	require.ErrorContains(t, validateGrants(accesstypes.Grant{Grantee: grantee, Action: "tsc.rewards.unknown"}), "vocabulary")
 	require.Error(t, validateGrants(
-		accesstypes.Grant{Grantee: grantee, Action: nanorewardstypes.ActionRelease},
-		accesstypes.Grant{Grantee: grantee, Action: nanorewardstypes.ActionRelease}), "a duplicate")
+		accesstypes.Grant{Grantee: grantee, Action: tscdistrotypes.ActionRelease},
+		accesstypes.Grant{Grantee: grantee, Action: tscdistrotypes.ActionRelease}), "a duplicate")
 }
 
 // An app that knows its chain validates a distro genesis against its types:

@@ -32,7 +32,9 @@ func TestV4_3RefusesParamsOtherThanTSCs(t *testing.T) {
 		{"another destination", func(p *distrotypes.Params) {
 			p.Challenges.Slashing.Destination = distrotypes.SlashDestination_SLASH_DESTINATION_BURN
 		}, "the stored distro params are not TSC's"},
-		{"another voting period", func(p *distrotypes.Params) { p.Approval.VotingPeriod = 25 * time.Hour }, "the stored distro params are not TSC's"},
+		{"another voting period", func(p *distrotypes.Params) { p.Approval.VotingPeriod = 5 * time.Hour }, "the stored distro params are not TSC's"},
+		{"another challenge window", func(p *distrotypes.Params) { p.Finalization.MinChallengeWindow = 96 * time.Hour }, "the stored distro params are not TSC's"},
+		{"no challenge window", func(p *distrotypes.Params) { p.Finalization.MinChallengeWindow = 0 }, "the stored distro params are not TSC's"},
 		{"another agent limit", func(p *distrotypes.Params) { p.Voting.Agents.MaxVotesPerRound = 4 }, "the stored distro params are not TSC's"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

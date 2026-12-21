@@ -16,12 +16,15 @@
 #   4. a binary built with a first date the day before the upgrade day and
 #      no snapshot height is started first and must refuse the upgrade
 #      (WRONG_DATE_CHECK=false skips this);
-#   5. the binary built from this working tree takes over, applies the
+#   5. the binary built from this working tree takes over, adds the
+#      tscdistro store as it loads the last v4.2 commit, applies the
 #      upgrade and keeps producing blocks;
 #   6. the result is checked against what the handler must leave (see the
 #      "Verifying" steps), the launch-day trusted members are added by grant
 #      and message, and a Nano reward release is made by grant and
-#      MsgReleaseNanoRewards; the script fails on any miss.
+#      MsgReleaseNanoRewards (x/tscdistro) and read back, also at past
+#      heights, and a wallet is held and released by grant and
+#      MsgHoldWallets / MsgReleaseWallets; the script fails on any miss.
 #
 # Usage:
 #   OLD_BINARY=/path/to/tscd-v4.2.0 bash scripts/test_upgrade_v4_3.sh
@@ -62,7 +65,7 @@
 # after the upgrade that the day did not change.
 #
 # The chain ID must not be in the distro first-date table
-# (app/distro_first_dates.go: tsc_87878-1, tsc_8878788-4): such a chain takes
+# (app/distro_first_dates.go: tsc_87878-1 alone): such a chain takes
 # its first date, snapshot heights and timing overrides from the build
 # (DISTRO_LOCAL_FIRST_DATE, DISTRO_LOCAL_SNAPSHOT_HEIGHTS,
 # DISTRO_LOCAL_PARAMS), which is what makes this rehearsal possible.

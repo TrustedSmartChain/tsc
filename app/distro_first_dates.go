@@ -9,17 +9,16 @@ import (
 	"strings"
 	"time"
 
-	"cosmossdk.io/math"
-
 	servertypes "github.com/cosmos/cosmos-sdk/server/types"
 
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 )
 
-// One binary runs every TSC network. The networks upgrade to v4.3 on
-// different days, and differ in a few launch values (the first date, the old
-// module's start date, the distro owner and the distro supply check), so
-// these are looked up by chain ID.
+// One binary runs every TSC network. A network in distroNetworks has its
+// launch values (the first date, the old module's start date and the distro
+// owner) looked up by chain ID. The table holds mainnet alone: every other
+// chain, the public testnet among them, takes its values from its build, as
+// below.
 //
 // On a network in distroNetworks the distro types start on the day the
 // v4.3 upgrade lands or later, never before it. The v4.3 handler mints the
@@ -33,17 +32,26 @@ import (
 // network's first date, snapshots or params.
 //
 // A chain not in the table (a local chain, or a throwaway test network such
-// as a copy of mainnet's state under a new chain ID) takes everything from
+// as a copy of mainnet's state under a new chain ID, or the public testnet,
+// relaunched from genesis under a new revision) takes everything from
 // build-time values instead: its first date (DistroLocalFirstDate), and,
 // when that date is before the upgrade day, one snapshot height for each
 // date from the first date through the day before the upgrade day
 // (DistroLocalSnapshotHeights). The upgrade then starts the module with
 // those dates already ended, and the upgrade block opens every one of them
 // for voting. Such a chain can also shorten or lengthen the timing params
-// the upgrade writes (DistroLocalParams), and turn on the distro supply
-// check with a base of its own (DistroLocalSupply). The same rule about the remainder
-// mint applies: the new module pays every date from the first date, whether
-// or not the removed module had paid it.
+// the upgrade writes (DistroLocalParams). Algorithm 2 takes effect on its
+// first date, as on mainnet's (DistroAlgorithms). The same rule about the
+// remainder mint applies: the new module pays every date from the first
+// date, whether or not the removed module had paid it.
+//
+// Every chain's claims are checked against TSC's schedule: the aTSC supply
+// after a paying claim must be within the schedule's total through the day
+// before (the module's D-164). A chain whose supply is above that total, a
+// genesis supply larger than the schedule's total through the day before
+// its first date for instance, has every paying claim refused until the
+// schedule catches up. A test chain is therefore started with a genesis
+// supply at most that total.
 //
 // A first date equal to the upgrade day has one exposure. The removed
 // module minted by signature (MsgMint) for dates up to the day of the block
@@ -79,18 +87,14 @@ type distroNetwork struct {
 	// the network's own admin key. Empty means not chosen: the v4.3
 	// upgrade then refuses to run on the network.
 	owner string
-	// supplyCheck is the distro config's supply.check on the network: when
-	// on, each paying claim must leave the aTSC supply within supplyBase
-	// plus the schedule's total through the day before (the module's D-164).
-	// Turn it on only where nothing but the distro module mints aTSC.
-	supplyCheck bool
-	// supplyBase is the distro config's supply.base on the network, in aTSC,
-	// written as a plain non-negative integer: the supply the schedule's
-	// totals do not include. "0" when they include all of it.
-	supplyBase string
 }
 
-// distroNetworks is the table of the networks' v4.3 values.
+// distroNetworks is the table of the networks' v4.3 values: mainnet alone.
+// The public testnet is not in it (the TSC design's task T-21): the one
+// running today, tsc_8878788-4, started with more aTSC than the schedule
+// allows, so its claims would fail, and it is to be relaunched from genesis
+// under a new revision, which, like any chain outside the table, takes its
+// first date, snapshot heights and timing params from its build.
 //
 // A firstDate is also the day TSC's algorithm 2 takes effect on the network
 // (DistroAlgorithms), so both types start on it. Each firstDate must be the
@@ -99,15 +103,9 @@ type distroNetwork struct {
 // design's start date for both types (TSC design decision D-9); its v4.3
 // upgrade lands in December 2026, before that date, so it seeds no
 // snapshots, and the handler mints TSC's schedule through 2026-12-31
-// (D-14). Testnet's is still to set (TO SET AT RELEASE): until
-// it is, testnet refuses the upgrade.
-// The supply check is on for mainnet, with base 0 (the TSC design's
-// Technical reference, section 3: x/distro v2 is the only minter of aTSC,
-// and the v4.3 upgrade's last mint brings the supply to the schedule's total
-// through the day before the first date, so the schedule's totals count all
-// of it; the design marks base 0 "to confirm" by the burn check). It is off
-// on testnet, whose old module started on another date, so its supply does
-// not follow the schedule.
+// (D-14). x/distro v2 is then the only minter of aTSC, and the supply is
+// the schedule's total through the day before the first date, as the
+// module's supply check needs.
 // TestDistroFirstDates pins the table, so changing a value means editing it
 // there too.
 //
@@ -122,23 +120,13 @@ var distroNetworks = []distroNetwork{
 		firstDate:    "2027-01-01", // TSC design decision D-9
 		oldStartDate: "2025-03-29",
 		owner:        "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl", // the owner of x/license and x/network on mainnet
-		supplyCheck:  true,
-		supplyBase:   "0",
-	},
-	{
-		name: "testnet", chainID: "tsc_8878788-4",
-		firstDate:    "", // TO SET AT RELEASE
-		oldStartDate: "2025-07-22",
-		owner:        "tsc1a467v4dw9xrtn6ktur2parfxqnd03999u9h9hn",
-		supplyCheck:  false,
-		supplyBase:   "0",
 	},
 }
 
 // The build-time values below apply only to a chain not in distroNetworks.
 // Each is a string the linker sets (-X), from the Makefile variable named
 // with it: `make build DISTRO_LOCAL_FIRST_DATE=... DISTRO_LOCAL_SNAPSHOT_HEIGHTS=...
-// DISTRO_LOCAL_PARAMS=... DISTRO_LOCAL_SUPPLY=...` passes
+// DISTRO_LOCAL_PARAMS=...` passes
 // -X github.com/TrustedSmartChain/tsc/v4/app.<name>=... for each one set.
 // Tests set them directly.
 
@@ -174,24 +162,20 @@ var DistroLocalSnapshotHeights = ""
 // the v4.3 upgrade writes on a chain not in distroNetworks: a comma-separated
 // list of key=duration, each key at most once, from approval.voting_period,
 // approval.min_interval, approval.tally_interval,
-// finalization.challenge_period and finalization.min_interval (the module's
-// own names), each duration in Go's form ("1h", "30m", "0s"). A key not
-// given keeps DistroParams' value. The params with the overrides must pass
-// the module's own validation (parseDistroLocalParams). The first tally time
-// of every date the upgrade block opens is fixed from the voting period in
-// force then, so an override applies to those dates too. Empty means none.
+// finalization.challenge_period, finalization.min_interval and
+// finalization.min_challenge_window (the module's own names), each duration
+// in Go's form ("1h", "30m", "0s"). A key not given keeps DistroParams'
+// value. The params with the overrides must pass the module's own
+// validation (parseDistroLocalParams): among its rules,
+// finalization.min_challenge_window is 0 or at least
+// approval.voting_period plus finalization.challenge_period, so a rehearsal
+// that shortens either period also sets the window (0 turns it off). The
+// node checks the value when it starts (checkDistroLocalParamsAtStart) and
+// again in the upgrade, and refuses to run with one it cannot use. The
+// first tally time of every date the upgrade block opens is fixed from the
+// voting period in force then, so an override applies to those dates too.
+// Empty means none.
 var DistroLocalParams = ""
-
-// DistroLocalSupply, Makefile DISTRO_LOCAL_SUPPLY, is the distro supply
-// check of a chain not in distroNetworks: a comma-separated list of
-// key=value from check (true or false) and base (the supply the schedule
-// does not count, in aTSC, a plain non-negative whole number: "0", not "00"
-// or "+0"), each key at most once. "check=true,base=N" turns the check on
-// with base N; "check=false" (with no base) is the same as empty. Empty
-// means off, with base 0: such a chain's supply need not follow TSC's
-// schedule. The config is built when the app starts, so a value that cannot
-// be read stops the node at start-up (parseDistroLocalSupply).
-var DistroLocalSupply = ""
 
 // distroNetworkOf returns the network of chainID, or nil for a chain not in
 // distroNetworks.
@@ -372,6 +356,7 @@ var distroLocalParamKeys = []struct {
 	{"approval.tally_interval", func(p *distrotypes.Params, d time.Duration) { p.Approval.TallyInterval = d }},
 	{"finalization.challenge_period", func(p *distrotypes.Params, d time.Duration) { p.Finalization.ChallengePeriod = d }},
 	{"finalization.min_interval", func(p *distrotypes.Params, d time.Duration) { p.Finalization.MinInterval = d }},
+	{"finalization.min_challenge_window", func(p *distrotypes.Params, d time.Duration) { p.Finalization.MinChallengeWindow = d }},
 }
 
 // distroParamOverride is one key=duration of DistroLocalParams.
@@ -405,7 +390,9 @@ func (o distroParamOverrides) String() string {
 // once, and a duration time.ParseDuration reads; then DistroParams with the
 // overrides must pass the module's validation (Params.Validate, which holds
 // each duration to its range: approval.voting_period 1h to 30 days, for
-// instance). Empty s is no override.
+// instance, and finalization.min_challenge_window 0 or from
+// approval.voting_period plus finalization.challenge_period up to 60 days).
+// Empty s is no override.
 func parseDistroLocalParams(s string) (distroParamOverrides, error) {
 	if s == "" {
 		return nil, nil
@@ -446,89 +433,24 @@ func parseDistroLocalParams(s string) (distroParamOverrides, error) {
 	return out, nil
 }
 
-// distroSupplyFor is the distro supply check of chainID: the network's
-// entry (supplyCheck, supplyBase), or, for a chain not in distroNetworks,
-// DistroLocalSupply, off with base 0 when it is empty. A chain with no
-// chain ID (the throwaway app the CLI builds) is not in the table.
-func distroSupplyFor(chainID string) (distrotypes.SupplyConfig, error) {
-	if n := distroNetworkOf(chainID); n != nil {
-		base, err := parseDistroSupplyBase(n.supplyBase)
-		if err != nil {
-			return distrotypes.SupplyConfig{}, fmt.Errorf("the distro supply base of %s (chain %s): %w", n.name, chainID, err)
-		}
-		return distrotypes.SupplyConfig{Check: n.supplyCheck, Base: base}, nil
+// checkDistroLocalParamsAtStart refuses, when the app starts, a
+// DistroLocalParams the v4.3 upgrade could not use on chainID, so a node
+// built with one stops at start-up with the reason instead of halting at the
+// upgrade: for a chain not in distroNetworks, parseDistroLocalParams must
+// accept it. A network in the table never reads it.
+func checkDistroLocalParamsAtStart(chainID string) error {
+	if distroNetworkOf(chainID) != nil {
+		return nil
 	}
-	return parseDistroLocalSupply(DistroLocalSupply)
-}
-
-// parseDistroLocalSupply parses s, DistroLocalSupply's form: empty or
-// "check=false" is off with base 0; "check=true,base=N" (keys in either
-// order) is on with base N. It refuses anything else, naming what is wrong:
-// an entry that is not key=value, a key other than check and base, a key
-// given twice, a check other than true or false, check=true without a base,
-// a base without check=true, and a base that is not a plain non-negative
-// whole number.
-func parseDistroLocalSupply(s string) (distrotypes.SupplyConfig, error) {
-	off := distrotypes.SupplyConfig{Check: false, Base: math.ZeroInt()}
-	if s == "" {
-		return off, nil
-	}
-	var check, base string
-	var haveCheck, haveBase bool
-	for i, entry := range strings.Split(s, ",") {
-		key, value, ok := strings.Cut(entry, "=")
-		if !ok {
-			return off, fmt.Errorf("DistroLocalSupply: entry %d, %q, is not key=value", i+1, entry)
-		}
-		switch key {
-		case "check":
-			if haveCheck {
-				return off, fmt.Errorf("DistroLocalSupply: check is given more than once")
-			}
-			check, haveCheck = value, true
-		case "base":
-			if haveBase {
-				return off, fmt.Errorf("DistroLocalSupply: base is given more than once")
-			}
-			base, haveBase = value, true
-		default:
-			return off, fmt.Errorf("DistroLocalSupply: entry %d, %q, has key %q; the keys are check and base", i+1, entry, key)
-		}
-	}
-	switch {
-	case !haveCheck:
-		return off, fmt.Errorf("DistroLocalSupply %q: check is required (check=true,base=N turns the supply check on)", s)
-	case check == "false":
-		if haveBase {
-			return off, fmt.Errorf("DistroLocalSupply %q: a base is given with check=false; give a base only with check=true", s)
-		}
-		return off, nil
-	case check != "true":
-		return off, fmt.Errorf("DistroLocalSupply: check is %q; it must be true or false", check)
-	case !haveBase:
-		return off, fmt.Errorf("DistroLocalSupply %q: check=true needs a base, the supply in aTSC the schedule does not count (base=0 if none)", s)
-	}
-	b, err := parseDistroSupplyBase(base)
-	if err != nil {
-		return off, fmt.Errorf("DistroLocalSupply: base: %w", err)
-	}
-	return distrotypes.SupplyConfig{Check: true, Base: b}, nil
-}
-
-// parseDistroSupplyBase reads a supply base in aTSC: a plain non-negative
-// whole number ("0", "1200"; not "", "-1", "+5", "01" or "1e18"), at most
-// 2^256 - 1.
-func parseDistroSupplyBase(s string) (math.Int, error) {
-	v, ok := math.NewIntFromString(s)
-	if !ok || v.IsNegative() || v.String() != s {
-		return math.Int{}, fmt.Errorf("%q is not a plain non-negative whole number of aTSC", s)
-	}
-	return v, nil
+	_, err := parseDistroLocalParams(DistroLocalParams)
+	return err
 }
 
 // distroOldStartDay is the removed distro module's distribution start day
 // the v4.3 upgrade expects on chainID: the network's oldStartDate, or
-// DistroOriginDay (2025-03-29) for a chain not in distroNetworks.
+// DistroOriginDay (2025-03-29) for a chain not in distroNetworks, the public
+// testnet among them (a relaunched testnet starts its removed module on
+// mainnet's date, the TSC design's task T-21).
 func distroOldStartDay(chainID string) (uint32, error) {
 	n := distroNetworkOf(chainID)
 	if n == nil {

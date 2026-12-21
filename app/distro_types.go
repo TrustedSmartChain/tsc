@@ -16,7 +16,7 @@ import (
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/emission"
-	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
+	tscdistrotypes "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types"
 )
 
 // TSC's distro network, in code (the distro module's coded config, its
@@ -31,7 +31,7 @@ const DistroRewardDenom = "aTSC"
 
 // The distribution types and reward types: emission's, so the algorithms the
 // distro module checks a summary against and the summary check (emission's
-// CheckSummary) name the same ids. network.node.nano is x/nanorewards' id,
+// CheckSummary) name the same ids. network.node.nano is x/tscdistro's id,
 // which its claim check matches; TestDistroTypeIDsAreEmissions pins it, and
 // the others, to emission's.
 const (
@@ -39,7 +39,7 @@ const (
 	DistroTypeStaking = emission.DistributionTypeStaking
 
 	DistroRewardNodeTrust                = emission.RewardTypeNetworkNodeTrust
-	DistroRewardNodeNano                 = nanorewardstypes.NanoRewardType
+	DistroRewardNodeNano                 = tscdistrotypes.NanoRewardType
 	DistroRewardStakingValidator         = emission.RewardTypeStakingValidator
 	DistroRewardStakingDelegator         = emission.RewardTypeStakingDelegator
 	DistroRewardStakingExtendedDelegator = emission.RewardTypeStakingExtendedDelegator
@@ -48,16 +48,18 @@ const (
 	// field, an optional date: the start date of the licenses that earned
 	// the reward, or no value once that date is released for the operator
 	// (the TSC design's Technical reference, section 4). A reward with a
-	// date is held by TSC's claim check (x/nanorewards) until that date is
+	// date is held by TSC's claim check (x/tscdistro) until that date is
 	// 90 days past and released; a reward with none is not checked.
-	DistroNanoHoldStartDateField = nanorewardstypes.HoldStartDateField
+	DistroNanoHoldStartDateField = tscdistrotypes.HoldStartDateField
 
 	// DistroTrustLicenseType and DistroNanoLicenseType are TSC's two node
-	// license types, the ones the license voter group weighs (DistroConfig).
-	// A Nano release needs an active DistroNanoLicenseType license with the
-	// released start date (x/nanorewards).
+	// license types, the ones the license voter group would weigh once an
+	// upgrade enables it (D-6, D-7; the group is disabled and has no weights
+	// in DistroVoterGroups). A Nano release needs an active
+	// DistroNanoLicenseType license with the released start date
+	// (x/tscdistro).
 	DistroTrustLicenseType = "tsc.node.trust"
-	DistroNanoLicenseType  = nanorewardstypes.NanoLicenseType
+	DistroNanoLicenseType  = tscdistrotypes.NanoLicenseType
 )
 
 // DistroMaxSupply is TSC's maximum supply, 21,000,000 TSC in aTSC: the
@@ -85,7 +87,7 @@ func DistroChallengeBond() sdk.Coin {
 	return sdk.NewCoin(DistroRewardDenom, math.NewIntWithDecimal(DistroChallengeBondTSC, 18))
 }
 
-// DistroConfig is TSC's coded distro config with the supply check off, every
+// DistroConfig is TSC's coded distro config, the same on every chain, every
 // value written out here rather than taken from the module's DefaultConfig,
 // so a change to the module's defaults cannot change TSC
 // (TestDistroConfigPin pins it). The values are the TSC design's (its
@@ -94,14 +96,21 @@ func DistroChallengeBond() sdk.Coin {
 // (larger batches for the claim service), 1 finalization per type per
 // block (one date of each type per block, even in a backlog) and the voter
 // groups (DistroVoterGroups), and the maximum supply, 21,000,000 TSC
-// (DistroMaxSupply) on every chain. Claim chunks are kept (the module's
-// default, D-188). max_prune_per_block is still to decide in the design (the
-// module's Q-54) and keeps the module's default, 500.
+// (DistroMaxSupply). Claim chunks are kept (the module's default, D-188).
+// max_prune_per_block is still to decide in the design (the module's Q-54)
+// and keeps the module's default, 500.
 //
-// The supply check differs by network, so the app builds its keeper from
-// DistroConfigFor, which sets it for the chain: on with base 0 on mainnet,
-// off elsewhere unless a chain outside the network table turns it on by a
-// build-time value (distroSupplyFor, distro_first_dates.go).
+// There is no supply setting besides the maximum: the module checks every
+// paying claim's aTSC supply against the schedule's total through the day
+// before, with nothing added (the module's D-164), on every chain. A chain
+// whose supply is above that total has its paying claims refused
+// (ErrSupplyExceedsSchedule) until the schedule catches up.
+//
+// Both fee exemptions are off (the TSC design's Technical reference,
+// section 3): claims, and authorizing and revoking voting agents, pay the
+// normal fee. The fee-exemption gate is built from these values
+// (feeExemptRegistrations), and the module refuses to start when the two
+// differ.
 func DistroConfig() distrotypes.Config {
 	return distrotypes.Config{
 		RewardDenom: DistroRewardDenom,
@@ -125,8 +134,7 @@ func DistroConfig() distrotypes.Config {
 			// Up to 2^32 (about 4.3 billion) leaves per distribution.
 			MaxProofDepth: 32,
 			// Larger claim batches, for the claim service.
-			MaxClaimsPerMsg:      100,
-			MaxWalletsPerHoldMsg: 100,
+			MaxClaimsPerMsg: 100,
 			// Reward type ids longer than 32 bytes are refused (the
 			// module's FB-4 and its default): every TSC id fits, and a
 			// leaf carries each as its text in one 32-byte word.
@@ -142,22 +150,27 @@ func DistroConfig() distrotypes.Config {
 			// default, D-188).
 			PruneClaimChunks: false,
 		},
-		// The check is off here; DistroConfigFor sets it and its base by
-		// network. The maximum supply is the same on every chain.
-		Supply: distrotypes.SupplyConfig{Check: false, Base: math.ZeroInt(), MaxSupply: DistroMaxSupply},
+		// The maximum supply, the same on every chain.
+		Supply: distrotypes.SupplyConfig{MaxSupply: DistroMaxSupply},
 		Voting: distrotypes.VotingConfig{Groups: DistroVoterGroups()},
+		// Claims and voting-agent messages pay the normal fee.
+		FeeExemptions: distrotypes.FeeExemptionsConfig{SelfClaims: false, VotingAgentMessages: false},
 	}
 }
 
 // DistroVoterGroups is TSC's voter groups, part of its coded config: a
 // change to a group, a threshold, a license weight or the cap takes a
-// software upgrade (the module's D-176 and D-178). At launch the validators
-// and the trusted operators vote (TSC design decision D-10): a date is
-// approved only when both groups' thresholds are met. The thresholds are
-// the business's, TSC design decisions D-11 and D-12, confirmed by the owner
-// on 2026-12-11. The license and stakeholder groups are disabled, so their
-// thresholds are 0 (the module's D-156). The license weights and the cap
-// are set anyway (D-6, D-7), for when an upgrade enables the license group.
+// software upgrade (the module's D-176 and D-178). The module has no
+// default groups, so all four are defined here, enabled or not (the
+// module's D-202). At launch the validators and the trusted operators vote
+// (TSC design decision D-10): a date is approved only when both groups'
+// thresholds are met. The thresholds are TSC design decisions D-11 (51% of
+// validator power) and D-25 (51% of the trusted members). The license and
+// stakeholder groups are disabled, so their thresholds are 0 (the module's
+// D-156), and a disabled license group has nothing else set: no weights and
+// a cap of 0 (D-202). D-6 and D-7 hold the weights (a Trust license 1, a
+// Nano license 0.05) and the cap (200 per holder) for when an upgrade
+// enables the license group.
 //
 // No trusted member is set in code or by the upgrade, on any chain. The
 // members are added by MsgAddTrustedMembers after the upgrade; their
@@ -166,46 +179,22 @@ func DistroConfig() distrotypes.Config {
 // with no members, approves no root.
 func DistroVoterGroups() distrotypes.VoterGroups {
 	return distrotypes.VoterGroups{
-		// Disabled at launch (D-10). A Trust license weighs 1 and a Nano
-		// license 0.05 (D-6), and no holder counts for more than 200 (D-7).
-		License: distrotypes.LicenseVoterGroup{
-			Enabled:   false,
-			Threshold: math.LegacyZeroDec(),
-			Weights: []distrotypes.LicenseWeight{
-				{LicenseType: DistroTrustLicenseType, Weight: math.LegacyOneDec()},
-				{LicenseType: DistroNanoLicenseType, Weight: math.LegacyMustNewDecFromStr("0.05")},
-			},
-			MaxWeightPerHolder: math.LegacyNewDec(200),
+		// Disabled at launch (D-10), with no weights and no cap (D-202).
+		License: &distrotypes.LicenseVoterGroup{
+			Enabled:            false,
+			Threshold:          math.LegacyZeroDec(),
+			Weights:            nil,
+			MaxWeightPerHolder: math.LegacyZeroDec(),
 		},
 		// 51% of bonded voting power (D-11). Every bonded validator counts
 		// in the total, voting or not.
-		Validator: distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
+		Validator: &distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
 		// Disabled at launch (D-10).
-		Stakeholder: distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
-		// 75% of the current trusted members (D-12): with four members,
+		Stakeholder: &distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
+		// 51% of the current trusted members (D-25): with five members,
 		// three must vote for the root.
-		Trusted: distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.75")},
+		Trusted: &distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
 	}
-}
-
-// DistroConfigFor is DistroConfig with the supply check of chainID
-// (distroSupplyFor): the config the app builds its distro keeper with. The
-// check is that each paying claim leaves the aTSC supply within supply.base
-// plus the schedule's total through the day before (the module's D-164).
-// The maximum supply is DistroConfig's on every chain. It is an error when
-// the chain's build-time supply value cannot be read.
-func DistroConfigFor(chainID string) (distrotypes.Config, error) {
-	c := DistroConfig()
-	supply, err := distroSupplyFor(chainID)
-	if err != nil {
-		return distrotypes.Config{}, err
-	}
-	c.Supply.Check = supply.Check
-	c.Supply.Base = supply.Base
-	if err := c.Validate(); err != nil {
-		return distrotypes.Config{}, fmt.Errorf("TSC's distro config for chain %q: %w", chainID, err)
-	}
-	return c, nil
 }
 
 // DistroAlgorithm is the number of TSC's one algorithm, algorithm 2 (the TSC
@@ -227,8 +216,8 @@ const DistroAlgorithm uint32 = 2
 //     staking.delegator and staking.extended.delegator, with no attribute.
 //
 // Types and reward types are only an ID (D-195). The only claim check is
-// TSC's own for Nano holds (x/nanorewards), which the app passes the distro
-// keeper. Its precision is emission's, which the limit rules
+// TSC's own for Nano holds and wallet holds (x/tscdistro), which the app
+// passes the distro keeper. Its precision is emission's, which the limit rules
 // (DistroLimitRules) and the summary check (DistroSummaryCheck) apply, and
 // each date's tree format version is in code (DistroTreeFormats). Once a date has been voted under an algorithm, the
 // algorithm must not change: a change takes a new algorithm, with a later
@@ -281,12 +270,12 @@ var DistroTreeFormats = distrotypes.OneTreeFormat(1)
 const distroConsensusVersionOffset distro.ConsensusVersionOffset = 2
 
 // distroConfig, distroAlgorithms, distroLimits and distroSummary are what
-// the app builds the distro keeper from: DistroConfigFor, DistroAlgorithms,
+// the app builds the distro keeper from: DistroConfig, DistroAlgorithms,
 // DistroLimitRules and DistroSummaryCheck, which a test may replace (the vote
 // measurement, distro_vote_measure_test.go; the start-up check,
 // distro_schedule_test.go) for the apps it builds after.
 var (
-	distroConfig     = DistroConfigFor
+	distroConfig     = DistroConfig
 	distroAlgorithms = DistroAlgorithms
 	distroLimits     = func() distrotypes.LimitRules { return DistroLimitRules }
 	distroSummary    = func() distrotypes.SummaryCheck { return DistroSummaryCheck }
@@ -306,13 +295,20 @@ func DistroParams() distrotypes.Params {
 	return distrotypes.Params{
 		Owner: "",
 		Approval: distrotypes.ApprovalParams{
-			VotingPeriod:  24 * time.Hour,
+			// The minimum voting time after a date ends (D-22).
+			VotingPeriod:  4 * time.Hour,
 			MinInterval:   12 * time.Hour,
 			TallyInterval: 60 * time.Minute,
 		},
 		Finalization: distrotypes.FinalizationParams{
+			// The challenge period after approval (D-5).
 			ChallengePeriod: 48 * time.Hour,
 			MinInterval:     12 * time.Hour,
+			// A date finalizes no earlier than 72 hours after it ends
+			// (D-23): one approved within 24 hours of ending finalizes 72
+			// hours after it ends, one approved later 48 hours after its
+			// approval.
+			MinChallengeWindow: 72 * time.Hour,
 		},
 		Challenges: distrotypes.ChallengeParams{
 			Bond: DistroChallengeBond(),
@@ -425,9 +421,15 @@ func (m distroModuleBasic) ValidateGenesis(cdc codec.JSONCodec, txConfig client.
 }
 
 // DistroNetworkActions is TSC's own distro actions, which the app passes the
-// distro keeper (the module's D-182): tsc.rewards.nano.release, unscoped,
-// which a MsgReleaseNanoRewards signer must hold (D-18). The distro owner
-// grants it like the module's own actions.
+// distro keeper (the module's D-182), all unscoped:
+// tsc.rewards.nano.release, which a MsgReleaseNanoRewards signer must hold
+// (D-18), and tsc.rewards.wallet.hold and tsc.rewards.wallet.release, which
+// a MsgHoldWallets or a MsgReleaseWallets signer must hold (D-26). The
+// distro owner grants them like the module's own actions.
 func DistroNetworkActions() []distrotypes.NetworkAction {
-	return []distrotypes.NetworkAction{{Name: nanorewardstypes.ActionRelease, Scoped: false}}
+	return []distrotypes.NetworkAction{
+		{Name: tscdistrotypes.ActionRelease, Scoped: false},
+		{Name: tscdistrotypes.ActionWalletHold, Scoped: false},
+		{Name: tscdistrotypes.ActionWalletRelease, Scoped: false},
+	}
 }

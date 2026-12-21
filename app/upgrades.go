@@ -1,8 +1,11 @@
 package app
 
 import (
+	storetypes "cosmossdk.io/store/types"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+
+	tscdistrotypes "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types"
 )
 
 // RegisterUpgradeHandlers registers the handlers of the upgrades this binary
@@ -15,11 +18,53 @@ import (
 // from those versions, so each failed on the state it was written for.
 // Mainnet passed all of them under earlier binaries.
 //
-// v4.3 has no store changes, so no store loader is set. An upgrade that adds,
-// renames or deletes a store must set one here (upgradetypes.UpgradeStoreLoader),
-// for the plan route and the fork route alike.
+// v4.3 adds one store, tscdistro (v4_3StoreUpgrades), so the store loader
+// is set here for the upgrade's height, by the plan route or the fork route
+// (pendingStoreUpgrades). Without it a node on this binary does not start
+// at the upgrade height: the multistore refuses a mounted store that is not
+// in the last commit unless it is named as added. An upgrade that adds,
+// renames or deletes a store must be handled here the same way.
 func (app *ChainApp) RegisterUpgradeHandlers() {
 	app.registerV4_3UpgradeHandler()
+
+	upgradeInfo, err := app.UpgradeKeeper.ReadUpgradeInfoFromDisk()
+	if err != nil {
+		panic(err)
+	}
+	height, storeUpgrades := pendingStoreUpgrades(upgradeInfo, ForkHeightV4_3)
+	if storeUpgrades != nil && !app.UpgradeKeeper.IsSkipHeight(height) {
+		app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(height, storeUpgrades))
+	}
+}
+
+// v4_3StoreUpgrades are v4.3's store changes: it adds the store of TSC's own
+// module, tscdistro (the TSC design's Technical reference, section 7). The
+// distro module keeps its store.
+func v4_3StoreUpgrades() storetypes.StoreUpgrades {
+	return storetypes.StoreUpgrades{Added: []string{tscdistrotypes.StoreKey}}
+}
+
+// pendingStoreUpgrades picks the store changes to stage at startup and the
+// height they belong to. UpgradeStoreLoader applies them only when the last
+// committed height is exactly one below that height, so every other start is
+// a plain load.
+//
+// v4.3 comes through an on-chain plan, whose name and height x/upgrade
+// writes to upgrade-info.json when the old binary stops at the plan height,
+// or through a fork height (ForkHeightV4_3), which no file names: the file
+// still holds the last plan-based upgrade (v4.2 on mainnet). So a v4.3 fork
+// height wins over the file unless the file names v4.3 itself, in which
+// case v4.3 arrived through a plan and the plan height applies.
+func pendingStoreUpgrades(upgradeInfo upgradetypes.Plan, forkHeightV4_3 int64) (int64, *storetypes.StoreUpgrades) {
+	if upgradeInfo.Name == UpgradeNameV4_3 {
+		s := v4_3StoreUpgrades()
+		return upgradeInfo.Height, &s
+	}
+	if forkHeightV4_3 != 0 {
+		s := v4_3StoreUpgrades()
+		return forkHeightV4_3, &s
+	}
+	return 0, nil
 }
 
 // forkUpgrade is an upgrade scheduled by code rather than by an on-chain

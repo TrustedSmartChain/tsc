@@ -129,10 +129,9 @@ func measureFullClaim(t *testing.T, rewardCount uint64, wantAunts int) (uint64, 
 	require.NoError(t, err)
 	require.Equal(t, distrotypes.StatusApproved, d.Status)
 
-	// Past the challenge period: finalized.
-	params, err := chainApp.DistroKeeper.GetParams(env.ctx)
-	require.NoError(t, err)
-	env.nextBlock(params.Finalization.ChallengePeriod + time.Minute)
+	// Past the challenge period end (the later of approval + 48 hours and
+	// the date's end + 72 hours): finalized.
+	env.nextBlock(d.ChallengePeriodEndTime.Sub(env.ctx.BlockTime()) + time.Minute)
 	for i := 0; i < 5; i++ {
 		env.nextBlock(5 * time.Second)
 	}

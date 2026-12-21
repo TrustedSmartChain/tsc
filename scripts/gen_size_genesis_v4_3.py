@@ -76,8 +76,10 @@ E18 = 10**18
 DENOM = "aTSC"
 TRUST, NANO = "tsc.node.trust", "tsc.node.nano"
 TRUST_NODE, NANO_NODE = "tsc.trust", "tsc.nano"
-# The license voter group's weights and cap in TSC's config
-# (DistroVoterGroups), in hundredths: trust 1, nano 0.05, cap 200.
+# License weights and a cap, in hundredths (trust 1, nano 0.05, cap 200),
+# for the printed shape figures only (holders above the cap, the group's
+# total). They are not TSC's config: TSC's license voter group is off with
+# no weights and no cap (DistroVoterGroups), and nothing checks these.
 TRUST_WEIGHT, NANO_WEIGHT, CAP = 100, 5, 20_000
 
 # Active tsc.node.trust licenses per holder on mainnet, 2026-12-09 (height

@@ -20,7 +20,7 @@ import (
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 
 	attestationtypes "github.com/TrustedSmartChain/tsc/v4/x/attestation/types"
-	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
+	tscdistrotypes "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types"
 )
 
 // networkParamsWithGaslessCaps encodes kept as x/network version 1 and 2
@@ -55,7 +55,7 @@ func networkParamsWithGaslessCaps(t *testing.T, kept networktypes.Params, gas, m
 //     bytes) and a status limit away from its default;
 //   - x/license at version 2, with TSC's two license types (tsc.node.trust
 //     and tsc.node.nano) and holders of them;
-//   - no nanorewards entry in the version map: the module is new in v4.3;
+//   - no tscdistro entry in the version map: the module is new in v4.3;
 //   - the removed distro module at version 2: its store holds only its
 //     params (removedDistroParams), at prefix 0;
 //   - a non-zero supply of aTSC.
@@ -96,12 +96,12 @@ func setupV4_3At(t *testing.T, firstDate string, upgradeTime time.Time) (*gasles
 	vm[networktypes.ModuleName] = 2
 	vm[licensetypes.ModuleName] = 2
 	vm[distrotypes.ModuleName] = 2
-	delete(vm, nanorewardstypes.ModuleName)
+	delete(vm, tscdistrotypes.ModuleName)
 	require.NoError(t, chainApp.UpgradeKeeper.SetModuleVersionMap(ctx, vm))
 	// SetModuleVersionMap only writes the entries it is given, so the
-	// nanorewards entry InitChain stored is removed from the store itself.
+	// tscdistro entry InitChain stored is removed from the store itself.
 	upgradeStore := ctx.KVStore(chainApp.GetKey(upgradetypes.StoreKey))
-	upgradeStore.Delete(append([]byte{upgradetypes.VersionMapByte}, []byte(nanorewardstypes.ModuleName)...))
+	upgradeStore.Delete(append([]byte{upgradetypes.VersionMapByte}, []byte(tscdistrotypes.ModuleName)...))
 
 	return env, ctx, kept
 }

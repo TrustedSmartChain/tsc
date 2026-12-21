@@ -1,0 +1,82 @@
+syntax = "proto3";
+package tscdistro.v1;
+
+import "cosmos/base/query/v1beta1/pagination.proto";
+import "gogoproto/gogo.proto";
+import "google/api/annotations.proto";
+import "tscdistro/v1/tscdistro.proto";
+
+option go_package = "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types";
+
+// Query defines the gRPC querier service.
+service Query {
+  // NanoRewardReleases returns every Nano reward release, or one operator's,
+  // ordered by operator and then hold_start_date. It reads only stored
+  // releases, never the block time, so it gives the same answer at a past
+  // height as it did then.
+  rpc NanoRewardReleases(QueryNanoRewardReleasesRequest) returns (QueryNanoRewardReleasesResponse) {
+    option (google.api.http).get = "/tsc/tscdistro/v1/releases";
+  }
+
+  // WalletHold returns one wallet's hold, or the NotFound status when the
+  // wallet is not on hold. It reads only stored holds, so it gives the same
+  // answer at a past height as it did then.
+  rpc WalletHold(QueryWalletHoldRequest) returns (QueryWalletHoldResponse) {
+    option (google.api.http).get = "/tsc/tscdistro/v1/wallet_holds/{wallet}";
+  }
+
+  // WalletHolds returns every wallet hold, ordered by wallet (its address
+  // bytes), a page at a time. It reads only stored holds.
+  rpc WalletHolds(QueryWalletHoldsRequest) returns (QueryWalletHoldsResponse) {
+    option (google.api.http).get = "/tsc/tscdistro/v1/wallet_holds";
+  }
+}
+
+// QueryNanoRewardReleasesRequest is the request type for the
+// Query/NanoRewardReleases RPC method.
+message QueryNanoRewardReleasesRequest {
+  // operator, when set, limits the answer to that operator's releases.
+  string operator = 1;
+  // pagination is optional.
+  cosmos.base.query.v1beta1.PageRequest pagination = 2;
+}
+
+// QueryNanoRewardReleasesResponse is the response type for the
+// Query/NanoRewardReleases RPC method.
+message QueryNanoRewardReleasesResponse {
+  // releases are the releases, ordered by operator and then
+  // hold_start_date.
+  repeated NanoRewardRelease releases = 1 [(gogoproto.nullable) = false];
+  // pagination is the page's place in the answer.
+  cosmos.base.query.v1beta1.PageResponse pagination = 2;
+}
+
+// QueryWalletHoldRequest is the request type for the Query/WalletHold RPC
+// method.
+message QueryWalletHoldRequest {
+  // wallet is the wallet asked about.
+  string wallet = 1;
+}
+
+// QueryWalletHoldResponse is the response type for the Query/WalletHold RPC
+// method.
+message QueryWalletHoldResponse {
+  // hold is the wallet's hold.
+  WalletHold hold = 1 [(gogoproto.nullable) = false];
+}
+
+// QueryWalletHoldsRequest is the request type for the Query/WalletHolds RPC
+// method.
+message QueryWalletHoldsRequest {
+  // pagination is optional.
+  cosmos.base.query.v1beta1.PageRequest pagination = 1;
+}
+
+// QueryWalletHoldsResponse is the response type for the Query/WalletHolds
+// RPC method.
+message QueryWalletHoldsResponse {
+  // holds are the holds, ordered by wallet.
+  repeated WalletHold holds = 1 [(gogoproto.nullable) = false];
+  // pagination is the page's place in the answer.
+  cosmos.base.query.v1beta1.PageResponse pagination = 2;
+}

@@ -1,0 +1,96 @@
+syntax = "proto3";
+package tscdistro.v1;
+
+import "amino/amino.proto";
+import "cosmos_proto/cosmos.proto";
+import "gogoproto/gogo.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types";
+
+// NanoRewardRelease is one released hold start date for one operator: every
+// network.node.nano reward of the operator that carries this
+// hold_start_date may be claimed from then on, once the 90-day hold period is
+// over (the TSC Distro Module's Technical reference, section 8.1). A release
+// is never changed or deleted.
+message NanoRewardRelease {
+  // operator is the operator whose rewards are released.
+  string operator = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // hold_start_date is the released start date, as a Unix day number.
+  uint32 hold_start_date = 2;
+  // released_height is the block the release was made in.
+  int64 released_height = 3;
+  // released_time is that block's time.
+  google.protobuf.Timestamp released_time = 4 [
+    (gogoproto.stdtime) = true,
+    (gogoproto.nullable) = false,
+    (amino.dont_omitempty) = true
+  ];
+  // released_by is the signer of the release.
+  string released_by = 5 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+}
+
+// NanoRewardReleaseItem is one pair of operator and hold start date that a
+// MsgReleaseNanoRewards releases.
+message NanoRewardReleaseItem {
+  // operator is the operator whose rewards are released.
+  string operator = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // hold_start_date is the start date released, YYYY-MM-DD.
+  string hold_start_date = 2;
+}
+
+// EventNanoRewardsReleased is emitted once for each pair a
+// MsgReleaseNanoRewards newly releases. A pair that was already released
+// emits nothing.
+message EventNanoRewardsReleased {
+  // operator is the operator whose rewards are released.
+  string operator = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // hold_start_date is the start date released, YYYY-MM-DD.
+  string hold_start_date = 2;
+  // signer is who released it.
+  string signer = 3 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+}
+
+// WalletHold is one wallet on hold: no reward of the wallet is paid, for any
+// date, distribution type or reward type, until the hold is released (the
+// TSC Distro Module's Technical reference, section 10; D-26). It is kept in
+// the module's own store, tscdistro, at collection prefix 101, keyed by the
+// wallet's address bytes. Releasing a hold deletes it.
+message WalletHold {
+  // wallet is the wallet on hold.
+  string wallet = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // reason is why it was held.
+  string reason = 2;
+  // held_by is the signer of the hold.
+  string held_by = 3 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // held_height is the block the hold was placed in.
+  int64 held_height = 4;
+  // held_time is that block's time.
+  google.protobuf.Timestamp held_time = 5 [
+    (gogoproto.stdtime) = true,
+    (gogoproto.nullable) = false,
+    (amino.dont_omitempty) = true
+  ];
+}
+
+// EventWalletHeld is emitted once for each wallet a MsgHoldWallets puts on
+// hold, in the message's order.
+message EventWalletHeld {
+  // wallet is the wallet put on hold.
+  string wallet = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // reason is the message's reason.
+  string reason = 2;
+  // signer is who held it.
+  string signer = 3 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+}
+
+// EventWalletReleased is emitted once for each wallet a MsgReleaseWallets
+// releases, in the message's order.
+message EventWalletReleased {
+  // wallet is the wallet released.
+  string wallet = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // reason is the release message's reason.
+  string reason = 2;
+  // signer is who released it.
+  string signer = 3 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+}

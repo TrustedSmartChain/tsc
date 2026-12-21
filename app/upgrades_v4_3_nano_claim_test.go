@@ -17,13 +17,13 @@ import (
 	"github.com/nodelabs-sdk/nodelabs/x/distro/testutil/votetest"
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 
-	nanorewardskeeper "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/keeper"
-	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
+	tscdistrokeeper "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/keeper"
+	tscdistrotypes "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types"
 )
 
 // Held Nano rewards through the whole path on a mainnet-shaped chain: the
 // v4.3 upgrade on 2026-12-01 with the first date on the upgrade day and the
-// supply check on with base 0 (mainnet's supply config), and a Nano license
+// supply check (always on, nothing configures it), and a Nano license
 // of the holder that started 2026-09-07, whose hold period is over on
 // 2026-12-06 (start + 90). The validator and a trusted member approve a
 // 2026-12-01 network distribution through agents whose tree pays:
@@ -32,15 +32,18 @@ import (
 //	leaf 1: the holder a Nano reward with no hold_start_date (released);
 //	leaf 2: someone else a Trust reward.
 //
-// It is finalized on 2026-12-04. Then:
+// It is finalized on 2026-12-05, 72 hours after the date's end (the
+// minimum challenge window). Then:
 //   - leaf 0 is refused with both of TSC's reasons, too_early and
 //     not_released (ErrClaimIneligible); a skip list naming only one of
 //     them still fails the message, and one naming an unknown reason is
 //     refused (ErrInvalidSkipReason); naming both, leaves 1 and 2, which
 //     TSC's check never refuses, are paid and leaf 0 is skipped with its
 //     reasons;
-//   - a wallet hold on leaf 2's recipient is the module's reason,
-//     claim.wallet_hold, refused unless named;
+//   - a wallet hold on leaf 2's recipient (tscdistro's hold) is TSC's
+//     reason tsc.claim.wallet_hold, refused unless named; with the holder
+//     on hold, leaf 0 gives all three of TSC's reasons and is skipped only
+//     when all three are named;
 //   - a release by an account without tsc.rewards.nano.release is refused,
 //     and so, once the owner grants the action, is a release before
 //     2026-12-06 (ErrNanoHoldPeriodNotOver);
@@ -53,7 +56,6 @@ import (
 //     ErrClaimAlreadyPaid, or skipped when claim.already_paid is named, but
 //     not when only TSC's reasons are.
 func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
-	useDistroLocalSupply(t, "check=true,base=0")
 	const (
 		upgradeDate = "2026-12-01"
 		startDate   = "2026-09-07"
@@ -67,9 +69,6 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	seedNano(t, chainApp, ctx, holder, startDate, 1)
 
 	applyV4_3(t, chainApp, ctx)
-	sc := chainApp.DistroKeeper.GetConfig().Supply
-	require.True(t, sc.Check, "the supply check is on")
-	require.True(t, sc.Base.IsZero())
 	firstDay, start, over := dayOf(t, upgradeDate), dayOf(t, startDate), dayOf(t, holdOver)
 	require.Equal(t, start+90, over)
 	through, err := DistroLimitRules.AllocationThroughDay(firstDay - 1)
@@ -144,7 +143,10 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	require.Equal(t, distrotypes.StatusApproved, d.Status)
 	params, err := chainApp.DistroKeeper.GetParams(env.ctx)
 	require.NoError(t, err)
-	env.nextBlock(params.Finalization.ChallengePeriod + time.Minute)
+	require.Equal(t, 72*time.Hour, params.Finalization.MinChallengeWindow)
+	require.Equal(t, mustTime(t, upgradeDate).Add(24*time.Hour+72*time.Hour), d.ChallengePeriodEndTime,
+		"approved within a day of the date's end: the 72-hour window from the end decides")
+	env.nextBlock(d.ChallengePeriodEndTime.Sub(env.ctx.BlockTime()) + time.Minute)
 	for i := 0; i < 3; i++ {
 		env.nextBlock(5 * time.Second)
 	}
@@ -154,9 +156,10 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	require.True(t, env.ctx.BlockTime().Before(mustTime(t, holdOver)), "finalized before the hold period is over, at %s", env.ctx.BlockTime())
 
 	claimer := v4_3Addr("nano claim sender")
-	tooEarly, notReleased := nanorewardstypes.ReasonTooEarly, nanorewardstypes.ReasonNotReleased
-	// TSC's two reasons and the module's two: what the claim service names.
-	allReasons := []string{distrotypes.ReasonAlreadyPaid, distrotypes.ReasonWalletHold, tooEarly, notReleased}
+	tooEarly, notReleased := tscdistrotypes.ReasonTooEarly, tscdistrotypes.ReasonNotReleased
+	// TSC's three reasons and the module's one: what the claim service names.
+	walletHold := tscdistrotypes.ReasonWalletHold
+	allReasons := []string{distrotypes.ReasonAlreadyPaid, walletHold, tooEarly, notReleased}
 	claim := func(skip []string, idx ...int) *distrotypes.MsgClaim {
 		m := &distrotypes.MsgClaim{Claimer: claimer, Skip: skip}
 		for _, i := range idx {
@@ -189,8 +192,8 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	// whole message, and nothing is paid.
 	for _, skip := range [][]string{
 		{tooEarly}, {notReleased},
-		{distrotypes.ReasonAlreadyPaid, distrotypes.ReasonWalletHold, tooEarly},
-		{distrotypes.ReasonAlreadyPaid, distrotypes.ReasonWalletHold, notReleased},
+		{distrotypes.ReasonAlreadyPaid, walletHold, tooEarly},
+		{distrotypes.ReasonAlreadyPaid, walletHold, notReleased},
 	} {
 		_, err = tryClaim(claim(skip, 0, 1, 2))
 		require.ErrorIs(t, err, distrotypes.ErrClaimIneligible, "skip %v", skip)
@@ -201,27 +204,54 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 		require.ErrorIs(t, err, distrotypes.ErrInvalidSkipReason, "skip %v", skip)
 	}
 
-	// A wallet hold is the module's reason, claim.wallet_hold: leaf 2's
-	// recipient on hold is refused unless it is named, and TSC's reasons
-	// do not skip it.
+	// A wallet hold is TSC's reason tsc.claim.wallet_hold: leaf 2's
+	// recipient on hold is refused unless it is named, and the Nano
+	// reasons do not skip it.
 	{
 		cctx, _ := env.ctx.CacheContext()
 		holdSigner := v4_3Addr("nano claim wallet holder")
-		grantDistroAction(t, chainApp, cctx, holdSigner, distrotypes.ActionWalletHold)
-		_, err := ms.HoldWallets(cctx, &distrotypes.MsgHoldWallets{Signer: holdSigner, Wallets: []string{other.String()}, Reason: "test"})
+		grantDistroAction(t, chainApp, cctx, holdSigner, tscdistrotypes.ActionWalletHold)
+		_, err := tscdistrokeeper.NewMsgServerImpl(chainApp.TSCDistroKeeper).HoldWallets(cctx,
+			&tscdistrotypes.MsgHoldWallets{Signer: holdSigner, Wallets: []string{other.String()}, Reason: "test"})
 		require.NoError(t, err)
 		hctx, _ := cctx.CacheContext()
 		_, err = ms.Claim(hctx, claim(nil, 2))
 		require.ErrorIs(t, err, distrotypes.ErrClaimIneligible)
-		require.ErrorContains(t, err, distrotypes.ReasonWalletHold)
+		require.ErrorContains(t, err, walletHold)
 		hctx, _ = cctx.CacheContext()
 		_, err = ms.Claim(hctx, claim([]string{tooEarly, notReleased}, 2))
 		require.ErrorIs(t, err, distrotypes.ErrClaimIneligible)
 		hctx, _ = cctx.CacheContext()
-		res, err := ms.Claim(hctx, claim([]string{distrotypes.ReasonWalletHold}, 2))
+		res, err := ms.Claim(hctx, claim([]string{walletHold}, 2))
 		require.NoError(t, err)
 		require.Equal(t, distrotypes.ClaimResult_CLAIM_RESULT_INELIGIBLE, res.Results[0].Result)
-		require.Equal(t, []string{distrotypes.ReasonWalletHold}, res.Results[0].Reasons)
+		require.Equal(t, []string{walletHold}, res.Results[0].Reasons)
+		require.True(t, res.AmountPaid.Amount.IsZero())
+	}
+
+	// A held Nano reward of a held wallet gives every reason, the Nano ones
+	// first, and is skipped only when all three are named.
+	{
+		cctx, _ := env.ctx.CacheContext()
+		holdSigner := v4_3Addr("nano claim wallet holder")
+		grantDistroAction(t, chainApp, cctx, holdSigner, tscdistrotypes.ActionWalletHold)
+		_, err := tscdistrokeeper.NewMsgServerImpl(chainApp.TSCDistroKeeper).HoldWallets(cctx,
+			&tscdistrotypes.MsgHoldWallets{Signer: holdSigner, Wallets: []string{holder.String()}, Reason: "test"})
+		require.NoError(t, err)
+		saved := env.ctx
+		env.ctx = cctx
+		require.Equal(t, []string{tooEarly, notReleased, walletHold}, reasonsOf(claim(nil, 0)))
+		require.Equal(t, []string{walletHold}, reasonsOf(claim(nil, 1)), "the released Nano reward: the hold alone")
+		env.ctx = saved
+		for _, skip := range [][]string{{tooEarly, notReleased}, {tooEarly, walletHold}, {notReleased, walletHold}} {
+			hctx, _ := cctx.CacheContext()
+			_, err = ms.Claim(hctx, claim(skip, 0))
+			require.ErrorIs(t, err, distrotypes.ErrClaimIneligible, "skip %v", skip)
+		}
+		hctx, _ := cctx.CacheContext()
+		res, err := ms.Claim(hctx, claim([]string{walletHold, notReleased, tooEarly}, 0))
+		require.NoError(t, err)
+		require.Equal(t, []string{tooEarly, notReleased, walletHold}, res.Results[0].Reasons)
 		require.True(t, res.AmountPaid.Amount.IsZero())
 	}
 
@@ -241,16 +271,16 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	// Releases: refused without the action, then, with it, before the hold
 	// period is over.
 	releaser, releaserPriv := env.operator, env.operatorPriv
-	release := &nanorewardstypes.MsgReleaseNanoRewards{Signer: releaser.String(),
-		Releases: []nanorewardstypes.NanoRewardReleaseItem{{Operator: holder.String(), HoldStartDate: startDate}}}
-	nms := nanorewardskeeper.NewMsgServerImpl(chainApp.NanoRewardsKeeper)
+	release := &tscdistrotypes.MsgReleaseNanoRewards{Signer: releaser.String(),
+		Releases: []tscdistrotypes.NanoRewardReleaseItem{{Operator: holder.String(), HoldStartDate: startDate}}}
+	nms := tscdistrokeeper.NewMsgServerImpl(chainApp.TSCDistroKeeper)
 	cctx, _ := env.ctx.CacheContext()
 	_, err = nms.ReleaseNanoRewards(cctx, release)
 	require.ErrorIs(t, err, distrotypes.ErrUnauthorized, "no tsc.rewards.nano.release")
-	grantDistroAction(t, chainApp, env.ctx, releaser.String(), nanorewardstypes.ActionRelease)
+	grantDistroAction(t, chainApp, env.ctx, releaser.String(), tscdistrotypes.ActionRelease)
 	cctx, _ = env.ctx.CacheContext()
 	_, err = nms.ReleaseNanoRewards(cctx, release)
-	require.ErrorIs(t, err, nanorewardstypes.ErrNanoHoldPeriodNotOver)
+	require.ErrorIs(t, err, tscdistrotypes.ErrNanoHoldPeriodNotOver)
 
 	// On the day the hold period is over, before the release: not_released
 	// alone.
@@ -275,15 +305,15 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	require.Zero(t, txRes[0].Code, txRes[0].Log)
 	var released int
 	for _, e := range txRes[0].Events {
-		if e.Type == "nanorewards.v1.EventNanoRewardsReleased" {
+		if e.Type == "tscdistro.v1.EventNanoRewardsReleased" {
 			released++
 		}
 	}
 	require.Equal(t, 1, released, "one event for the one pair released")
-	ok, err := chainApp.NanoRewardsKeeper.IsReleased(env.ctx, holder, start)
+	ok, err := chainApp.TSCDistroKeeper.IsReleased(env.ctx, holder, start)
 	require.NoError(t, err)
 	require.True(t, ok)
-	q, err := nanorewardskeeper.NewQuerier(chainApp.NanoRewardsKeeper).NanoRewardReleases(env.ctx, &nanorewardstypes.QueryNanoRewardReleasesRequest{Operator: holder.String()})
+	q, err := tscdistrokeeper.NewQuerier(chainApp.TSCDistroKeeper).NanoRewardReleases(env.ctx, &tscdistrotypes.QueryNanoRewardReleasesRequest{Operator: holder.String()})
 	require.NoError(t, err)
 	require.Len(t, q.Releases, 1)
 	require.Equal(t, holder.String(), q.Releases[0].Operator)
@@ -327,7 +357,7 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 
 	_, err = tryClaim(claim(nil, 0))
 	require.ErrorIs(t, err, distrotypes.ErrClaimAlreadyPaid)
-	_, err = tryClaim(claim([]string{tooEarly, notReleased, distrotypes.ReasonWalletHold}, 0))
+	_, err = tryClaim(claim([]string{tooEarly, notReleased, walletHold}, 0))
 	require.ErrorIs(t, err, distrotypes.ErrClaimAlreadyPaid, "only claim.already_paid skips a paid reward")
 	res, err = ms.Claim(env.ctx, claim([]string{distrotypes.ReasonAlreadyPaid}, 0))
 	require.NoError(t, err, "claim.already_paid skips it")

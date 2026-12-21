@@ -94,10 +94,10 @@
       }
     },
     {
-      "url": "./tmp-swagger-gen/nanorewards/v1/query.swagger.json"
+      "url": "./tmp-swagger-gen/tscdistro/v1/query.swagger.json"
     },
     {
-      "url": "./tmp-swagger-gen/nanorewards/v1/tx.swagger.json"
+      "url": "./tmp-swagger-gen/tscdistro/v1/tx.swagger.json"
     }
   ]
 }

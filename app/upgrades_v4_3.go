@@ -15,7 +15,7 @@ import (
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/app/legacydistro"
-	nanorewardstypes "github.com/TrustedSmartChain/tsc/v4/x/nanorewards/types"
+	tscdistrotypes "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types"
 )
 
 const (
@@ -79,7 +79,7 @@ const (
 //  1. reads the removed module's params (prefix 0 of the distro store, the
 //     only key it wrote) and refuses a chain they were not written for: a
 //     distribution_start_date other than the network's (distroOldStartDay:
-//     2025-03-29 on mainnet and local chains, 2025-07-22 on testnet), a
+//     2025-03-29 on mainnet and on every chain outside the table), a
 //     months_in_halving_period other than 48 (emission's cycles of four
 //     calendar years) or a denom
 //     other than DistroRewardDenom;
@@ -94,25 +94,22 @@ const (
 //     (distroUpgradeLocalValues), along with the build-time timing
 //     overrides DistroLocalParams. Build-time values never apply to a
 //     network in the table;
-//  3. checks the app was built with the supply check of the block's chain
-//     (checkDistroSupplyConfig: on with base 0 on mainnet, off on testnet,
-//     DistroLocalSupply elsewhere);
-//  4. resolves the distro module owner (distroOwner): the network's entry,
+//  3. resolves the distro module owner (distroOwner): the network's entry,
 //     which must be set (a network with no owner refuses), or
 //     x/license's owner on a chain not in the table;
-//  5. makes the stored distro module account a module account with the
+//  4. makes the stored distro module account a module account with the
 //     Minter and Burner permissions, keeping its account number, sequence
 //     and balance, where it is not one already (mainnet's is)
-//     (ensureDistroModuleAccount); where no account is stored, step 6's
-//     mint or step 7's genesis creates the module account with them;
-//  6. mints the rest of TSC's schedule through the day before the first
+//     (ensureDistroModuleAccount); where no account is stored, step 5's
+//     mint or step 6's genesis creates the module account with them;
+//  5. mints the rest of TSC's schedule through the day before the first
 //     date (mintRemovedDistroRemainder): the schedule's total through that
 //     day, AllocationThroughDay of DistroLimitRules, the total the
-//     supply check and the module's own claim checks use, less the supply,
+//     module's supply check and its other claim checks use, less the supply,
 //     if positive, to the removed module's receiving address. It refuses to
 //     mint where that total is above what the removed module's own schedule
 //     allowed through the same day;
-//  7. replaces the removed module with the new one (ReplaceEarlierModule):
+//  6. replaces the removed module with the new one (ReplaceEarlierModule):
 //     every key of the distro store is deleted and the module's genesis runs
 //     with distroUpgradeGenesis, which TSC's types and limit rules must
 //     accept, or the upgrade fails. The genesis carries the snapshots of
@@ -121,8 +118,10 @@ const (
 //     its first tally time set from the voting period in force. Every
 //     distro param is set: DistroParams (a challenge bond of 100 TSC,
 //     DistroChallengeBondTSC; slashed bonds to the community pool; the
-//     voting agent limits), with step 2's timing
-//     overrides on a chain not in the table, and the network's owner. The
+//     voting agent limits, a voting period of 4 hours, a challenge period of
+//     48 hours and a minimum challenge window of 72 hours), with step 2's
+//     timing overrides on a chain not in the table, and the network's
+//     owner. The
 //     genesis holds no algorithm and no supply cap: algorithm 2, effective
 //     from the first date, with its distribution and reward types, is in
 //     TSC's code (DistroAlgorithms), and so is the maximum supply,
@@ -131,8 +130,9 @@ const (
 //     the license weights and the per-holder cap are not params but TSC's
 //     coded config (DistroVoterGroups).
 //     No access grant and no trusted member is set, on any chain: grants are
-//     given by message after the upgrade, the release action
-//     tsc.rewards.nano.release among them, and the trusted members are added
+//     given by message after the upgrade, TSC's own actions
+//     tsc.rewards.nano.release, tsc.rewards.wallet.hold and
+//     tsc.rewards.wallet.release among them, and the trusted members are added
 //     by MsgAddTrustedMembers on upgrade day. Their addresses are kept out
 //     of this repository on purpose (the owner's decision, 2026-12-09).
 //     Until they are added, the trusted group, enabled with no members,
@@ -141,11 +141,11 @@ const (
 //     overrides and the bond included (checkDistroParamsStored), and
 //     refuses unless the
 //     stored trusted members are none (checkDistroTrustedMembersStored);
-//  8. sets the distro entry of the version map to the version the app's
+//  7. sets the distro entry of the version map to the version the app's
 //     distro module reports, 3 (distroConsensusVersionOffset; the removed
 //     module was at 2, so the stored version goes up), so RunMigrations
 //     runs nothing for the module;
-//  9. runs the module migrations: x/network 2 -> 3 rewrites its settings
+//  8. runs the module migrations: x/network 2 -> 3 rewrites its settings
 //     without max_gasless_gas, max_gasless_msgs and max_gasless_tx_bytes
 //     (fields 8 to 10), the limits on a zero-fee tx now being the
 //     fee-exemption gate's code (feeexempt.go: mainnet's 700,000 gas and
@@ -156,14 +156,18 @@ const (
 //     software that reads them (FeeExemptLegacyGas, FeeExemptLegacyMsgs).
 //     x/license stays at version 2, the version mainnet runs,
 //     so nothing of it is migrated and no license is changed. The new
-//     nanorewards module, which is not in the version map, is initialised
-//     with its default genesis, no Nano reward release: its collection is in
-//     the distro store (prefix 128), which step 7 has already cleared, so
-//     nothing can be stored there before it; the handler then refuses the
-//     upgrade unless no release is stored (checkNanoRewardReleasesStored).
+//     tscdistro module, which is not in the version map, is initialised
+//     with its default genesis, no Nano reward release and no wallet hold,
+//     in its own store; the handler then refuses the upgrade unless that
+//     store holds nothing (checkTSCDistroStoreEmpty).
 //
-// The store keys are unchanged (distro keeps its key), so there are no
-// store upgrades.
+// The distro module keeps its store key. v4.3 adds one store, tscdistro,
+// the store of TSC's own module (v4_3StoreUpgrades, upgrades.go). The
+// store loader adds it when the node loads the last commit before the
+// upgrade block, so it exists, empty, before this handler runs, and so
+// before the module's genesis and the check in step 8. The distro module's
+// transient store, transient_distro, is not a committed store, so it needs
+// no store change: it is mounted with the app's transient stores.
 func (app *ChainApp) registerV4_3UpgradeHandler() {
 	app.UpgradeKeeper.SetUpgradeHandler(
 		UpgradeNameV4_3,
@@ -201,12 +205,9 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	if err != nil {
 		return nil, err
 	}
-	if distroNetworkOf(ctx.ChainID()) != nil && (DistroLocalSnapshotHeights != "" || DistroLocalParams != "" || DistroLocalSupply != "") {
-		ctx.Logger().Info("Ignoring DistroLocalSnapshotHeights, DistroLocalParams and DistroLocalSupply: they apply only to a chain not in distroNetworks",
+	if distroNetworkOf(ctx.ChainID()) != nil && (DistroLocalSnapshotHeights != "" || DistroLocalParams != "") {
+		ctx.Logger().Info("Ignoring DistroLocalSnapshotHeights and DistroLocalParams: they apply only to a chain not in distroNetworks",
 			"chain_id", ctx.ChainID())
-	}
-	if err := app.checkDistroSupplyConfig(ctx.ChainID()); err != nil {
-		return nil, err
 	}
 	owner, err := app.distroOwner(ctx)
 	if err != nil {
@@ -234,8 +235,7 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	ctx.Logger().Info("Replaced the distro module",
 		"first_date", distrotypes.DateFromDay(app.distroFirstDay), "owner", owner,
 		"previous_version", fromVM[distrotypes.ModuleName], "version", distroVersion,
-		"algorithm", DistroAlgorithm,
-		"supply_check", supplyCfg.Check, "supply_base", supplyCfg.Base.String(), "max_supply", supplyCfg.MaxSupply.String())
+		"algorithm", DistroAlgorithm, "max_supply", supplyCfg.MaxSupply.String())
 	if len(local.snapshots) > 0 {
 		ctx.Logger().Info("Recorded the snapshots of the distro dates before the upgrade day; this block opens them for voting",
 			"from", distrotypes.DateFromDay(local.snapshots[0].Day), "through", distrotypes.DateFromDay(local.snapshots[len(local.snapshots)-1].Day),
@@ -263,25 +263,39 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	if err != nil {
 		return nil, err
 	}
-	if err := app.checkNanoRewardReleasesStored(ctx); err != nil {
+	if err := app.checkTSCDistroStoreEmpty(ctx); err != nil {
 		return nil, err
 	}
 	return vm, nil
 }
 
-// checkNanoRewardReleasesStored refuses the upgrade unless no Nano reward
-// release is stored: the v4.3 upgrade starts x/nanorewards with none (the
-// TSC design's Technical reference, section 7).
-func (app *ChainApp) checkNanoRewardReleasesStored(ctx sdk.Context) error {
-	n := 0
-	if err := app.NanoRewardsKeeper.Releases.Walk(ctx, nil, func(_ collections.Pair[sdk.AccAddress, uint32], _ nanorewardstypes.NanoRewardRelease) (bool, error) {
-		n++
+// checkTSCDistroStoreEmpty refuses the upgrade unless the tscdistro store
+// holds no key at all after the module's genesis: the v4.3 upgrade starts
+// x/tscdistro with no Nano reward release and no wallet hold, in its new
+// store (the TSC design's Technical reference, sections 7 and 10). It
+// counts the releases and the wallet holds for the error, and refuses any
+// other key too.
+func (app *ChainApp) checkTSCDistroStoreEmpty(ctx sdk.Context) error {
+	releases, holds := 0, 0
+	if err := app.TSCDistroKeeper.Releases.Walk(ctx, nil, func(_ collections.Pair[sdk.AccAddress, uint32], _ tscdistrotypes.NanoRewardRelease) (bool, error) {
+		releases++
 		return false, nil
 	}); err != nil {
 		return fmt.Errorf("read the stored Nano reward releases: %w", err)
 	}
-	if n != 0 {
-		return fmt.Errorf("%d Nano reward releases are stored after the upgrade, want none", n)
+	if err := app.TSCDistroKeeper.WalletHolds.Walk(ctx, nil, func(_ sdk.AccAddress, _ tscdistrotypes.WalletHold) (bool, error) {
+		holds++
+		return false, nil
+	}); err != nil {
+		return fmt.Errorf("read the stored wallet holds: %w", err)
+	}
+	if releases != 0 || holds != 0 {
+		return fmt.Errorf("%d Nano reward releases and %d wallet holds are stored after the upgrade, want none", releases, holds)
+	}
+	it := ctx.KVStore(app.GetKey(tscdistrotypes.StoreKey)).Iterator(nil, nil)
+	defer it.Close()
+	if it.Valid() {
+		return fmt.Errorf("the tscdistro store holds key %x after the upgrade, want none", it.Key())
 	}
 	return nil
 }
@@ -350,8 +364,8 @@ const EventTypeV4_3RemainderMint = "v4_3_distro_remainder_mint"
 // DistroLimitRules (every day's amount from 2025-03-29, each truncated to
 // its date's precision), less the supply of the denom now, the basis
 // v4.2.0's MsgMint checked its limit against. It is the same total the
-// distro module checks claims against (its schedule check, and the supply
-// check where it is on), so the supply after the mint and the module's
+// distro module checks claims against (its schedule check and its supply
+// check), so the supply after the mint and the module's
 // schedule start from one figure (the TSC design's Technical reference,
 // section 5). The coins move as MsgMint moved them: minted to the distro
 // module account, then sent to the params' receiving_address.
@@ -366,10 +380,19 @@ const EventTypeV4_3RemainderMint = "v4_3_distro_remainder_mint"
 // maximum supply needs no check of its own: neither total exceeds it.
 //
 // A remainder of zero or less mints nothing and logs the excess (a chain
-// already minted to, or past, the total: testnet is past it, and so is a
-// chain whose MsgMint ran on the upgrade day when the first date is that
-// day). A positive remainder with a receiving address that is missing, not
-// a valid address or blocked from receiving funds fails the upgrade.
+// already minted to, or past, the total: the testnet running today,
+// tsc_8878788-4, is past it, and so is a chain whose MsgMint ran on the
+// upgrade day when the first date is that day). A positive remainder with a
+// receiving address that is missing, not a valid address or blocked from
+// receiving funds fails the upgrade.
+//
+// After the upgrade the module's supply check refuses every paying claim
+// that would leave the aTSC supply above the schedule's total through the
+// day before the claim's block (ErrSupplyExceedsSchedule). On a chain whose
+// supply is above the total through the day before the first date, claims
+// therefore fail until the schedule's total, growing each day by the day's
+// amount, has passed the supply plus what they pay; a claim paying nothing
+// (every reward skipped or already paid) is not refused for it.
 func (app *ChainApp) mintRemovedDistroRemainder(ctx sdk.Context, old legacydistro.Params, firstDay uint32) error {
 	throughDay := firstDay - 1
 	through := distrotypes.DateFromDay(throughDay)
@@ -419,23 +442,6 @@ func (app *ChainApp) mintRemovedDistroRemainder(ctx sdk.Context, old legacydistr
 		"amount", coins.String(), "receiving_address", old.ReceivingAddress, "through_date", through,
 		"schedule_total", limit.String(), "supply_before", supply.String(),
 		"removed_module_limit", oldLimit.String(), "below_removed_module_limit_by", oldLimit.Sub(limit).String())
-	return nil
-}
-
-// checkDistroSupplyConfig refuses the upgrade unless the distro keeper was
-// built with the supply check of chainID (distroSupplyFor): the app builds
-// its config from the chain ID it resolved at start-up, and the upgrade
-// block's chain must be that one. The check runs before any state changes.
-func (app *ChainApp) checkDistroSupplyConfig(chainID string) error {
-	want, err := distroSupplyFor(chainID)
-	if err != nil {
-		return err
-	}
-	got := app.DistroKeeper.GetConfig().Supply
-	if got.Check != want.Check || got.Base.IsNil() || !got.Base.Equal(want.Base) {
-		return fmt.Errorf("the app was built with the distro supply check %v and base %s, but chain %s has check %v and base %s",
-			got.Check, got.Base, chainID, want.Check, want.Base)
-	}
 	return nil
 }
 
@@ -490,7 +496,7 @@ func (app *ChainApp) ensureDistroModuleAccount(ctx sdk.Context) error {
 }
 
 // distroUpgradeGenesis is the genesis the v4.3 upgrade starts the distro
-// module from: DistroGenesis, with no algorithm and no supply fields, with
+// module from: DistroGenesis, with no algorithm and no supply setting, with
 // owner (distroOwner) as the module owner, local's timing overrides and
 // snapshots (none on a network in distroNetworks), and, as DistroGenesis
 // has them, no trusted member and no access grant. The upgrade grants no distro action: the owner gives grants by

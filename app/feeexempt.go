@@ -89,13 +89,16 @@ var (
 
 // feeExemptRegistrations are the modules whose messages a zero-fee
 // transaction may carry, each with the keeper that admits them. The distro
-// module registers its required list only (the vote): authorizing and
-// revoking a voting agent pay a fee on TSC.
+// module's list follows the distro keeper's coded config
+// (fee_exemptions): on TSC both values are off, so the list is the vote
+// alone, and authorizing and revoking a voting agent, and every claim, pay
+// a fee. The distro keeper refuses to start if the gate and its config
+// differ.
 func (app *ChainApp) feeExemptRegistrations() []feeexemptante.Registration {
 	return []feeexemptante.Registration{
 		{Messages: networktypes.FeeExemptMessages(), Admission: app.NetworkKeeper},
 		{Messages: attestationtypes.FeeExemptMessages(), Admission: app.AttestationKeeper},
-		{Messages: distrotypes.FeeExemptMessages(false), Admission: app.DistroKeeper},
+		{Messages: distrotypes.FeeExemptMessages(app.DistroKeeper.GetConfig().FeeExemptions), Admission: app.DistroKeeper},
 	}
 }
 

@@ -29,7 +29,7 @@
 #      plus exactly the remainder), and nothing else moved it; every license
 #      reads back as generated (the upgrade leaves them as they are) and
 #      sampled holders' active counts match; no Nano reward is released;
-#      the voter groups and license weights are TSC's coded config; the
+#      the voter groups are TSC's coded config (no license weights); the
 #      license, network and distro invariants and the bank supply
 #      invariant pass on the upgraded state (INVARIANTS=true; a Go test,
 #      TestSizeRunInvariants, opens a stopped node's state).
@@ -477,12 +477,12 @@ for h in $(jq -r '.sample_counts | keys[]' "$EXPECTED"); do
   n=$((n+1))
 done
 ok "$n sampled holders' active counts (the largest, every n-th, the nano holders) match"
-NR=$(Q nanorewards releases | jq -c '.releases // []')
+NR=$(Q tscdistro releases | jq -c '.releases // []')
 [ "$NR" = "[]" ] || die "Nano reward releases after the upgrade: $NR"
 ok "no Nano reward release"
 CONFIG_GROUPS=$(Q distro config | jq -c '.config.voting.groups')
 GOT_GROUPS=$(echo "$CONFIG_GROUPS" | jq -c '{license:[(.license.enabled // false),.license.threshold],validator:[(.validator.enabled // false),.validator.threshold],stakeholder:[(.stakeholder.enabled // false),.stakeholder.threshold],trusted:[(.trusted.enabled // false),.trusted.threshold]}')
-[ "$GOT_GROUPS" = '{"license":[false,"0.000000000000000000"],"validator":[true,"0.510000000000000000"],"stakeholder":[false,"0.000000000000000000"],"trusted":[true,"0.750000000000000000"]}' ] || die "distro voter groups: $GOT_GROUPS"
+[ "$GOT_GROUPS" = '{"license":[false,"0.000000000000000000"],"validator":[true,"0.510000000000000000"],"stakeholder":[false,"0.000000000000000000"],"trusted":[true,"0.510000000000000000"]}' ] || die "distro voter groups: $GOT_GROUPS"
 TM=$(Q distro trusted-members | jq -r '.members // [] | join(",")')
 [ -z "$TM" ] || die "the upgrade seeded distro trusted members: $TM"
 Q distro params | jq -e '.params.challenges.bond.denom == "aTSC" and .params.challenges.bond.amount == "100000000000000000000"' > /dev/null \
@@ -588,7 +588,7 @@ if [ "$EXPORT" = "true" ]; then
   fi
   for i in $(rng 0 $(( RUNNING - 1 ))); do stop $(( i + 5 )); done
   "$NEW_BIN" export --home "$(home_of 5)" --output-document "$RUN_DIR/export2.json" > "$RUN_DIR/export2.log" 2>&1 || die "the second export: $(tail -5 "$RUN_DIR/export2.log")"
-  for m in license network distro nanorewards bank staking; do
+  for m in license network distro tscdistro bank staking; do
     a=$(jq -cS ".app_state.$m" "$EXPORT_FILE" | shasum -a 256 | cut -c1-16)
     b=$(jq -cS ".app_state.$m" "$RUN_DIR/export2.json" | shasum -a 256 | cut -c1-16)
     [ "$a" = "$b" ] || die "the $m state differs between the export and the exported network's export ($a, $b)"
@@ -615,7 +615,7 @@ pruned = (len(qa) - len(qb), len(la) - len(lb))
 print("  lockup re-export: %d queue entries and %d locks pruned since the export, all expired" % pruned)
 sys.exit(1 if bad else 0)
 PY
-  ok "the exported network's own export carries the same license, network, distro, nanorewards, bank and staking state, and the lockup state less expired locks"
+  ok "the exported network's own export carries the same license, network, distro, tscdistro, bank and staking state, and the lockup state less expired locks"
   measure "export round trip: validate, import on $RUNNING node(s), same app hashes, same license/network/distro/lockup/bank state on re-export"
 fi
 

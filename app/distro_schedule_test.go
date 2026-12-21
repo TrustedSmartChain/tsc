@@ -180,11 +180,6 @@ func TestDistroScheduleCheckPasses(t *testing.T) {
 
 	require.NoError(t, checkDistroSchedule(DistroLimitRules, DistroConfig()))
 	require.NoError(t, checkDistroSchedule(distroLimits(), DistroConfig()))
-	for _, chainID := range []string{"tsc_87878-1", "tsc_8878788-4", "tsc_8878788-1", "chain-test", ""} {
-		cfg, err := DistroConfigFor(chainID)
-		require.NoError(t, err, chainID)
-		require.NoError(t, checkDistroSchedule(DistroLimitRules, cfg), chainID)
-	}
 }
 
 // distroScheduleOff is TSC's limit rules with one answer changed on day:
@@ -290,10 +285,10 @@ func TestDistroScheduleCheckAtStartUp(t *testing.T) {
 
 	prevConfig := distroConfig
 	t.Cleanup(func() { distroConfig = prevConfig })
-	distroConfig = func(chainID string) (distrotypes.Config, error) {
-		c, err := DistroConfigFor(chainID)
+	distroConfig = func() distrotypes.Config {
+		c := DistroConfig()
 		c.Supply.MaxSupply = math.NewIntWithDecimal(22_000_000, 18)
-		return c, err
+		return c
 	}
 	require.PanicsWithError(t, "TSC's distro schedule or maximum supply differs from the values fixed in code (D-19): "+
 		"supply.max_supply: expected 21000000000000000000000000aTSC, got 22000000000000000000000000aTSC", build)

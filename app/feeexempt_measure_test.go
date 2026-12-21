@@ -225,7 +225,7 @@ func (env *gaslessEnv) liftLimits() func() {
 	for i := range att {
 		att[i].MaxGas, att[i].MaxBytes, att[i].MaxPerTx = 10_000_000, 10_000_000, 10
 	}
-	distro := distrotypes.FeeExemptMessages(false)
+	distro := distrotypes.FeeExemptMessages(env.app.DistroKeeper.GetConfig().FeeExemptions)
 	for i := range distro {
 		distro[i].MaxGas, distro[i].MaxBytes = 10_000_000, 10_000_000
 	}

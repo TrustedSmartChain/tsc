@@ -6654,14 +6654,6 @@ paths:
                         type: integer
                         format: int64
                         description: max_claims_per_msg is the most claims in one MsgClaim.
-                      max_wallets_per_hold_msg:
-                        type: integer
-                        format: int64
-                        description: >-
-                          max_wallets_per_hold_msg is the most wallets in one
-                          MsgHoldWallets or
-
-                          MsgReleaseWallets.
                       allow_long_reward_type_ids:
                         type: boolean
                         description: >-
@@ -6729,34 +6721,14 @@ paths:
 
                           EventClaimChunksKept.
                   supply:
-                    description: supply is the supply check at each claim (D-164).
+                    description: >-
+                      supply is the maximum supply, checked at each claim
+                      (D-189). The check
+
+                      against the schedule is always on and has no setting
+                      (D-164).
                     type: object
                     properties:
-                      check:
-                        type: boolean
-                        description: >-
-                          check is whether each claim checks the reward coin's
-                          total supply, plus
-
-                          what the claim pays, against base plus the schedule's
-                          total emission
-
-                          through the day before the block's date
-                          (ErrSupplyExceedsSchedule).
-
-                          Turn it on only where nothing else mints the reward
-                          coin. Default false.
-                      base:
-                        type: string
-                        description: >-
-                          base is the supply the schedule starts from, in base
-                          units: any supply
-
-                          of the reward coin the schedule's totals do not
-                          include, such as a
-
-                          genesis supply; 0 if they include all of it. At least
-                          0; default 0.
                       max_supply:
                         type: string
                         description: >-
@@ -6825,23 +6797,29 @@ paths:
                                   active count times the type's weight, then
                                   capped (D-26). At least one
 
-                                  while the group is enabled. A license type the
-                                  License Module does not
+                                  while the group is enabled, and none while it
+                                  is disabled (D-202). A
 
-                                  have counts 0, and is logged at start.
+                                  license type the License Module does not have
+                                  counts 0, and is logged
+
+                                  at start.
                               max_weight_per_holder:
                                 type: string
                                 description: >-
                                   max_weight_per_holder is the most license
                                   weight one holder counts for;
 
-                                  0 for no cap (D-27). At least 0.
+                                  0 for no cap (D-27). At least 0, and 0 while
+                                  the group is disabled
+
+                                  (D-202).
                           validator:
                             description: >-
                               validator is validators, by voting power, with
-                              every bonded validator in
+                              every validator in the
 
-                              the eligible total (D-24).
+                              active set in the eligible total (D-24).
                             type: object
                             properties:
                               enabled:
@@ -6920,6 +6898,38 @@ paths:
 
                                   counts an enabled group with any other
                                   threshold as met (D-155).
+                  fee_exemptions:
+                    description: >-
+                      fee_exemptions are the optional messages the network makes
+                      fee-exempt
+
+                      (D-143, D-203). Each must match what the app wires into
+                      the
+
+                      fee-exemption package, or the node does not start.
+                    type: object
+                    properties:
+                      self_claims:
+                        type: boolean
+                        description: >-
+                          self_claims is whether a MsgClaim whose every item
+                          pays the claimer is
+
+                          fee-exempt (D-203): one per zero-fee transaction,
+                          admitted only if every
+
+                          check of a claim passes and at least one reward would
+                          be paid. Default
+
+                          false.
+                      voting_agent_messages:
+                        type: boolean
+                        description: >-
+                          voting_agent_messages is whether
+                          MsgAuthorizeVotingAgent and
+
+                          MsgRevokeVotingAgent are fee-exempt (D-143). Default
+                          false.
             description: QueryConfigResponse is the response type for Query/Config.
         default:
           description: An unexpected error response.
@@ -7411,23 +7421,29 @@ paths:
                                         active count times the type's weight,
                                         then capped (D-26). At least one
 
-                                        while the group is enabled. A license
-                                        type the License Module does not
+                                        while the group is enabled, and none
+                                        while it is disabled (D-202). A
 
-                                        have counts 0, and is logged at start.
+                                        license type the License Module does not
+                                        have counts 0, and is logged
+
+                                        at start.
                                     max_weight_per_holder:
                                       type: string
                                       description: >-
                                         max_weight_per_holder is the most
                                         license weight one holder counts for;
 
-                                        0 for no cap (D-27). At least 0.
+                                        0 for no cap (D-27). At least 0, and 0
+                                        while the group is disabled
+
+                                        (D-202).
                                 validator:
                                   description: >-
                                     validator is validators, by voting power,
-                                    with every bonded validator in
+                                    with every validator in the
 
-                                    the eligible total (D-24).
+                                    active set in the eligible total (D-24).
                                   type: object
                                   properties:
                                     enabled:
@@ -9011,23 +9027,29 @@ paths:
                                       active count times the type's weight, then
                                       capped (D-26). At least one
 
-                                      while the group is enabled. A license type
-                                      the License Module does not
+                                      while the group is enabled, and none while
+                                      it is disabled (D-202). A
 
-                                      have counts 0, and is logged at start.
+                                      license type the License Module does not
+                                      have counts 0, and is logged
+
+                                      at start.
                                   max_weight_per_holder:
                                     type: string
                                     description: >-
                                       max_weight_per_holder is the most license
                                       weight one holder counts for;
 
-                                      0 for no cap (D-27). At least 0.
+                                      0 for no cap (D-27). At least 0, and 0
+                                      while the group is disabled
+
+                                      (D-202).
                               validator:
                                 description: >-
                                   validator is validators, by voting power, with
-                                  every bonded validator in
+                                  every validator in the
 
-                                  the eligible total (D-24).
+                                  active set in the eligible total (D-24).
                                 type: object
                                 properties:
                                   enabled:
@@ -10054,8 +10076,10 @@ paths:
                           one runs (Q-13). 1 minute to 24 hours.
                   finalization:
                     description: >-
-                      finalization is the challenge period and finalization
-                      spacing.
+                      finalization is the challenge period, the minimum
+                      challenge window and
+
+                      finalization spacing.
                     type: object
                     properties:
                       challenge_period:
@@ -10073,6 +10097,31 @@ paths:
                         description: >-
                           min_interval spaces finalizations of one type (D-13).
                           0 to 7 days.
+                      min_challenge_window:
+                        type: string
+                        description: >-
+                          min_challenge_window is the least time from the end of
+                          the distribution
+
+                          date before finalization (D-201). It covers voting and
+                          the challenge
+
+                          period, since challenges can be filed in both (D-47).
+                          At approval,
+
+                          challenge_period_end_time is the latest of the block
+                          time plus
+
+                          challenge_period, the end of the date plus this
+                          window, and any minimum
+
+                          set before approval. 0, the default, is off; otherwise
+                          at least
+
+                          approval.voting_period plus challenge_period, and at
+                          most 60 days.
+
+                          Parameters stored before it existed read it as 0.
                   challenges:
                     description: >-
                       challenges is the challenge bond and where slashed bonds
@@ -10604,23 +10653,29 @@ paths:
                               active count times the type's weight, then capped
                               (D-26). At least one
 
-                              while the group is enabled. A license type the
-                              License Module does not
+                              while the group is enabled, and none while it is
+                              disabled (D-202). A
 
-                              have counts 0, and is logged at start.
+                              license type the License Module does not have
+                              counts 0, and is logged
+
+                              at start.
                           max_weight_per_holder:
                             type: string
                             description: >-
                               max_weight_per_holder is the most license weight
                               one holder counts for;
 
-                              0 for no cap (D-27). At least 0.
+                              0 for no cap (D-27). At least 0, and 0 while the
+                              group is disabled
+
+                              (D-202).
                       validator:
                         description: >-
                           validator is validators, by voting power, with every
-                          bonded validator in
+                          validator in the
 
-                          the eligible total (D-24).
+                          active set in the eligible total (D-24).
                         type: object
                         properties:
                           enabled:
@@ -11057,9 +11112,9 @@ paths:
       summary: |-
         Totals queries the module's running totals, minted_total and
         finalized_total (D-166), the network's schedule through yesterday and
-        the part of it from the earliest type's start date, and, when
-        supply.check is on, the reward coin's supply and its limit through
-        yesterday (D-164): the figures each claim is checked against. It fails
+        the part of it from the earliest type's start date, the reward coin's
+        supply and its limit through yesterday (D-164), and supply.max_supply
+        when set (D-189): the figures each claim is checked against. It fails
         with ErrLimitUnavailable when the schedule cannot be read (D-150).
       operationId: Totals
       responses:
@@ -11095,24 +11150,19 @@ paths:
                   pass
 
                   (D-166). 0 when through_day is before start_day.
-              supply_check:
-                type: boolean
-                description: supply_check is the coded supply.check.
               supply:
                 type: string
-                description: >-
-                  supply is the reward coin's total supply, when supply_check is
-                  on.
+                description: supply is the reward coin's total supply. Always set.
               supply_limit:
                 type: string
                 description: >-
-                  supply_limit is supply.base plus allocation_through_day, which
-                  the
+                  supply_limit is what the supply may not pass at a paying
+                  claim:
 
-                  supply may not pass, when supply_check is on. Unset when that
-                  sum does
+                  allocation_through_day, the schedule's total through
+                  through_day
 
-                  not fit in 256 bits: no supply can then pass it.
+                  (D-164). Always set.
               max_supply:
                 type: string
                 description: >-
@@ -12552,249 +12602,6 @@ paths:
           type: string
       tags:
         - Query
-  /nodelabs/distro/wallet_holds:
-    get:
-      summary: |-
-        WalletHolds returns the wallets on hold, in key order (the wallet's
-        bytes). Released holds are not kept: the history is in the
-        wallet_held and wallet_released events.
-      operationId: WalletHolds
-      responses:
-        '200':
-          description: A successful response.
-          schema:
-            type: object
-            properties:
-              holds:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    wallet:
-                      type: string
-                      description: >-
-                        wallet is the held wallet: an account address of 20 or
-                        32 bytes, in its
-
-                        canonical bech32 form, that can be a reward leaf's
-                        recipient.
-                    reason:
-                      type: string
-                      description: >-
-                        reason is why the wallet is held, as the hold's message
-                        gave it.
-                    held_by:
-                      type: string
-                      description: held_by is the signer of the hold.
-                    height:
-                      type: string
-                      format: int64
-                      description: height is the block that held it.
-                    time:
-                      type: string
-                      format: date-time
-                      description: time is that block's time.
-                  description: >-
-                    WalletHold is a wallet on hold (D-78): no claim pays it, in
-                    any
-
-                    distribution of any type, until the hold is released. Key
-                    wallet, as the
-
-                    address's bytes. A release deletes the hold; no history is
-                    stored: the
-
-                    wallet_held and wallet_released events are the history
-                    (Technical
-
-                    reference 9).
-                description: holds are the holds, in key order.
-              pagination:
-                description: pagination is the page response.
-                type: object
-                properties:
-                  next_key:
-                    type: string
-                    format: byte
-                    description: |-
-                      next_key is the key to be passed to PageRequest.key to
-                      query the next page most efficiently. It will be empty if
-                      there are no more results.
-                  total:
-                    type: string
-                    format: uint64
-                    title: >-
-                      total is total number of results available if
-                      PageRequest.count_total
-
-                      was set, its value is undefined otherwise
-            description: >-
-              QueryWalletHoldsResponse is the response type for
-              Query/WalletHolds.
-        default:
-          description: An unexpected error response.
-          schema:
-            type: object
-            properties:
-              error:
-                type: string
-              code:
-                type: integer
-                format: int32
-              message:
-                type: string
-              details:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    type_url:
-                      type: string
-                    value:
-                      type: string
-                      format: byte
-      parameters:
-        - name: pagination.key
-          description: |-
-            key is a value returned in PageResponse.next_key to begin
-            querying the next page most efficiently. Only one of offset or key
-            should be set.
-          in: query
-          required: false
-          type: string
-          format: byte
-        - name: pagination.offset
-          description: >-
-            offset is a numeric offset that can be used when key is unavailable.
-
-            It is less efficient than using key. Only one of offset or key
-            should
-
-            be set.
-          in: query
-          required: false
-          type: string
-          format: uint64
-        - name: pagination.limit
-          description: >-
-            limit is the total number of results to be returned in the result
-            page.
-
-            If left empty it will default to a value to be set by each app.
-          in: query
-          required: false
-          type: string
-          format: uint64
-        - name: pagination.count_total
-          description: >-
-            count_total is set to true  to indicate that the result set should
-            include
-
-            a count of the total number of items available for pagination in
-            UIs.
-
-            count_total is only respected when offset is used. It is ignored
-            when key
-
-            is set.
-          in: query
-          required: false
-          type: boolean
-        - name: pagination.reverse
-          description: >-
-            reverse is set to true if results are to be returned in the
-            descending order.
-          in: query
-          required: false
-          type: boolean
-      tags:
-        - Query
-  /nodelabs/distro/wallet_holds/{wallet}:
-    get:
-      summary: |-
-        WalletHold returns a wallet's hold: who held it, when and why. A wallet
-        not on hold fails with ErrWalletHoldNotFound, which says so.
-      operationId: WalletHold
-      responses:
-        '200':
-          description: A successful response.
-          schema:
-            type: object
-            properties:
-              hold:
-                type: object
-                properties:
-                  wallet:
-                    type: string
-                    description: >-
-                      wallet is the held wallet: an account address of 20 or 32
-                      bytes, in its
-
-                      canonical bech32 form, that can be a reward leaf's
-                      recipient.
-                  reason:
-                    type: string
-                    description: >-
-                      reason is why the wallet is held, as the hold's message
-                      gave it.
-                  held_by:
-                    type: string
-                    description: held_by is the signer of the hold.
-                  height:
-                    type: string
-                    format: int64
-                    description: height is the block that held it.
-                  time:
-                    type: string
-                    format: date-time
-                    description: time is that block's time.
-                description: >-
-                  WalletHold is a wallet on hold (D-78): no claim pays it, in
-                  any
-
-                  distribution of any type, until the hold is released. Key
-                  wallet, as the
-
-                  address's bytes. A release deletes the hold; no history is
-                  stored: the
-
-                  wallet_held and wallet_released events are the history
-                  (Technical
-
-                  reference 9).
-            description: QueryWalletHoldResponse is the response type for Query/WalletHold.
-        default:
-          description: An unexpected error response.
-          schema:
-            type: object
-            properties:
-              error:
-                type: string
-              code:
-                type: integer
-                format: int32
-              message:
-                type: string
-              details:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    type_url:
-                      type: string
-                    value:
-                      type: string
-                      format: byte
-      parameters:
-        - name: wallet
-          description: >-
-            wallet is the wallet, an account address in its canonical bech32
-            form.
-          in: path
-          required: true
-          type: string
-      tags:
-        - Query
   /nodelabs/distro/tx/add_challenge_evidence:
     post:
       summary: |-
@@ -13003,7 +12810,11 @@ paths:
         distribution's rewards subtree, proved against its rewards root. Anyone
         can claim; each reward goes to its leaf's recipient (D-68). All items or
         none (D-69). The module mints what it pays (D-65), and a distribution
-        whose every leaf is paid closes (D-67). Pays a normal fee (D-70).
+        whose every leaf is paid closes (D-67). Pays a normal fee (D-70), or
+        none where the network makes claims for the sender's own rewards
+        fee-exempt (fee_exemptions.self_claims, D-203): one MsgClaim per
+        zero-fee transaction, every item the claimer's own, and at least one
+        reward that would be paid.
       operationId: Claim
       responses:
         '200':
@@ -13053,13 +12864,14 @@ paths:
                       items:
                         type: string
                       description: >-
-                        reasons are every reason the reward is ineligible, in
-                        the order checked:
+                        reasons are why the reward was not paid:
+                        claim.already_paid for a
 
-                        claim.wallet_hold, claim.date_paused, then the network's
-                        claim check's
+                        reward already paid, or the network's claim check's
+                        reasons, as it gave
 
-                        reasons as it gave them. Empty for any other result.
+                        them, for an ineligible one (D-181). Empty for a paid
+                        reward.
                   description: >-
                     RewardClaimResult is one item's result in a claim's response
                     (D-181).
@@ -13210,11 +13022,10 @@ paths:
                   skip are the reasons for which a reward is skipped instead of
                   failing
 
-                  the message (D-180): claim.already_paid, claim.wallet_hold, or
-                  one the
+                  the message (D-180): claim.already_paid, or one the network's
+                  claim
 
-                  network's claim check lists. A reward is skipped only if every
-                  one of
+                  check lists. A reward is skipped only if every one of
 
                   its reasons is here. Each is listed once; an unknown or
                   repeated one
@@ -13509,73 +13320,9 @@ paths:
                   grants are the actions with their scopes. Scoped actions name
                   one or more
 
-                  distribution types defined in code; wallet.* take none.
+                  distribution types defined in code; unscoped actions take
+                  none.
             description: MsgGrantAccess is the Msg/GrantAccess request type.
-      tags:
-        - Msg
-  /nodelabs/distro/tx/hold_wallets:
-    post:
-      summary: |-
-        HoldWallets puts wallets on hold (D-78): while held, a wallet's claims
-        fail in every distribution of every type. No distribution's status
-        changes: a date with a leaf for a held wallet stays FINALIZED. Every
-        wallet is held or none; one already on hold fails the message. Signer
-        holds wallet.hold, which is unscoped. Pays a normal fee.
-      operationId: HoldWallets
-      responses:
-        '200':
-          description: A successful response.
-          schema:
-            type: object
-            description: MsgHoldWalletsResponse is the Msg/HoldWallets response type.
-        default:
-          description: An unexpected error response.
-          schema:
-            type: object
-            properties:
-              error:
-                type: string
-              code:
-                type: integer
-                format: int32
-              message:
-                type: string
-              details:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    type_url:
-                      type: string
-                    value:
-                      type: string
-                      format: byte
-      parameters:
-        - name: body
-          in: body
-          required: true
-          schema:
-            type: object
-            properties:
-              signer:
-                type: string
-                description: signer holds wallet.hold.
-              wallets:
-                type: array
-                items:
-                  type: string
-                description: >-
-                  wallets are the wallets held: 1 to
-                  limits.max_wallets_per_hold_msg,
-
-                  each an account address of 20 or 32 bytes in its canonical
-                  bech32
-
-                  form, none on hold already and none listed twice.
-              reason:
-                type: string
-                description: reason is why, at most limits.max_reason_bytes. Optional.
-            description: MsgHoldWallets is the Msg/HoldWallets request type.
       tags:
         - Msg
   /nodelabs/distro/tx/pause_distributions:
@@ -13722,67 +13469,6 @@ paths:
                   reason is what the ruling relied on: required, at most
                   limits.max_reason_bytes (D-126).
             description: MsgRejectChallenge is the Msg/RejectChallenge request type.
-      tags:
-        - Msg
-  /nodelabs/distro/tx/release_wallets:
-    post:
-      summary: |-
-        ReleaseWallets releases wallets' holds, deleting them: their claims pay
-        again. Every wallet is released or none; one not on hold fails the
-        message. Signer holds wallet.release, which is unscoped. Pays a normal
-        fee.
-      operationId: ReleaseWallets
-      responses:
-        '200':
-          description: A successful response.
-          schema:
-            type: object
-            description: MsgReleaseWalletsResponse is the Msg/ReleaseWallets response type.
-        default:
-          description: An unexpected error response.
-          schema:
-            type: object
-            properties:
-              error:
-                type: string
-              code:
-                type: integer
-                format: int32
-              message:
-                type: string
-              details:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    type_url:
-                      type: string
-                    value:
-                      type: string
-                      format: byte
-      parameters:
-        - name: body
-          in: body
-          required: true
-          schema:
-            type: object
-            properties:
-              signer:
-                type: string
-                description: signer holds wallet.release.
-              wallets:
-                type: array
-                items:
-                  type: string
-                description: >-
-                  wallets are the wallets released: 1 to
-
-                  limits.max_wallets_per_hold_msg, each on hold and none listed
-                  twice.
-              reason:
-                type: string
-                description: reason is why, at most limits.max_reason_bytes. Optional.
-            description: MsgReleaseWallets is the Msg/ReleaseWallets request type.
       tags:
         - Msg
   /nodelabs/distro/tx/remove_trusted_members:
@@ -14447,8 +14133,10 @@ paths:
                           one runs (Q-13). 1 minute to 24 hours.
                   finalization:
                     description: >-
-                      finalization is the challenge period and finalization
-                      spacing.
+                      finalization is the challenge period, the minimum
+                      challenge window and
+
+                      finalization spacing.
                     type: object
                     properties:
                       challenge_period:
@@ -14466,6 +14154,31 @@ paths:
                         description: >-
                           min_interval spaces finalizations of one type (D-13).
                           0 to 7 days.
+                      min_challenge_window:
+                        type: string
+                        description: >-
+                          min_challenge_window is the least time from the end of
+                          the distribution
+
+                          date before finalization (D-201). It covers voting and
+                          the challenge
+
+                          period, since challenges can be filed in both (D-47).
+                          At approval,
+
+                          challenge_period_end_time is the latest of the block
+                          time plus
+
+                          challenge_period, the end of the date plus this
+                          window, and any minimum
+
+                          set before approval. 0, the default, is off; otherwise
+                          at least
+
+                          approval.voting_period plus challenge_period, and at
+                          most 60 days.
+
+                          Parameters stored before it existed read it as 0.
                   challenges:
                     description: >-
                       challenges is the challenge bond and where slashed bonds
@@ -15228,7 +14941,7 @@ paths:
                       format: byte
       tags:
         - Msg
-  /tsc/nanorewards/v1/releases:
+  /tsc/tscdistro/v1/releases:
     get:
       summary: |-
         NanoRewardReleases returns every Nano reward release, or one operator's,
@@ -15388,7 +15101,278 @@ paths:
           type: boolean
       tags:
         - Query
-  /tsc/nanorewards/v1/tx/release_nano_rewards:
+  /tsc/tscdistro/v1/wallet_holds:
+    get:
+      summary: |-
+        WalletHolds returns every wallet hold, ordered by wallet (its address
+        bytes), a page at a time. It reads only stored holds.
+      operationId: WalletHolds
+      responses:
+        '200':
+          description: A successful response.
+          schema:
+            type: object
+            properties:
+              holds:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    wallet:
+                      type: string
+                      description: wallet is the wallet on hold.
+                    reason:
+                      type: string
+                      description: reason is why it was held.
+                    held_by:
+                      type: string
+                      description: held_by is the signer of the hold.
+                    held_height:
+                      type: string
+                      format: int64
+                      description: held_height is the block the hold was placed in.
+                    held_time:
+                      type: string
+                      format: date-time
+                      description: held_time is that block's time.
+                  description: >-
+                    WalletHold is one wallet on hold: no reward of the wallet is
+                    paid, for any
+
+                    date, distribution type or reward type, until the hold is
+                    released (the
+
+                    TSC Distro Module's Technical reference, section 10; D-26).
+                    It is kept in
+
+                    the module's own store, tscdistro, at collection prefix 101,
+                    keyed by the
+
+                    wallet's address bytes. Releasing a hold deletes it.
+                description: holds are the holds, ordered by wallet.
+              pagination:
+                description: pagination is the page's place in the answer.
+                type: object
+                properties:
+                  next_key:
+                    type: string
+                    format: byte
+                    description: |-
+                      next_key is the key to be passed to PageRequest.key to
+                      query the next page most efficiently. It will be empty if
+                      there are no more results.
+                  total:
+                    type: string
+                    format: uint64
+                    title: >-
+                      total is total number of results available if
+                      PageRequest.count_total
+
+                      was set, its value is undefined otherwise
+            description: >-
+              QueryWalletHoldsResponse is the response type for the
+              Query/WalletHolds
+
+              RPC method.
+        default:
+          description: An unexpected error response.
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                format: int32
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type_url:
+                      type: string
+                    value:
+                      type: string
+                      format: byte
+      parameters:
+        - name: pagination.key
+          description: |-
+            key is a value returned in PageResponse.next_key to begin
+            querying the next page most efficiently. Only one of offset or key
+            should be set.
+          in: query
+          required: false
+          type: string
+          format: byte
+        - name: pagination.offset
+          description: >-
+            offset is a numeric offset that can be used when key is unavailable.
+
+            It is less efficient than using key. Only one of offset or key
+            should
+
+            be set.
+          in: query
+          required: false
+          type: string
+          format: uint64
+        - name: pagination.limit
+          description: >-
+            limit is the total number of results to be returned in the result
+            page.
+
+            If left empty it will default to a value to be set by each app.
+          in: query
+          required: false
+          type: string
+          format: uint64
+        - name: pagination.count_total
+          description: >-
+            count_total is set to true  to indicate that the result set should
+            include
+
+            a count of the total number of items available for pagination in
+            UIs.
+
+            count_total is only respected when offset is used. It is ignored
+            when key
+
+            is set.
+          in: query
+          required: false
+          type: boolean
+        - name: pagination.reverse
+          description: >-
+            reverse is set to true if results are to be returned in the
+            descending order.
+          in: query
+          required: false
+          type: boolean
+      tags:
+        - Query
+  /tsc/tscdistro/v1/wallet_holds/{wallet}:
+    get:
+      summary: |-
+        WalletHold returns one wallet's hold, or the NotFound status when the
+        wallet is not on hold. It reads only stored holds, so it gives the same
+        answer at a past height as it did then.
+      operationId: WalletHold
+      responses:
+        '200':
+          description: A successful response.
+          schema:
+            type: object
+            properties:
+              hold:
+                type: object
+                properties:
+                  wallet:
+                    type: string
+                    description: wallet is the wallet on hold.
+                  reason:
+                    type: string
+                    description: reason is why it was held.
+                  held_by:
+                    type: string
+                    description: held_by is the signer of the hold.
+                  held_height:
+                    type: string
+                    format: int64
+                    description: held_height is the block the hold was placed in.
+                  held_time:
+                    type: string
+                    format: date-time
+                    description: held_time is that block's time.
+                description: >-
+                  WalletHold is one wallet on hold: no reward of the wallet is
+                  paid, for any
+
+                  date, distribution type or reward type, until the hold is
+                  released (the
+
+                  TSC Distro Module's Technical reference, section 10; D-26). It
+                  is kept in
+
+                  the module's own store, tscdistro, at collection prefix 101,
+                  keyed by the
+
+                  wallet's address bytes. Releasing a hold deletes it.
+            description: >-
+              QueryWalletHoldResponse is the response type for the
+              Query/WalletHold RPC
+
+              method.
+        default:
+          description: An unexpected error response.
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                format: int32
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type_url:
+                      type: string
+                    value:
+                      type: string
+                      format: byte
+      parameters:
+        - name: wallet
+          description: wallet is the wallet asked about.
+          in: path
+          required: true
+          type: string
+      tags:
+        - Query
+  /tsc/tscdistro/v1/tx/hold_wallets:
+    post:
+      summary: |-
+        HoldWallets puts one or more wallets on hold: no reward of a held
+        wallet is paid until it is released. The signer must hold the distro
+        action tsc.rewards.wallet.hold. If any wallet is already on hold, none
+        is held.
+      operationId: HoldWallets
+      responses:
+        '200':
+          description: A successful response.
+          schema:
+            type: object
+            description: MsgHoldWalletsResponse is the Msg/HoldWallets response type.
+        default:
+          description: An unexpected error response.
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                format: int32
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type_url:
+                      type: string
+                    value:
+                      type: string
+                      format: byte
+      tags:
+        - Msg
+  /tsc/tscdistro/v1/tx/release_nano_rewards:
     post:
       summary: |-
         ReleaseNanoRewards releases one or more pairs of operator and hold start
@@ -15431,6 +15415,43 @@ paths:
             description: >-
               MsgReleaseNanoRewardsResponse is the Msg/ReleaseNanoRewards
               response type.
+        default:
+          description: An unexpected error response.
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                format: int32
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type_url:
+                      type: string
+                    value:
+                      type: string
+                      format: byte
+      tags:
+        - Msg
+  /tsc/tscdistro/v1/tx/release_wallets:
+    post:
+      summary: |-
+        ReleaseWallets releases one or more wallets' holds. The signer must
+        hold the distro action tsc.rewards.wallet.release. If any wallet is not
+        on hold, none is released.
+      operationId: ReleaseWallets
+      responses:
+        '200':
+          description: A successful response.
+          schema:
+            type: object
+            description: MsgReleaseWalletsResponse is the Msg/ReleaseWallets response type.
         default:
           description: An unexpected error response.
           schema:
@@ -18910,23 +18931,29 @@ definitions:
                       active count times the type's weight, then capped (D-26).
                       At least one
 
-                      while the group is enabled. A license type the License
-                      Module does not
+                      while the group is enabled, and none while it is disabled
+                      (D-202). A
 
-                      have counts 0, and is logged at start.
+                      license type the License Module does not have counts 0,
+                      and is logged
+
+                      at start.
                   max_weight_per_holder:
                     type: string
                     description: >-
                       max_weight_per_holder is the most license weight one
                       holder counts for;
 
-                      0 for no cap (D-27). At least 0.
+                      0 for no cap (D-27). At least 0, and 0 while the group is
+                      disabled
+
+                      (D-202).
               validator:
                 description: >-
-                  validator is validators, by voting power, with every bonded
-                  validator in
+                  validator is validators, by voting power, with every validator
+                  in the
 
-                  the eligible total (D-24).
+                  active set in the eligible total (D-24).
                 type: object
                 properties:
                   enabled:
@@ -19635,14 +19662,6 @@ definitions:
             type: integer
             format: int64
             description: max_claims_per_msg is the most claims in one MsgClaim.
-          max_wallets_per_hold_msg:
-            type: integer
-            format: int64
-            description: >-
-              max_wallets_per_hold_msg is the most wallets in one MsgHoldWallets
-              or
-
-              MsgReleaseWallets.
           allow_long_reward_type_ids:
             type: boolean
             description: >-
@@ -19707,33 +19726,11 @@ definitions:
 
               EventClaimChunksKept.
       supply:
-        description: supply is the supply check at each claim (D-164).
+        description: |-
+          supply is the maximum supply, checked at each claim (D-189). The check
+          against the schedule is always on and has no setting (D-164).
         type: object
         properties:
-          check:
-            type: boolean
-            description: >-
-              check is whether each claim checks the reward coin's total supply,
-              plus
-
-              what the claim pays, against base plus the schedule's total
-              emission
-
-              through the day before the block's date
-              (ErrSupplyExceedsSchedule).
-
-              Turn it on only where nothing else mints the reward coin. Default
-              false.
-          base:
-            type: string
-            description: >-
-              base is the supply the schedule starts from, in base units: any
-              supply
-
-              of the reward coin the schedule's totals do not include, such as a
-
-              genesis supply; 0 if they include all of it. At least 0; default
-              0.
           max_supply:
             type: string
             description: >-
@@ -19800,23 +19797,29 @@ definitions:
                       active count times the type's weight, then capped (D-26).
                       At least one
 
-                      while the group is enabled. A license type the License
-                      Module does not
+                      while the group is enabled, and none while it is disabled
+                      (D-202). A
 
-                      have counts 0, and is logged at start.
+                      license type the License Module does not have counts 0,
+                      and is logged
+
+                      at start.
                   max_weight_per_holder:
                     type: string
                     description: >-
                       max_weight_per_holder is the most license weight one
                       holder counts for;
 
-                      0 for no cap (D-27). At least 0.
+                      0 for no cap (D-27). At least 0, and 0 while the group is
+                      disabled
+
+                      (D-202).
               validator:
                 description: >-
-                  validator is validators, by voting power, with every bonded
-                  validator in
+                  validator is validators, by voting power, with every validator
+                  in the
 
-                  the eligible total (D-24).
+                  active set in the eligible total (D-24).
                 type: object
                 properties:
                   enabled:
@@ -19895,6 +19898,31 @@ definitions:
 
                       counts an enabled group with any other threshold as met
                       (D-155).
+      fee_exemptions:
+        description: |-
+          fee_exemptions are the optional messages the network makes fee-exempt
+          (D-143, D-203). Each must match what the app wires into the
+          fee-exemption package, or the node does not start.
+        type: object
+        properties:
+          self_claims:
+            type: boolean
+            description: >-
+              self_claims is whether a MsgClaim whose every item pays the
+              claimer is
+
+              fee-exempt (D-203): one per zero-fee transaction, admitted only if
+              every
+
+              check of a claim passes and at least one reward would be paid.
+              Default
+
+              false.
+          voting_agent_messages:
+            type: boolean
+            description: |-
+              voting_agent_messages is whether MsgAuthorizeVotingAgent and
+              MsgRevokeVotingAgent are fee-exempt (D-143). Default false.
     description: |-
       Config is the coded configuration: values that change only through a
       software upgrade. The network's app builds it from DefaultConfig(), sets
@@ -20288,23 +20316,29 @@ definitions:
                           active count times the type's weight, then capped
                           (D-26). At least one
 
-                          while the group is enabled. A license type the License
-                          Module does not
+                          while the group is enabled, and none while it is
+                          disabled (D-202). A
 
-                          have counts 0, and is logged at start.
+                          license type the License Module does not have counts
+                          0, and is logged
+
+                          at start.
                       max_weight_per_holder:
                         type: string
                         description: >-
                           max_weight_per_holder is the most license weight one
                           holder counts for;
 
-                          0 for no cap (D-27). At least 0.
+                          0 for no cap (D-27). At least 0, and 0 while the group
+                          is disabled
+
+                          (D-202).
                   validator:
                     description: >-
                       validator is validators, by voting power, with every
-                      bonded validator in
+                      validator in the
 
-                      the eligible total (D-24).
+                      active set in the eligible total (D-24).
                     type: object
                     properties:
                       enabled:
@@ -20983,6 +21017,30 @@ definitions:
             type: string
             description: max is the most one extension may set. 0 to 90 days.
     description: ExtensionsConfig are the limits on challenge and resume extensions.
+  distro.v2.FeeExemptionsConfig:
+    type: object
+    properties:
+      self_claims:
+        type: boolean
+        description: >-
+          self_claims is whether a MsgClaim whose every item pays the claimer is
+
+          fee-exempt (D-203): one per zero-fee transaction, admitted only if
+          every
+
+          check of a claim passes and at least one reward would be paid. Default
+
+          false.
+      voting_agent_messages:
+        type: boolean
+        description: |-
+          voting_agent_messages is whether MsgAuthorizeVotingAgent and
+          MsgRevokeVotingAgent are fee-exempt (D-143). Default false.
+    description: |-
+      FeeExemptionsConfig are the optional fee exemptions (D-143, D-203). The
+      vote is always fee-exempt and has no value here (D-19). At start-up, for
+      each value, the node refuses to run if it is on but its messages are not
+      wired into the fee-exemption package, or off but they are.
   distro.v2.FinalizationParams:
     type: object
     properties:
@@ -20995,7 +21053,29 @@ definitions:
       min_interval:
         type: string
         description: min_interval spaces finalizations of one type (D-13). 0 to 7 days.
-    description: FinalizationParams are the challenge period and finalization spacing.
+      min_challenge_window:
+        type: string
+        description: >-
+          min_challenge_window is the least time from the end of the
+          distribution
+
+          date before finalization (D-201). It covers voting and the challenge
+
+          period, since challenges can be filed in both (D-47). At approval,
+
+          challenge_period_end_time is the latest of the block time plus
+
+          challenge_period, the end of the date plus this window, and any
+          minimum
+
+          set before approval. 0, the default, is off; otherwise at least
+
+          approval.voting_period plus challenge_period, and at most 60 days.
+
+          Parameters stored before it existed read it as 0.
+    description: |-
+      FinalizationParams are the challenge period, the minimum challenge window
+      and finalization spacing.
   distro.v2.Implementation:
     type: object
     properties:
@@ -21058,15 +21138,18 @@ definitions:
           weights are each license type's weight (D-176), each type listed once.
           A holder's license weight is the sum over these types of its current
           active count times the type's weight, then capped (D-26). At least one
-          while the group is enabled. A license type the License Module does not
-          have counts 0, and is logged at start.
+          while the group is enabled, and none while it is disabled (D-202). A
+          license type the License Module does not have counts 0, and is logged
+          at start.
       max_weight_per_holder:
         type: string
         description: >-
           max_weight_per_holder is the most license weight one holder counts
           for;
 
-          0 for no cap (D-27). At least 0.
+          0 for no cap (D-27). At least 0, and 0 while the group is disabled
+
+          (D-202).
     description: |-
       LicenseVoterGroup is the license group (D-22, D-176): its threshold, each
       license type's weight and the per-holder cap.
@@ -21117,12 +21200,6 @@ definitions:
         type: integer
         format: int64
         description: max_claims_per_msg is the most claims in one MsgClaim.
-      max_wallets_per_hold_msg:
-        type: integer
-        format: int64
-        description: |-
-          max_wallets_per_hold_msg is the most wallets in one MsgHoldWallets or
-          MsgReleaseWallets.
       allow_long_reward_type_ids:
         type: boolean
         description: >-
@@ -21183,7 +21260,9 @@ definitions:
 
               one runs (Q-13). 1 minute to 24 hours.
       finalization:
-        description: finalization is the challenge period and finalization spacing.
+        description: |-
+          finalization is the challenge period, the minimum challenge window and
+          finalization spacing.
         type: object
         properties:
           challenge_period:
@@ -21198,6 +21277,27 @@ definitions:
           min_interval:
             type: string
             description: min_interval spaces finalizations of one type (D-13). 0 to 7 days.
+          min_challenge_window:
+            type: string
+            description: >-
+              min_challenge_window is the least time from the end of the
+              distribution
+
+              date before finalization (D-201). It covers voting and the
+              challenge
+
+              period, since challenges can be filed in both (D-47). At approval,
+
+              challenge_period_end_time is the latest of the block time plus
+
+              challenge_period, the end of the date plus this window, and any
+              minimum
+
+              set before approval. 0, the default, is off; otherwise at least
+
+              approval.voting_period plus challenge_period, and at most 60 days.
+
+              Parameters stored before it existed read it as 0.
       challenges:
         description: challenges is the challenge bond and where slashed bonds go.
         type: object
@@ -22324,14 +22424,6 @@ definitions:
                 type: integer
                 format: int64
                 description: max_claims_per_msg is the most claims in one MsgClaim.
-              max_wallets_per_hold_msg:
-                type: integer
-                format: int64
-                description: >-
-                  max_wallets_per_hold_msg is the most wallets in one
-                  MsgHoldWallets or
-
-                  MsgReleaseWallets.
               allow_long_reward_type_ids:
                 type: boolean
                 description: >-
@@ -22398,34 +22490,13 @@ definitions:
 
                   EventClaimChunksKept.
           supply:
-            description: supply is the supply check at each claim (D-164).
+            description: >-
+              supply is the maximum supply, checked at each claim (D-189). The
+              check
+
+              against the schedule is always on and has no setting (D-164).
             type: object
             properties:
-              check:
-                type: boolean
-                description: >-
-                  check is whether each claim checks the reward coin's total
-                  supply, plus
-
-                  what the claim pays, against base plus the schedule's total
-                  emission
-
-                  through the day before the block's date
-                  (ErrSupplyExceedsSchedule).
-
-                  Turn it on only where nothing else mints the reward coin.
-                  Default false.
-              base:
-                type: string
-                description: >-
-                  base is the supply the schedule starts from, in base units:
-                  any supply
-
-                  of the reward coin the schedule's totals do not include, such
-                  as a
-
-                  genesis supply; 0 if they include all of it. At least 0;
-                  default 0.
               max_supply:
                 type: string
                 description: >-
@@ -22494,23 +22565,29 @@ definitions:
                           active count times the type's weight, then capped
                           (D-26). At least one
 
-                          while the group is enabled. A license type the License
-                          Module does not
+                          while the group is enabled, and none while it is
+                          disabled (D-202). A
 
-                          have counts 0, and is logged at start.
+                          license type the License Module does not have counts
+                          0, and is logged
+
+                          at start.
                       max_weight_per_holder:
                         type: string
                         description: >-
                           max_weight_per_holder is the most license weight one
                           holder counts for;
 
-                          0 for no cap (D-27). At least 0.
+                          0 for no cap (D-27). At least 0, and 0 while the group
+                          is disabled
+
+                          (D-202).
                   validator:
                     description: >-
                       validator is validators, by voting power, with every
-                      bonded validator in
+                      validator in the
 
-                      the eligible total (D-24).
+                      active set in the eligible total (D-24).
                     type: object
                     properties:
                       enabled:
@@ -22589,6 +22666,34 @@ definitions:
 
                           counts an enabled group with any other threshold as
                           met (D-155).
+          fee_exemptions:
+            description: >-
+              fee_exemptions are the optional messages the network makes
+              fee-exempt
+
+              (D-143, D-203). Each must match what the app wires into the
+
+              fee-exemption package, or the node does not start.
+            type: object
+            properties:
+              self_claims:
+                type: boolean
+                description: >-
+                  self_claims is whether a MsgClaim whose every item pays the
+                  claimer is
+
+                  fee-exempt (D-203): one per zero-fee transaction, admitted
+                  only if every
+
+                  check of a claim passes and at least one reward would be paid.
+                  Default
+
+                  false.
+              voting_agent_messages:
+                type: boolean
+                description: |-
+                  voting_agent_messages is whether MsgAuthorizeVotingAgent and
+                  MsgRevokeVotingAgent are fee-exempt (D-143). Default false.
     description: QueryConfigResponse is the response type for Query/Config.
   distro.v2.QueryDistributionResponse:
     type: object
@@ -23022,23 +23127,29 @@ definitions:
                               active count times the type's weight, then capped
                               (D-26). At least one
 
-                              while the group is enabled. A license type the
-                              License Module does not
+                              while the group is enabled, and none while it is
+                              disabled (D-202). A
 
-                              have counts 0, and is logged at start.
+                              license type the License Module does not have
+                              counts 0, and is logged
+
+                              at start.
                           max_weight_per_holder:
                             type: string
                             description: >-
                               max_weight_per_holder is the most license weight
                               one holder counts for;
 
-                              0 for no cap (D-27). At least 0.
+                              0 for no cap (D-27). At least 0, and 0 while the
+                              group is disabled
+
+                              (D-202).
                       validator:
                         description: >-
                           validator is validators, by voting power, with every
-                          bonded validator in
+                          validator in the
 
-                          the eligible total (D-24).
+                          active set in the eligible total (D-24).
                         type: object
                         properties:
                           enabled:
@@ -23393,23 +23504,29 @@ definitions:
                                 active count times the type's weight, then
                                 capped (D-26). At least one
 
-                                while the group is enabled. A license type the
-                                License Module does not
+                                while the group is enabled, and none while it is
+                                disabled (D-202). A
 
-                                have counts 0, and is logged at start.
+                                license type the License Module does not have
+                                counts 0, and is logged
+
+                                at start.
                             max_weight_per_holder:
                               type: string
                               description: >-
                                 max_weight_per_holder is the most license weight
                                 one holder counts for;
 
-                                0 for no cap (D-27). At least 0.
+                                0 for no cap (D-27). At least 0, and 0 while the
+                                group is disabled
+
+                                (D-202).
                         validator:
                           description: >-
                             validator is validators, by voting power, with every
-                            bonded validator in
+                            validator in the
 
-                            the eligible total (D-24).
+                            active set in the eligible total (D-24).
                           type: object
                           properties:
                             enabled:
@@ -24477,7 +24594,11 @@ definitions:
 
                   one runs (Q-13). 1 minute to 24 hours.
           finalization:
-            description: finalization is the challenge period and finalization spacing.
+            description: >-
+              finalization is the challenge period, the minimum challenge window
+              and
+
+              finalization spacing.
             type: object
             properties:
               challenge_period:
@@ -24495,6 +24616,30 @@ definitions:
                 description: >-
                   min_interval spaces finalizations of one type (D-13). 0 to 7
                   days.
+              min_challenge_window:
+                type: string
+                description: >-
+                  min_challenge_window is the least time from the end of the
+                  distribution
+
+                  date before finalization (D-201). It covers voting and the
+                  challenge
+
+                  period, since challenges can be filed in both (D-47). At
+                  approval,
+
+                  challenge_period_end_time is the latest of the block time plus
+
+                  challenge_period, the end of the date plus this window, and
+                  any minimum
+
+                  set before approval. 0, the default, is off; otherwise at
+                  least
+
+                  approval.voting_period plus challenge_period, and at most 60
+                  days.
+
+                  Parameters stored before it existed read it as 0.
           challenges:
             description: challenges is the challenge bond and where slashed bonds go.
             type: object
@@ -24868,23 +25013,29 @@ definitions:
                       active count times the type's weight, then capped (D-26).
                       At least one
 
-                      while the group is enabled. A license type the License
-                      Module does not
+                      while the group is enabled, and none while it is disabled
+                      (D-202). A
 
-                      have counts 0, and is logged at start.
+                      license type the License Module does not have counts 0,
+                      and is logged
+
+                      at start.
                   max_weight_per_holder:
                     type: string
                     description: >-
                       max_weight_per_holder is the most license weight one
                       holder counts for;
 
-                      0 for no cap (D-27). At least 0.
+                      0 for no cap (D-27). At least 0, and 0 while the group is
+                      disabled
+
+                      (D-202).
               validator:
                 description: >-
-                  validator is validators, by voting power, with every bonded
-                  validator in
+                  validator is validators, by voting power, with every validator
+                  in the
 
-                  the eligible total (D-24).
+                  active set in the eligible total (D-24).
                 type: object
                 properties:
                   enabled:
@@ -25110,18 +25261,15 @@ definitions:
           start_day: the schedule's total through through_day less its total
           through the day before start_day, which minted_total may not pass
           (D-166). 0 when through_day is before start_day.
-      supply_check:
-        type: boolean
-        description: supply_check is the coded supply.check.
       supply:
         type: string
-        description: supply is the reward coin's total supply, when supply_check is on.
+        description: supply is the reward coin's total supply. Always set.
       supply_limit:
         type: string
         description: |-
-          supply_limit is supply.base plus allocation_through_day, which the
-          supply may not pass, when supply_check is on. Unset when that sum does
-          not fit in 256 bits: no supply can then pass it.
+          supply_limit is what the supply may not pass at a paying claim:
+          allocation_through_day, the schedule's total through through_day
+          (D-164). Always set.
       max_supply:
         type: string
         description: |-
@@ -25895,107 +26043,6 @@ definitions:
 
               was set, its value is undefined otherwise
     description: QueryVotingAgentsResponse is the response type for Query/VotingAgents.
-  distro.v2.QueryWalletHoldResponse:
-    type: object
-    properties:
-      hold:
-        type: object
-        properties:
-          wallet:
-            type: string
-            description: >-
-              wallet is the held wallet: an account address of 20 or 32 bytes,
-              in its
-
-              canonical bech32 form, that can be a reward leaf's recipient.
-          reason:
-            type: string
-            description: reason is why the wallet is held, as the hold's message gave it.
-          held_by:
-            type: string
-            description: held_by is the signer of the hold.
-          height:
-            type: string
-            format: int64
-            description: height is the block that held it.
-          time:
-            type: string
-            format: date-time
-            description: time is that block's time.
-        description: >-
-          WalletHold is a wallet on hold (D-78): no claim pays it, in any
-
-          distribution of any type, until the hold is released. Key wallet, as
-          the
-
-          address's bytes. A release deletes the hold; no history is stored: the
-
-          wallet_held and wallet_released events are the history (Technical
-
-          reference 9).
-    description: QueryWalletHoldResponse is the response type for Query/WalletHold.
-  distro.v2.QueryWalletHoldsResponse:
-    type: object
-    properties:
-      holds:
-        type: array
-        items:
-          type: object
-          properties:
-            wallet:
-              type: string
-              description: >-
-                wallet is the held wallet: an account address of 20 or 32 bytes,
-                in its
-
-                canonical bech32 form, that can be a reward leaf's recipient.
-            reason:
-              type: string
-              description: reason is why the wallet is held, as the hold's message gave it.
-            held_by:
-              type: string
-              description: held_by is the signer of the hold.
-            height:
-              type: string
-              format: int64
-              description: height is the block that held it.
-            time:
-              type: string
-              format: date-time
-              description: time is that block's time.
-          description: >-
-            WalletHold is a wallet on hold (D-78): no claim pays it, in any
-
-            distribution of any type, until the hold is released. Key wallet, as
-            the
-
-            address's bytes. A release deletes the hold; no history is stored:
-            the
-
-            wallet_held and wallet_released events are the history (Technical
-
-            reference 9).
-        description: holds are the holds, in key order.
-      pagination:
-        description: pagination is the page response.
-        type: object
-        properties:
-          next_key:
-            type: string
-            format: byte
-            description: |-
-              next_key is the key to be passed to PageRequest.key to
-              query the next page most efficiently. It will be empty if
-              there are no more results.
-          total:
-            type: string
-            format: uint64
-            title: >-
-              total is total number of results available if
-              PageRequest.count_total
-
-              was set, its value is undefined otherwise
-    description: QueryWalletHoldsResponse is the response type for Query/WalletHolds.
   distro.v2.RewardTypeAmount:
     type: object
     properties:
@@ -26107,24 +26154,6 @@ definitions:
   distro.v2.SupplyConfig:
     type: object
     properties:
-      check:
-        type: boolean
-        description: >-
-          check is whether each claim checks the reward coin's total supply,
-          plus
-
-          what the claim pays, against base plus the schedule's total emission
-
-          through the day before the block's date (ErrSupplyExceedsSchedule).
-
-          Turn it on only where nothing else mints the reward coin. Default
-          false.
-      base:
-        type: string
-        description: |-
-          base is the supply the schedule starts from, in base units: any supply
-          of the reward coin the schedule's totals do not include, such as a
-          genesis supply; 0 if they include all of it. At least 0; default 0.
       max_supply:
         type: string
         description: >-
@@ -26141,7 +26170,13 @@ definitions:
           least
 
           0.
-    description: SupplyConfig is the supply checks at each claim (D-164, D-189).
+    description: |-
+      SupplyConfig is the maximum supply, checked at each claim (D-189). Every
+      claim that pays also checks the reward coin's total supply, plus what it
+      pays, against the schedule's total through the day before the block's
+      date (ErrSupplyExceedsSchedule, D-164): that check is always on, so the
+      schedule must cover all of the coin's supply, a genesis supply included,
+      and nothing else may mint the coin.
   distro.v2.TallyRecord:
     type: object
     properties:
@@ -26237,23 +26272,29 @@ definitions:
                   active count times the type's weight, then capped (D-26). At
                   least one
 
-                  while the group is enabled. A license type the License Module
-                  does not
+                  while the group is enabled, and none while it is disabled
+                  (D-202). A
 
-                  have counts 0, and is logged at start.
+                  license type the License Module does not have counts 0, and is
+                  logged
+
+                  at start.
               max_weight_per_holder:
                 type: string
                 description: >-
                   max_weight_per_holder is the most license weight one holder
                   counts for;
 
-                  0 for no cap (D-27). At least 0.
+                  0 for no cap (D-27). At least 0, and 0 while the group is
+                  disabled
+
+                  (D-202).
           validator:
             description: >-
-              validator is validators, by voting power, with every bonded
-              validator in
+              validator is validators, by voting power, with every validator in
+              the
 
-              the eligible total (D-24).
+              active set in the eligible total (D-24).
             type: object
             properties:
               enabled:
@@ -26774,23 +26815,26 @@ definitions:
               active count times the type's weight, then capped (D-26). At least
               one
 
-              while the group is enabled. A license type the License Module does
-              not
+              while the group is enabled, and none while it is disabled (D-202).
+              A
 
-              have counts 0, and is logged at start.
+              license type the License Module does not have counts 0, and is
+              logged
+
+              at start.
           max_weight_per_holder:
             type: string
             description: >-
               max_weight_per_holder is the most license weight one holder counts
               for;
 
-              0 for no cap (D-27). At least 0.
-      validator:
-        description: >-
-          validator is validators, by voting power, with every bonded validator
-          in
+              0 for no cap (D-27). At least 0, and 0 while the group is disabled
 
-          the eligible total (D-24).
+              (D-202).
+      validator:
+        description: |-
+          validator is validators, by voting power, with every validator in the
+          active set in the eligible total (D-24).
         type: object
         properties:
           enabled:
@@ -26857,11 +26901,14 @@ definitions:
 
               counts an enabled group with any other threshold as met (D-155).
     description: |-
-      VoterGroups are the four voter groups. At least one is enabled, and at
-      least one enabled group's threshold is above 0.5 (D-121); each enabled
-      group's threshold is in (0.5, 1] and each disabled group's is 0 (D-156).
-      Config.Validate checks it, so a node does not start without it. Each
-      tally records the groups it used (TallyRecord.groups).
+      VoterGroups are the four voter groups. Every network defines all four,
+      enabled or disabled (D-202): each is a pointer in Go, so a group left out
+      can be told from a disabled one, and the node does not start with one
+      left out. At least one is enabled, and at least one enabled group's
+      threshold is above 0.5 (D-121); each enabled group's threshold is in
+      (0.5, 1] and each disabled group's is 0 (D-156). Config.Validate checks
+      it, so a node does not start without it. Each tally records the groups
+      it used (TallyRecord.groups).
   distro.v2.VotingAgent:
     type: object
     properties:
@@ -26955,23 +27002,29 @@ definitions:
                   active count times the type's weight, then capped (D-26). At
                   least one
 
-                  while the group is enabled. A license type the License Module
-                  does not
+                  while the group is enabled, and none while it is disabled
+                  (D-202). A
 
-                  have counts 0, and is logged at start.
+                  license type the License Module does not have counts 0, and is
+                  logged
+
+                  at start.
               max_weight_per_holder:
                 type: string
                 description: >-
                   max_weight_per_holder is the most license weight one holder
                   counts for;
 
-                  0 for no cap (D-27). At least 0.
+                  0 for no cap (D-27). At least 0, and 0 while the group is
+                  disabled
+
+                  (D-202).
           validator:
             description: >-
-              validator is validators, by voting power, with every bonded
-              validator in
+              validator is validators, by voting power, with every validator in
+              the
 
-              the eligible total (D-24).
+              active set in the eligible total (D-24).
             type: object
             properties:
               enabled:
@@ -27084,36 +27137,6 @@ definitions:
               max_votes_per_round is votes per agent, per distribution and round
               (D-20). 1 to 1,000.
     description: VotingParams are the voting-agent limits.
-  distro.v2.WalletHold:
-    type: object
-    properties:
-      wallet:
-        type: string
-        description: >-
-          wallet is the held wallet: an account address of 20 or 32 bytes, in
-          its
-
-          canonical bech32 form, that can be a reward leaf's recipient.
-      reason:
-        type: string
-        description: reason is why the wallet is held, as the hold's message gave it.
-      held_by:
-        type: string
-        description: held_by is the signer of the hold.
-      height:
-        type: string
-        format: int64
-        description: height is the block that held it.
-      time:
-        type: string
-        format: date-time
-        description: time is that block's time.
-    description: |-
-      WalletHold is a wallet on hold (D-78): no claim pays it, in any
-      distribution of any type, until the hold is released. Key wallet, as the
-      address's bytes. A release deletes the hold; no history is stored: the
-      wallet_held and wallet_released events are the history (Technical
-      reference 9).
   distro.v2.ClaimItem:
     type: object
     properties:
@@ -27338,8 +27361,8 @@ definitions:
           type: string
         description: |-
           skip are the reasons for which a reward is skipped instead of failing
-          the message (D-180): claim.already_paid, claim.wallet_hold, or one the
-          network's claim check lists. A reward is skipped only if every one of
+          the message (D-180): claim.already_paid, or one the network's claim
+          check lists. A reward is skipped only if every one of
           its reasons is here. Each is listed once; an unknown or repeated one
           fails the message with ErrInvalidSkipReason. Empty, the default, means
           every reward must be paid.
@@ -27389,13 +27412,13 @@ definitions:
               items:
                 type: string
               description: >-
-                reasons are every reason the reward is ineligible, in the order
-                checked:
+                reasons are why the reward was not paid: claim.already_paid for
+                a
 
-                claim.wallet_hold, claim.date_paused, then the network's claim
-                check's
+                reward already paid, or the network's claim check's reasons, as
+                it gave
 
-                reasons as it gave them. Empty for any other result.
+                them, for an ineligible one (D-181). Empty for a paid reward.
           description: >-
             RewardClaimResult is one item's result in a claim's response
             (D-181).
@@ -27532,32 +27555,11 @@ definitions:
           grants are the actions with their scopes. Scoped actions name one or
           more
 
-          distribution types defined in code; wallet.* take none.
+          distribution types defined in code; unscoped actions take none.
     description: MsgGrantAccess is the Msg/GrantAccess request type.
   distro.v2.MsgGrantAccessResponse:
     type: object
     description: MsgGrantAccessResponse is the Msg/GrantAccess response type.
-  distro.v2.MsgHoldWallets:
-    type: object
-    properties:
-      signer:
-        type: string
-        description: signer holds wallet.hold.
-      wallets:
-        type: array
-        items:
-          type: string
-        description: |-
-          wallets are the wallets held: 1 to limits.max_wallets_per_hold_msg,
-          each an account address of 20 or 32 bytes in its canonical bech32
-          form, none on hold already and none listed twice.
-      reason:
-        type: string
-        description: reason is why, at most limits.max_reason_bytes. Optional.
-    description: MsgHoldWallets is the Msg/HoldWallets request type.
-  distro.v2.MsgHoldWalletsResponse:
-    type: object
-    description: MsgHoldWalletsResponse is the Msg/HoldWallets response type.
   distro.v2.MsgPauseDistributions:
     type: object
     properties:
@@ -27609,26 +27611,6 @@ definitions:
   distro.v2.MsgRejectChallengeResponse:
     type: object
     description: MsgRejectChallengeResponse is the Msg/RejectChallenge response type.
-  distro.v2.MsgReleaseWallets:
-    type: object
-    properties:
-      signer:
-        type: string
-        description: signer holds wallet.release.
-      wallets:
-        type: array
-        items:
-          type: string
-        description: |-
-          wallets are the wallets released: 1 to
-          limits.max_wallets_per_hold_msg, each on hold and none listed twice.
-      reason:
-        type: string
-        description: reason is why, at most limits.max_reason_bytes. Optional.
-    description: MsgReleaseWallets is the Msg/ReleaseWallets request type.
-  distro.v2.MsgReleaseWalletsResponse:
-    type: object
-    description: MsgReleaseWalletsResponse is the Msg/ReleaseWallets response type.
   distro.v2.MsgRemoveTrustedMembers:
     type: object
     properties:
@@ -27860,7 +27842,11 @@ definitions:
 
                   one runs (Q-13). 1 minute to 24 hours.
           finalization:
-            description: finalization is the challenge period and finalization spacing.
+            description: >-
+              finalization is the challenge period, the minimum challenge window
+              and
+
+              finalization spacing.
             type: object
             properties:
               challenge_period:
@@ -27878,6 +27864,30 @@ definitions:
                 description: >-
                   min_interval spaces finalizations of one type (D-13). 0 to 7
                   days.
+              min_challenge_window:
+                type: string
+                description: >-
+                  min_challenge_window is the least time from the end of the
+                  distribution
+
+                  date before finalization (D-201). It covers voting and the
+                  challenge
+
+                  period, since challenges can be filed in both (D-47). At
+                  approval,
+
+                  challenge_period_end_time is the latest of the block time plus
+
+                  challenge_period, the end of the date plus this window, and
+                  any minimum
+
+                  set before approval. 0, the default, is off; otherwise at
+                  least
+
+                  approval.voting_period plus challenge_period, and at most 60
+                  days.
+
+                  Parameters stored before it existed read it as 0.
           challenges:
             description: challenges is the challenge bond and where slashed bonds go.
             type: object
@@ -28179,12 +28189,12 @@ definitions:
         items:
           type: string
         description: >-
-          reasons are every reason the reward is ineligible, in the order
-          checked:
+          reasons are why the reward was not paid: claim.already_paid for a
 
-          claim.wallet_hold, claim.date_paused, then the network's claim check's
+          reward already paid, or the network's claim check's reasons, as it
+          gave
 
-          reasons as it gave them. Empty for any other result.
+          them, for an ineligible one (D-181). Empty for a paid reward.
     description: RewardClaimResult is one item's result in a claim's response (D-181).
   attestation.v1.AttestationStats:
     type: object
@@ -28381,7 +28391,7 @@ definitions:
     description: |-
       MsgUpdateParamsResponse defines the response structure for executing a
       MsgUpdateParams message.
-  nanorewards.v1.NanoRewardRelease:
+  tscdistro.v1.NanoRewardRelease:
     type: object
     properties:
       operator:
@@ -28413,7 +28423,7 @@ definitions:
       over (the TSC Distro Module's Technical reference, section 8.1). A release
 
       is never changed or deleted.
-  nanorewards.v1.QueryNanoRewardReleasesResponse:
+  tscdistro.v1.QueryNanoRewardReleasesResponse:
     type: object
     properties:
       releases:
@@ -28479,7 +28489,138 @@ definitions:
     description: |-
       QueryNanoRewardReleasesResponse is the response type for the
       Query/NanoRewardReleases RPC method.
-  nanorewards.v1.MsgReleaseNanoRewardsResponse:
+  tscdistro.v1.QueryWalletHoldResponse:
+    type: object
+    properties:
+      hold:
+        type: object
+        properties:
+          wallet:
+            type: string
+            description: wallet is the wallet on hold.
+          reason:
+            type: string
+            description: reason is why it was held.
+          held_by:
+            type: string
+            description: held_by is the signer of the hold.
+          held_height:
+            type: string
+            format: int64
+            description: held_height is the block the hold was placed in.
+          held_time:
+            type: string
+            format: date-time
+            description: held_time is that block's time.
+        description: >-
+          WalletHold is one wallet on hold: no reward of the wallet is paid, for
+          any
+
+          date, distribution type or reward type, until the hold is released
+          (the
+
+          TSC Distro Module's Technical reference, section 10; D-26). It is kept
+          in
+
+          the module's own store, tscdistro, at collection prefix 101, keyed by
+          the
+
+          wallet's address bytes. Releasing a hold deletes it.
+    description: |-
+      QueryWalletHoldResponse is the response type for the Query/WalletHold RPC
+      method.
+  tscdistro.v1.QueryWalletHoldsResponse:
+    type: object
+    properties:
+      holds:
+        type: array
+        items:
+          type: object
+          properties:
+            wallet:
+              type: string
+              description: wallet is the wallet on hold.
+            reason:
+              type: string
+              description: reason is why it was held.
+            held_by:
+              type: string
+              description: held_by is the signer of the hold.
+            held_height:
+              type: string
+              format: int64
+              description: held_height is the block the hold was placed in.
+            held_time:
+              type: string
+              format: date-time
+              description: held_time is that block's time.
+          description: >-
+            WalletHold is one wallet on hold: no reward of the wallet is paid,
+            for any
+
+            date, distribution type or reward type, until the hold is released
+            (the
+
+            TSC Distro Module's Technical reference, section 10; D-26). It is
+            kept in
+
+            the module's own store, tscdistro, at collection prefix 101, keyed
+            by the
+
+            wallet's address bytes. Releasing a hold deletes it.
+        description: holds are the holds, ordered by wallet.
+      pagination:
+        description: pagination is the page's place in the answer.
+        type: object
+        properties:
+          next_key:
+            type: string
+            format: byte
+            description: |-
+              next_key is the key to be passed to PageRequest.key to
+              query the next page most efficiently. It will be empty if
+              there are no more results.
+          total:
+            type: string
+            format: uint64
+            title: >-
+              total is total number of results available if
+              PageRequest.count_total
+
+              was set, its value is undefined otherwise
+    description: |-
+      QueryWalletHoldsResponse is the response type for the Query/WalletHolds
+      RPC method.
+  tscdistro.v1.WalletHold:
+    type: object
+    properties:
+      wallet:
+        type: string
+        description: wallet is the wallet on hold.
+      reason:
+        type: string
+        description: reason is why it was held.
+      held_by:
+        type: string
+        description: held_by is the signer of the hold.
+      held_height:
+        type: string
+        format: int64
+        description: held_height is the block the hold was placed in.
+      held_time:
+        type: string
+        format: date-time
+        description: held_time is that block's time.
+    description: |-
+      WalletHold is one wallet on hold: no reward of the wallet is paid, for any
+      date, distribution type or reward type, until the hold is released (the
+      TSC Distro Module's Technical reference, section 10; D-26). It is kept in
+      the module's own store, tscdistro, at collection prefix 101, keyed by the
+      wallet's address bytes. Releasing a hold deletes it.
+  tscdistro.v1.MsgHoldWalletsResponse:
+    type: object
+    description: MsgHoldWalletsResponse is the Msg/HoldWallets response type.
+  tscdistro.v1.MsgReleaseNanoRewardsResponse:
     type: object
     properties:
       released:
@@ -28506,7 +28647,10 @@ definitions:
 
           released is not listed.
     description: MsgReleaseNanoRewardsResponse is the Msg/ReleaseNanoRewards response type.
-  nanorewards.v1.NanoRewardReleaseItem:
+  tscdistro.v1.MsgReleaseWalletsResponse:
+    type: object
+    description: MsgReleaseWalletsResponse is the Msg/ReleaseWallets response type.
+  tscdistro.v1.NanoRewardReleaseItem:
     type: object
     properties:
       operator:

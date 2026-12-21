@@ -1,0 +1,92 @@
+syntax = "proto3";
+package tscdistro.v1;
+
+import "amino/amino.proto";
+import "cosmos/msg/v1/msg.proto";
+import "cosmos_proto/cosmos.proto";
+import "gogoproto/gogo.proto";
+import "google/api/annotations.proto";
+import "tscdistro/v1/tscdistro.proto";
+
+option go_package = "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types";
+
+// Msg defines the Msg service. Its message pays the normal fee.
+service Msg {
+  option (cosmos.msg.v1.service) = true;
+
+  // ReleaseNanoRewards releases one or more pairs of operator and hold start
+  // date. The signer must hold the distro action tsc.rewards.nano.release.
+  // Each pair not yet released must be at least 90 days old and have an
+  // active tsc.node.nano license of the operator with that start date; if
+  // any pair fails, nothing is released. A pair already released changes
+  // nothing. There is no message to undo a release.
+  rpc ReleaseNanoRewards(MsgReleaseNanoRewards) returns (MsgReleaseNanoRewardsResponse) {
+    option (google.api.http).post = "/tsc/tscdistro/v1/tx/release_nano_rewards";
+  }
+
+  // HoldWallets puts one or more wallets on hold: no reward of a held
+  // wallet is paid until it is released. The signer must hold the distro
+  // action tsc.rewards.wallet.hold. If any wallet is already on hold, none
+  // is held.
+  rpc HoldWallets(MsgHoldWallets) returns (MsgHoldWalletsResponse) {
+    option (google.api.http).post = "/tsc/tscdistro/v1/tx/hold_wallets";
+  }
+
+  // ReleaseWallets releases one or more wallets' holds. The signer must
+  // hold the distro action tsc.rewards.wallet.release. If any wallet is not
+  // on hold, none is released.
+  rpc ReleaseWallets(MsgReleaseWallets) returns (MsgReleaseWalletsResponse) {
+    option (google.api.http).post = "/tsc/tscdistro/v1/tx/release_wallets";
+  }
+}
+
+// MsgReleaseNanoRewards is the Msg/ReleaseNanoRewards request type.
+message MsgReleaseNanoRewards {
+  option (cosmos.msg.v1.signer) = "signer";
+  option (amino.name) = "tscdistro/MsgReleaseNanoRewards";
+
+  // signer releases the rewards; it must hold tsc.rewards.nano.release.
+  string signer = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // releases are the pairs released, 1 to 100.
+  repeated NanoRewardReleaseItem releases = 2 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+}
+
+// MsgReleaseNanoRewardsResponse is the Msg/ReleaseNanoRewards response type.
+message MsgReleaseNanoRewardsResponse {
+  // released are the pairs this message newly released, in the message's
+  // order, with each operator in its canonical form. A pair that was already
+  // released is not listed.
+  repeated NanoRewardReleaseItem released = 1 [(gogoproto.nullable) = false];
+}
+
+// MsgHoldWallets is the Msg/HoldWallets request type.
+message MsgHoldWallets {
+  option (cosmos.msg.v1.signer) = "signer";
+  option (amino.name) = "tscdistro/MsgHoldWallets";
+
+  // signer places the holds; it must hold tsc.rewards.wallet.hold.
+  string signer = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // wallets are the wallets put on hold, 1 to 100, none twice.
+  repeated string wallets = 2 [(cosmos_proto.scalar) = "cosmos.AddressString", (amino.dont_omitempty) = true];
+  // reason is why, required, at most 512 bytes.
+  string reason = 3;
+}
+
+// MsgHoldWalletsResponse is the Msg/HoldWallets response type.
+message MsgHoldWalletsResponse {}
+
+// MsgReleaseWallets is the Msg/ReleaseWallets request type.
+message MsgReleaseWallets {
+  option (cosmos.msg.v1.signer) = "signer";
+  option (amino.name) = "tscdistro/MsgReleaseWallets";
+
+  // signer releases the holds; it must hold tsc.rewards.wallet.release.
+  string signer = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // wallets are the wallets released, 1 to 100, none twice.
+  repeated string wallets = 2 [(cosmos_proto.scalar) = "cosmos.AddressString", (amino.dont_omitempty) = true];
+  // reason is why, required, at most 512 bytes.
+  string reason = 3;
+}
+
+// MsgReleaseWalletsResponse is the Msg/ReleaseWallets response type.
+message MsgReleaseWalletsResponse {}
