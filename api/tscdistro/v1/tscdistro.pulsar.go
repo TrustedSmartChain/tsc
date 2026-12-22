@@ -1710,7 +1710,6 @@ func (x *fastReflection_EventNanoRewardsReleased) ProtoMethods() *protoiface.Met
 var (
 	md_WalletHold             protoreflect.MessageDescriptor
 	fd_WalletHold_wallet      protoreflect.FieldDescriptor
-	fd_WalletHold_reason      protoreflect.FieldDescriptor
 	fd_WalletHold_held_by     protoreflect.FieldDescriptor
 	fd_WalletHold_held_height protoreflect.FieldDescriptor
 	fd_WalletHold_held_time   protoreflect.FieldDescriptor
@@ -1720,7 +1719,6 @@ func init() {
 	file_tscdistro_v1_tscdistro_proto_init()
 	md_WalletHold = File_tscdistro_v1_tscdistro_proto.Messages().ByName("WalletHold")
 	fd_WalletHold_wallet = md_WalletHold.Fields().ByName("wallet")
-	fd_WalletHold_reason = md_WalletHold.Fields().ByName("reason")
 	fd_WalletHold_held_by = md_WalletHold.Fields().ByName("held_by")
 	fd_WalletHold_held_height = md_WalletHold.Fields().ByName("held_height")
 	fd_WalletHold_held_time = md_WalletHold.Fields().ByName("held_time")
@@ -1797,12 +1795,6 @@ func (x *fastReflection_WalletHold) Range(f func(protoreflect.FieldDescriptor, p
 			return
 		}
 	}
-	if x.Reason != "" {
-		value := protoreflect.ValueOfString(x.Reason)
-		if !f(fd_WalletHold_reason, value) {
-			return
-		}
-	}
 	if x.HeldBy != "" {
 		value := protoreflect.ValueOfString(x.HeldBy)
 		if !f(fd_WalletHold_held_by, value) {
@@ -1838,8 +1830,6 @@ func (x *fastReflection_WalletHold) Has(fd protoreflect.FieldDescriptor) bool {
 	switch fd.FullName() {
 	case "tscdistro.v1.WalletHold.wallet":
 		return x.Wallet != ""
-	case "tscdistro.v1.WalletHold.reason":
-		return x.Reason != ""
 	case "tscdistro.v1.WalletHold.held_by":
 		return x.HeldBy != ""
 	case "tscdistro.v1.WalletHold.held_height":
@@ -1864,8 +1854,6 @@ func (x *fastReflection_WalletHold) Clear(fd protoreflect.FieldDescriptor) {
 	switch fd.FullName() {
 	case "tscdistro.v1.WalletHold.wallet":
 		x.Wallet = ""
-	case "tscdistro.v1.WalletHold.reason":
-		x.Reason = ""
 	case "tscdistro.v1.WalletHold.held_by":
 		x.HeldBy = ""
 	case "tscdistro.v1.WalletHold.held_height":
@@ -1890,9 +1878,6 @@ func (x *fastReflection_WalletHold) Get(descriptor protoreflect.FieldDescriptor)
 	switch descriptor.FullName() {
 	case "tscdistro.v1.WalletHold.wallet":
 		value := x.Wallet
-		return protoreflect.ValueOfString(value)
-	case "tscdistro.v1.WalletHold.reason":
-		value := x.Reason
 		return protoreflect.ValueOfString(value)
 	case "tscdistro.v1.WalletHold.held_by":
 		value := x.HeldBy
@@ -1925,8 +1910,6 @@ func (x *fastReflection_WalletHold) Set(fd protoreflect.FieldDescriptor, value p
 	switch fd.FullName() {
 	case "tscdistro.v1.WalletHold.wallet":
 		x.Wallet = value.Interface().(string)
-	case "tscdistro.v1.WalletHold.reason":
-		x.Reason = value.Interface().(string)
 	case "tscdistro.v1.WalletHold.held_by":
 		x.HeldBy = value.Interface().(string)
 	case "tscdistro.v1.WalletHold.held_height":
@@ -1960,8 +1943,6 @@ func (x *fastReflection_WalletHold) Mutable(fd protoreflect.FieldDescriptor) pro
 		return protoreflect.ValueOfMessage(x.HeldTime.ProtoReflect())
 	case "tscdistro.v1.WalletHold.wallet":
 		panic(fmt.Errorf("field wallet of message tscdistro.v1.WalletHold is not mutable"))
-	case "tscdistro.v1.WalletHold.reason":
-		panic(fmt.Errorf("field reason of message tscdistro.v1.WalletHold is not mutable"))
 	case "tscdistro.v1.WalletHold.held_by":
 		panic(fmt.Errorf("field held_by of message tscdistro.v1.WalletHold is not mutable"))
 	case "tscdistro.v1.WalletHold.held_height":
@@ -1980,8 +1961,6 @@ func (x *fastReflection_WalletHold) Mutable(fd protoreflect.FieldDescriptor) pro
 func (x *fastReflection_WalletHold) NewField(fd protoreflect.FieldDescriptor) protoreflect.Value {
 	switch fd.FullName() {
 	case "tscdistro.v1.WalletHold.wallet":
-		return protoreflect.ValueOfString("")
-	case "tscdistro.v1.WalletHold.reason":
 		return protoreflect.ValueOfString("")
 	case "tscdistro.v1.WalletHold.held_by":
 		return protoreflect.ValueOfString("")
@@ -2063,10 +2042,6 @@ func (x *fastReflection_WalletHold) ProtoMethods() *protoiface.Methods {
 		if l > 0 {
 			n += 1 + l + runtime.Sov(uint64(l))
 		}
-		l = len(x.Reason)
-		if l > 0 {
-			n += 1 + l + runtime.Sov(uint64(l))
-		}
 		l = len(x.HeldBy)
 		if l > 0 {
 			n += 1 + l + runtime.Sov(uint64(l))
@@ -2132,13 +2107,6 @@ func (x *fastReflection_WalletHold) ProtoMethods() *protoiface.Methods {
 			i = runtime.EncodeVarint(dAtA, i, uint64(len(x.HeldBy)))
 			i--
 			dAtA[i] = 0x1a
-		}
-		if len(x.Reason) > 0 {
-			i -= len(x.Reason)
-			copy(dAtA[i:], x.Reason)
-			i = runtime.EncodeVarint(dAtA, i, uint64(len(x.Reason)))
-			i--
-			dAtA[i] = 0x12
 		}
 		if len(x.Wallet) > 0 {
 			i -= len(x.Wallet)
@@ -2227,38 +2195,6 @@ func (x *fastReflection_WalletHold) ProtoMethods() *protoiface.Methods {
 					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
 				}
 				x.Wallet = string(dAtA[iNdEx:postIndex])
-				iNdEx = postIndex
-			case 2:
-				if wireType != 2 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, fmt.Errorf("proto: wrong wireType = %d for field Reason", wireType)
-				}
-				var stringLen uint64
-				for shift := uint(0); ; shift += 7 {
-					if shift >= 64 {
-						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrIntOverflow
-					}
-					if iNdEx >= l {
-						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
-					}
-					b := dAtA[iNdEx]
-					iNdEx++
-					stringLen |= uint64(b&0x7F) << shift
-					if b < 0x80 {
-						break
-					}
-				}
-				intStringLen := int(stringLen)
-				if intStringLen < 0 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
-				}
-				postIndex := iNdEx + intStringLen
-				if postIndex < 0 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
-				}
-				if postIndex > l {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
-				}
-				x.Reason = string(dAtA[iNdEx:postIndex])
 				iNdEx = postIndex
 			case 3:
 				if wireType != 2 {
@@ -2385,7 +2321,6 @@ func (x *fastReflection_WalletHold) ProtoMethods() *protoiface.Methods {
 var (
 	md_EventWalletHeld        protoreflect.MessageDescriptor
 	fd_EventWalletHeld_wallet protoreflect.FieldDescriptor
-	fd_EventWalletHeld_reason protoreflect.FieldDescriptor
 	fd_EventWalletHeld_signer protoreflect.FieldDescriptor
 )
 
@@ -2393,7 +2328,6 @@ func init() {
 	file_tscdistro_v1_tscdistro_proto_init()
 	md_EventWalletHeld = File_tscdistro_v1_tscdistro_proto.Messages().ByName("EventWalletHeld")
 	fd_EventWalletHeld_wallet = md_EventWalletHeld.Fields().ByName("wallet")
-	fd_EventWalletHeld_reason = md_EventWalletHeld.Fields().ByName("reason")
 	fd_EventWalletHeld_signer = md_EventWalletHeld.Fields().ByName("signer")
 }
 
@@ -2468,12 +2402,6 @@ func (x *fastReflection_EventWalletHeld) Range(f func(protoreflect.FieldDescript
 			return
 		}
 	}
-	if x.Reason != "" {
-		value := protoreflect.ValueOfString(x.Reason)
-		if !f(fd_EventWalletHeld_reason, value) {
-			return
-		}
-	}
 	if x.Signer != "" {
 		value := protoreflect.ValueOfString(x.Signer)
 		if !f(fd_EventWalletHeld_signer, value) {
@@ -2497,8 +2425,6 @@ func (x *fastReflection_EventWalletHeld) Has(fd protoreflect.FieldDescriptor) bo
 	switch fd.FullName() {
 	case "tscdistro.v1.EventWalletHeld.wallet":
 		return x.Wallet != ""
-	case "tscdistro.v1.EventWalletHeld.reason":
-		return x.Reason != ""
 	case "tscdistro.v1.EventWalletHeld.signer":
 		return x.Signer != ""
 	default:
@@ -2519,8 +2445,6 @@ func (x *fastReflection_EventWalletHeld) Clear(fd protoreflect.FieldDescriptor) 
 	switch fd.FullName() {
 	case "tscdistro.v1.EventWalletHeld.wallet":
 		x.Wallet = ""
-	case "tscdistro.v1.EventWalletHeld.reason":
-		x.Reason = ""
 	case "tscdistro.v1.EventWalletHeld.signer":
 		x.Signer = ""
 	default:
@@ -2541,9 +2465,6 @@ func (x *fastReflection_EventWalletHeld) Get(descriptor protoreflect.FieldDescri
 	switch descriptor.FullName() {
 	case "tscdistro.v1.EventWalletHeld.wallet":
 		value := x.Wallet
-		return protoreflect.ValueOfString(value)
-	case "tscdistro.v1.EventWalletHeld.reason":
-		value := x.Reason
 		return protoreflect.ValueOfString(value)
 	case "tscdistro.v1.EventWalletHeld.signer":
 		value := x.Signer
@@ -2570,8 +2491,6 @@ func (x *fastReflection_EventWalletHeld) Set(fd protoreflect.FieldDescriptor, va
 	switch fd.FullName() {
 	case "tscdistro.v1.EventWalletHeld.wallet":
 		x.Wallet = value.Interface().(string)
-	case "tscdistro.v1.EventWalletHeld.reason":
-		x.Reason = value.Interface().(string)
 	case "tscdistro.v1.EventWalletHeld.signer":
 		x.Signer = value.Interface().(string)
 	default:
@@ -2596,8 +2515,6 @@ func (x *fastReflection_EventWalletHeld) Mutable(fd protoreflect.FieldDescriptor
 	switch fd.FullName() {
 	case "tscdistro.v1.EventWalletHeld.wallet":
 		panic(fmt.Errorf("field wallet of message tscdistro.v1.EventWalletHeld is not mutable"))
-	case "tscdistro.v1.EventWalletHeld.reason":
-		panic(fmt.Errorf("field reason of message tscdistro.v1.EventWalletHeld is not mutable"))
 	case "tscdistro.v1.EventWalletHeld.signer":
 		panic(fmt.Errorf("field signer of message tscdistro.v1.EventWalletHeld is not mutable"))
 	default:
@@ -2614,8 +2531,6 @@ func (x *fastReflection_EventWalletHeld) Mutable(fd protoreflect.FieldDescriptor
 func (x *fastReflection_EventWalletHeld) NewField(fd protoreflect.FieldDescriptor) protoreflect.Value {
 	switch fd.FullName() {
 	case "tscdistro.v1.EventWalletHeld.wallet":
-		return protoreflect.ValueOfString("")
-	case "tscdistro.v1.EventWalletHeld.reason":
 		return protoreflect.ValueOfString("")
 	case "tscdistro.v1.EventWalletHeld.signer":
 		return protoreflect.ValueOfString("")
@@ -2692,10 +2607,6 @@ func (x *fastReflection_EventWalletHeld) ProtoMethods() *protoiface.Methods {
 		if l > 0 {
 			n += 1 + l + runtime.Sov(uint64(l))
 		}
-		l = len(x.Reason)
-		if l > 0 {
-			n += 1 + l + runtime.Sov(uint64(l))
-		}
 		l = len(x.Signer)
 		if l > 0 {
 			n += 1 + l + runtime.Sov(uint64(l))
@@ -2735,13 +2646,6 @@ func (x *fastReflection_EventWalletHeld) ProtoMethods() *protoiface.Methods {
 			i = runtime.EncodeVarint(dAtA, i, uint64(len(x.Signer)))
 			i--
 			dAtA[i] = 0x1a
-		}
-		if len(x.Reason) > 0 {
-			i -= len(x.Reason)
-			copy(dAtA[i:], x.Reason)
-			i = runtime.EncodeVarint(dAtA, i, uint64(len(x.Reason)))
-			i--
-			dAtA[i] = 0x12
 		}
 		if len(x.Wallet) > 0 {
 			i -= len(x.Wallet)
@@ -2831,38 +2735,6 @@ func (x *fastReflection_EventWalletHeld) ProtoMethods() *protoiface.Methods {
 				}
 				x.Wallet = string(dAtA[iNdEx:postIndex])
 				iNdEx = postIndex
-			case 2:
-				if wireType != 2 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, fmt.Errorf("proto: wrong wireType = %d for field Reason", wireType)
-				}
-				var stringLen uint64
-				for shift := uint(0); ; shift += 7 {
-					if shift >= 64 {
-						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrIntOverflow
-					}
-					if iNdEx >= l {
-						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
-					}
-					b := dAtA[iNdEx]
-					iNdEx++
-					stringLen |= uint64(b&0x7F) << shift
-					if b < 0x80 {
-						break
-					}
-				}
-				intStringLen := int(stringLen)
-				if intStringLen < 0 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
-				}
-				postIndex := iNdEx + intStringLen
-				if postIndex < 0 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
-				}
-				if postIndex > l {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
-				}
-				x.Reason = string(dAtA[iNdEx:postIndex])
-				iNdEx = postIndex
 			case 3:
 				if wireType != 2 {
 					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, fmt.Errorf("proto: wrong wireType = %d for field Signer", wireType)
@@ -2933,7 +2805,6 @@ func (x *fastReflection_EventWalletHeld) ProtoMethods() *protoiface.Methods {
 var (
 	md_EventWalletReleased        protoreflect.MessageDescriptor
 	fd_EventWalletReleased_wallet protoreflect.FieldDescriptor
-	fd_EventWalletReleased_reason protoreflect.FieldDescriptor
 	fd_EventWalletReleased_signer protoreflect.FieldDescriptor
 )
 
@@ -2941,7 +2812,6 @@ func init() {
 	file_tscdistro_v1_tscdistro_proto_init()
 	md_EventWalletReleased = File_tscdistro_v1_tscdistro_proto.Messages().ByName("EventWalletReleased")
 	fd_EventWalletReleased_wallet = md_EventWalletReleased.Fields().ByName("wallet")
-	fd_EventWalletReleased_reason = md_EventWalletReleased.Fields().ByName("reason")
 	fd_EventWalletReleased_signer = md_EventWalletReleased.Fields().ByName("signer")
 }
 
@@ -3016,12 +2886,6 @@ func (x *fastReflection_EventWalletReleased) Range(f func(protoreflect.FieldDesc
 			return
 		}
 	}
-	if x.Reason != "" {
-		value := protoreflect.ValueOfString(x.Reason)
-		if !f(fd_EventWalletReleased_reason, value) {
-			return
-		}
-	}
 	if x.Signer != "" {
 		value := protoreflect.ValueOfString(x.Signer)
 		if !f(fd_EventWalletReleased_signer, value) {
@@ -3045,8 +2909,6 @@ func (x *fastReflection_EventWalletReleased) Has(fd protoreflect.FieldDescriptor
 	switch fd.FullName() {
 	case "tscdistro.v1.EventWalletReleased.wallet":
 		return x.Wallet != ""
-	case "tscdistro.v1.EventWalletReleased.reason":
-		return x.Reason != ""
 	case "tscdistro.v1.EventWalletReleased.signer":
 		return x.Signer != ""
 	default:
@@ -3067,8 +2929,6 @@ func (x *fastReflection_EventWalletReleased) Clear(fd protoreflect.FieldDescript
 	switch fd.FullName() {
 	case "tscdistro.v1.EventWalletReleased.wallet":
 		x.Wallet = ""
-	case "tscdistro.v1.EventWalletReleased.reason":
-		x.Reason = ""
 	case "tscdistro.v1.EventWalletReleased.signer":
 		x.Signer = ""
 	default:
@@ -3089,9 +2949,6 @@ func (x *fastReflection_EventWalletReleased) Get(descriptor protoreflect.FieldDe
 	switch descriptor.FullName() {
 	case "tscdistro.v1.EventWalletReleased.wallet":
 		value := x.Wallet
-		return protoreflect.ValueOfString(value)
-	case "tscdistro.v1.EventWalletReleased.reason":
-		value := x.Reason
 		return protoreflect.ValueOfString(value)
 	case "tscdistro.v1.EventWalletReleased.signer":
 		value := x.Signer
@@ -3118,8 +2975,6 @@ func (x *fastReflection_EventWalletReleased) Set(fd protoreflect.FieldDescriptor
 	switch fd.FullName() {
 	case "tscdistro.v1.EventWalletReleased.wallet":
 		x.Wallet = value.Interface().(string)
-	case "tscdistro.v1.EventWalletReleased.reason":
-		x.Reason = value.Interface().(string)
 	case "tscdistro.v1.EventWalletReleased.signer":
 		x.Signer = value.Interface().(string)
 	default:
@@ -3144,8 +2999,6 @@ func (x *fastReflection_EventWalletReleased) Mutable(fd protoreflect.FieldDescri
 	switch fd.FullName() {
 	case "tscdistro.v1.EventWalletReleased.wallet":
 		panic(fmt.Errorf("field wallet of message tscdistro.v1.EventWalletReleased is not mutable"))
-	case "tscdistro.v1.EventWalletReleased.reason":
-		panic(fmt.Errorf("field reason of message tscdistro.v1.EventWalletReleased is not mutable"))
 	case "tscdistro.v1.EventWalletReleased.signer":
 		panic(fmt.Errorf("field signer of message tscdistro.v1.EventWalletReleased is not mutable"))
 	default:
@@ -3162,8 +3015,6 @@ func (x *fastReflection_EventWalletReleased) Mutable(fd protoreflect.FieldDescri
 func (x *fastReflection_EventWalletReleased) NewField(fd protoreflect.FieldDescriptor) protoreflect.Value {
 	switch fd.FullName() {
 	case "tscdistro.v1.EventWalletReleased.wallet":
-		return protoreflect.ValueOfString("")
-	case "tscdistro.v1.EventWalletReleased.reason":
 		return protoreflect.ValueOfString("")
 	case "tscdistro.v1.EventWalletReleased.signer":
 		return protoreflect.ValueOfString("")
@@ -3240,10 +3091,6 @@ func (x *fastReflection_EventWalletReleased) ProtoMethods() *protoiface.Methods 
 		if l > 0 {
 			n += 1 + l + runtime.Sov(uint64(l))
 		}
-		l = len(x.Reason)
-		if l > 0 {
-			n += 1 + l + runtime.Sov(uint64(l))
-		}
 		l = len(x.Signer)
 		if l > 0 {
 			n += 1 + l + runtime.Sov(uint64(l))
@@ -3283,13 +3130,6 @@ func (x *fastReflection_EventWalletReleased) ProtoMethods() *protoiface.Methods 
 			i = runtime.EncodeVarint(dAtA, i, uint64(len(x.Signer)))
 			i--
 			dAtA[i] = 0x1a
-		}
-		if len(x.Reason) > 0 {
-			i -= len(x.Reason)
-			copy(dAtA[i:], x.Reason)
-			i = runtime.EncodeVarint(dAtA, i, uint64(len(x.Reason)))
-			i--
-			dAtA[i] = 0x12
 		}
 		if len(x.Wallet) > 0 {
 			i -= len(x.Wallet)
@@ -3378,38 +3218,6 @@ func (x *fastReflection_EventWalletReleased) ProtoMethods() *protoiface.Methods 
 					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
 				}
 				x.Wallet = string(dAtA[iNdEx:postIndex])
-				iNdEx = postIndex
-			case 2:
-				if wireType != 2 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, fmt.Errorf("proto: wrong wireType = %d for field Reason", wireType)
-				}
-				var stringLen uint64
-				for shift := uint(0); ; shift += 7 {
-					if shift >= 64 {
-						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrIntOverflow
-					}
-					if iNdEx >= l {
-						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
-					}
-					b := dAtA[iNdEx]
-					iNdEx++
-					stringLen |= uint64(b&0x7F) << shift
-					if b < 0x80 {
-						break
-					}
-				}
-				intStringLen := int(stringLen)
-				if intStringLen < 0 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
-				}
-				postIndex := iNdEx + intStringLen
-				if postIndex < 0 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
-				}
-				if postIndex > l {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
-				}
-				x.Reason = string(dAtA[iNdEx:postIndex])
 				iNdEx = postIndex
 			case 3:
 				if wireType != 2 {
@@ -3684,8 +3492,6 @@ type WalletHold struct {
 
 	// wallet is the wallet on hold.
 	Wallet string `protobuf:"bytes,1,opt,name=wallet,proto3" json:"wallet,omitempty"`
-	// reason is why it was held.
-	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	// held_by is the signer of the hold.
 	HeldBy string `protobuf:"bytes,3,opt,name=held_by,json=heldBy,proto3" json:"held_by,omitempty"`
 	// held_height is the block the hold was placed in.
@@ -3721,13 +3527,6 @@ func (x *WalletHold) GetWallet() string {
 	return ""
 }
 
-func (x *WalletHold) GetReason() string {
-	if x != nil {
-		return x.Reason
-	}
-	return ""
-}
-
 func (x *WalletHold) GetHeldBy() string {
 	if x != nil {
 		return x.HeldBy
@@ -3758,8 +3557,6 @@ type EventWalletHeld struct {
 
 	// wallet is the wallet put on hold.
 	Wallet string `protobuf:"bytes,1,opt,name=wallet,proto3" json:"wallet,omitempty"`
-	// reason is the message's reason.
-	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	// signer is who held it.
 	Signer string `protobuf:"bytes,3,opt,name=signer,proto3" json:"signer,omitempty"`
 }
@@ -3791,13 +3588,6 @@ func (x *EventWalletHeld) GetWallet() string {
 	return ""
 }
 
-func (x *EventWalletHeld) GetReason() string {
-	if x != nil {
-		return x.Reason
-	}
-	return ""
-}
-
 func (x *EventWalletHeld) GetSigner() string {
 	if x != nil {
 		return x.Signer
@@ -3814,8 +3604,6 @@ type EventWalletReleased struct {
 
 	// wallet is the wallet released.
 	Wallet string `protobuf:"bytes,1,opt,name=wallet,proto3" json:"wallet,omitempty"`
-	// reason is the release message's reason.
-	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	// signer is who released it.
 	Signer string `protobuf:"bytes,3,opt,name=signer,proto3" json:"signer,omitempty"`
 }
@@ -3843,13 +3631,6 @@ func (*EventWalletReleased) Descriptor() ([]byte, []int) {
 func (x *EventWalletReleased) GetWallet() string {
 	if x != nil {
 		return x.Wallet
-	}
-	return ""
-}
-
-func (x *EventWalletReleased) GetReason() string {
-	if x != nil {
-		return x.Reason
 	}
 	return ""
 }
@@ -3909,53 +3690,48 @@ var file_tscdistro_v1_tscdistro_proto_rawDesc = []byte{
 	0x6c, 0x64, 0x53, 0x74, 0x61, 0x72, 0x74, 0x44, 0x61, 0x74, 0x65, 0x12, 0x30, 0x0a, 0x06, 0x73,
 	0x69, 0x67, 0x6e, 0x65, 0x72, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x42, 0x18, 0xd2, 0xb4, 0x2d,
 	0x14, 0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x53,
-	0x74, 0x72, 0x69, 0x6e, 0x67, 0x52, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x22, 0xf2, 0x01,
+	0x74, 0x72, 0x69, 0x6e, 0x67, 0x52, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x22, 0xda, 0x01,
 	0x0a, 0x0a, 0x57, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x48, 0x6f, 0x6c, 0x64, 0x12, 0x30, 0x0a, 0x06,
 	0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x42, 0x18, 0xd2, 0xb4,
 	0x2d, 0x14, 0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73,
-	0x53, 0x74, 0x72, 0x69, 0x6e, 0x67, 0x52, 0x06, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x12, 0x16,
-	0x0a, 0x06, 0x72, 0x65, 0x61, 0x73, 0x6f, 0x6e, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06,
-	0x72, 0x65, 0x61, 0x73, 0x6f, 0x6e, 0x12, 0x31, 0x0a, 0x07, 0x68, 0x65, 0x6c, 0x64, 0x5f, 0x62,
-	0x79, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x42, 0x18, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f, 0x73,
-	0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69, 0x6e,
-	0x67, 0x52, 0x06, 0x68, 0x65, 0x6c, 0x64, 0x42, 0x79, 0x12, 0x1f, 0x0a, 0x0b, 0x68, 0x65, 0x6c,
-	0x64, 0x5f, 0x68, 0x65, 0x69, 0x67, 0x68, 0x74, 0x18, 0x04, 0x20, 0x01, 0x28, 0x03, 0x52, 0x0a,
-	0x68, 0x65, 0x6c, 0x64, 0x48, 0x65, 0x69, 0x67, 0x68, 0x74, 0x12, 0x46, 0x0a, 0x09, 0x68, 0x65,
-	0x6c, 0x64, 0x5f, 0x74, 0x69, 0x6d, 0x65, 0x18, 0x05, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1a, 0x2e,
-	0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x62, 0x75, 0x66, 0x2e,
-	0x54, 0x69, 0x6d, 0x65, 0x73, 0x74, 0x61, 0x6d, 0x70, 0x42, 0x0d, 0xc8, 0xde, 0x1f, 0x00, 0x90,
-	0xdf, 0x1f, 0x01, 0xa8, 0xe7, 0xb0, 0x2a, 0x01, 0x52, 0x08, 0x68, 0x65, 0x6c, 0x64, 0x54, 0x69,
-	0x6d, 0x65, 0x22, 0x8d, 0x01, 0x0a, 0x0f, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x57, 0x61, 0x6c, 0x6c,
-	0x65, 0x74, 0x48, 0x65, 0x6c, 0x64, 0x12, 0x30, 0x0a, 0x06, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74,
-	0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x42, 0x18, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f, 0x73, 0x6d,
-	0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69, 0x6e, 0x67,
-	0x52, 0x06, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x12, 0x16, 0x0a, 0x06, 0x72, 0x65, 0x61, 0x73,
-	0x6f, 0x6e, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06, 0x72, 0x65, 0x61, 0x73, 0x6f, 0x6e,
-	0x12, 0x30, 0x0a, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09,
-	0x42, 0x18, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64,
-	0x72, 0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69, 0x6e, 0x67, 0x52, 0x06, 0x73, 0x69, 0x67, 0x6e,
-	0x65, 0x72, 0x22, 0x91, 0x01, 0x0a, 0x13, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x57, 0x61, 0x6c, 0x6c,
-	0x65, 0x74, 0x52, 0x65, 0x6c, 0x65, 0x61, 0x73, 0x65, 0x64, 0x12, 0x30, 0x0a, 0x06, 0x77, 0x61,
-	0x6c, 0x6c, 0x65, 0x74, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x42, 0x18, 0xd2, 0xb4, 0x2d, 0x14,
+	0x53, 0x74, 0x72, 0x69, 0x6e, 0x67, 0x52, 0x06, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x12, 0x31,
+	0x0a, 0x07, 0x68, 0x65, 0x6c, 0x64, 0x5f, 0x62, 0x79, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x42,
+	0x18, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72,
+	0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69, 0x6e, 0x67, 0x52, 0x06, 0x68, 0x65, 0x6c, 0x64, 0x42,
+	0x79, 0x12, 0x1f, 0x0a, 0x0b, 0x68, 0x65, 0x6c, 0x64, 0x5f, 0x68, 0x65, 0x69, 0x67, 0x68, 0x74,
+	0x18, 0x04, 0x20, 0x01, 0x28, 0x03, 0x52, 0x0a, 0x68, 0x65, 0x6c, 0x64, 0x48, 0x65, 0x69, 0x67,
+	0x68, 0x74, 0x12, 0x46, 0x0a, 0x09, 0x68, 0x65, 0x6c, 0x64, 0x5f, 0x74, 0x69, 0x6d, 0x65, 0x18,
+	0x05, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1a, 0x2e, 0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x2e, 0x70,
+	0x72, 0x6f, 0x74, 0x6f, 0x62, 0x75, 0x66, 0x2e, 0x54, 0x69, 0x6d, 0x65, 0x73, 0x74, 0x61, 0x6d,
+	0x70, 0x42, 0x0d, 0xc8, 0xde, 0x1f, 0x00, 0x90, 0xdf, 0x1f, 0x01, 0xa8, 0xe7, 0xb0, 0x2a, 0x01,
+	0x52, 0x08, 0x68, 0x65, 0x6c, 0x64, 0x54, 0x69, 0x6d, 0x65, 0x22, 0x75, 0x0a, 0x0f, 0x45, 0x76,
+	0x65, 0x6e, 0x74, 0x57, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x48, 0x65, 0x6c, 0x64, 0x12, 0x30, 0x0a,
+	0x06, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x42, 0x18, 0xd2,
+	0xb4, 0x2d, 0x14, 0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73,
+	0x73, 0x53, 0x74, 0x72, 0x69, 0x6e, 0x67, 0x52, 0x06, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x12,
+	0x30, 0x0a, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x42,
+	0x18, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72,
+	0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69, 0x6e, 0x67, 0x52, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65,
+	0x72, 0x22, 0x79, 0x0a, 0x13, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x57, 0x61, 0x6c, 0x6c, 0x65, 0x74,
+	0x52, 0x65, 0x6c, 0x65, 0x61, 0x73, 0x65, 0x64, 0x12, 0x30, 0x0a, 0x06, 0x77, 0x61, 0x6c, 0x6c,
+	0x65, 0x74, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x42, 0x18, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f,
+	0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69,
+	0x6e, 0x67, 0x52, 0x06, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x12, 0x30, 0x0a, 0x06, 0x73, 0x69,
+	0x67, 0x6e, 0x65, 0x72, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x42, 0x18, 0xd2, 0xb4, 0x2d, 0x14,
 	0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x53, 0x74,
-	0x72, 0x69, 0x6e, 0x67, 0x52, 0x06, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x12, 0x16, 0x0a, 0x06,
-	0x72, 0x65, 0x61, 0x73, 0x6f, 0x6e, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06, 0x72, 0x65,
-	0x61, 0x73, 0x6f, 0x6e, 0x12, 0x30, 0x0a, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x18, 0x03,
-	0x20, 0x01, 0x28, 0x09, 0x42, 0x18, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73,
-	0x2e, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69, 0x6e, 0x67, 0x52, 0x06,
-	0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x42, 0xb5, 0x01, 0x0a, 0x10, 0x63, 0x6f, 0x6d, 0x2e, 0x74,
-	0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x2e, 0x76, 0x31, 0x42, 0x0e, 0x54, 0x73, 0x63,
-	0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x50, 0x72, 0x6f, 0x74, 0x6f, 0x50, 0x01, 0x5a, 0x40, 0x67,
-	0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x54, 0x72, 0x75, 0x73, 0x74, 0x65,
-	0x64, 0x53, 0x6d, 0x61, 0x72, 0x74, 0x43, 0x68, 0x61, 0x69, 0x6e, 0x2f, 0x74, 0x73, 0x63, 0x2f,
-	0x76, 0x34, 0x2f, 0x61, 0x70, 0x69, 0x2f, 0x74, 0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f,
-	0x2f, 0x76, 0x31, 0x3b, 0x74, 0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x76, 0x31, 0xa2,
-	0x02, 0x03, 0x54, 0x58, 0x58, 0xaa, 0x02, 0x0c, 0x54, 0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72,
-	0x6f, 0x2e, 0x56, 0x31, 0xca, 0x02, 0x0c, 0x54, 0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f,
-	0x5c, 0x56, 0x31, 0xe2, 0x02, 0x18, 0x54, 0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x5c,
-	0x56, 0x31, 0x5c, 0x47, 0x50, 0x42, 0x4d, 0x65, 0x74, 0x61, 0x64, 0x61, 0x74, 0x61, 0xea, 0x02,
-	0x0d, 0x54, 0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x3a, 0x3a, 0x56, 0x31, 0x62, 0x06,
-	0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
+	0x72, 0x69, 0x6e, 0x67, 0x52, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x42, 0xb5, 0x01, 0x0a,
+	0x10, 0x63, 0x6f, 0x6d, 0x2e, 0x74, 0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x2e, 0x76,
+	0x31, 0x42, 0x0e, 0x54, 0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x50, 0x72, 0x6f, 0x74,
+	0x6f, 0x50, 0x01, 0x5a, 0x40, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f,
+	0x54, 0x72, 0x75, 0x73, 0x74, 0x65, 0x64, 0x53, 0x6d, 0x61, 0x72, 0x74, 0x43, 0x68, 0x61, 0x69,
+	0x6e, 0x2f, 0x74, 0x73, 0x63, 0x2f, 0x76, 0x34, 0x2f, 0x61, 0x70, 0x69, 0x2f, 0x74, 0x73, 0x63,
+	0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x2f, 0x76, 0x31, 0x3b, 0x74, 0x73, 0x63, 0x64, 0x69, 0x73,
+	0x74, 0x72, 0x6f, 0x76, 0x31, 0xa2, 0x02, 0x03, 0x54, 0x58, 0x58, 0xaa, 0x02, 0x0c, 0x54, 0x73,
+	0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x2e, 0x56, 0x31, 0xca, 0x02, 0x0c, 0x54, 0x73, 0x63,
+	0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x5c, 0x56, 0x31, 0xe2, 0x02, 0x18, 0x54, 0x73, 0x63, 0x64,
+	0x69, 0x73, 0x74, 0x72, 0x6f, 0x5c, 0x56, 0x31, 0x5c, 0x47, 0x50, 0x42, 0x4d, 0x65, 0x74, 0x61,
+	0x64, 0x61, 0x74, 0x61, 0xea, 0x02, 0x0d, 0x54, 0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f,
+	0x3a, 0x3a, 0x56, 0x31, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
 }
 
 var (

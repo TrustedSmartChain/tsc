@@ -694,20 +694,21 @@ nano_reward_release() {
 # tsc.rewards.wallet.release and the operator releases it. The hold is read
 # back, also at a past height after the release.
 wallet_hold_and_release() {
-  holds() { Q tscdistro wallet-holds "$@" | jq -c '[(.holds // [])[] | "\(.wallet)|\(.reason)|\(.held_by)"]'; }
+  holds() { Q tscdistro wallet-holds "$@" | jq -c '[(.holds // [])[] | "\(.wallet)|\(.held_by)"]'; }
 
-  refused "a hold without tsc.rewards.wallet.hold" tscdistro hold-wallets "rehearsal" "$HOLDER2" --from operator $FEES
+  refused "a hold without tsc.rewards.wallet.hold" tscdistro hold-wallets "$HOLDER2" --from operator $FEES
   tx "$NEW_BIN" "the owner grants the operator tsc.rewards.wallet.hold" distro grant-access "$OPERATOR" tsc.rewards.wallet.hold - --from owner $FEES
-  tx "$NEW_BIN" "the operator holds holder2's wallet" tscdistro hold-wallets "rehearsal" "$HOLDER2" --from operator $FEES
-  WANT="[\"$HOLDER2|rehearsal|$OPERATOR\"]"
+  tx "$NEW_BIN" "the operator holds holder2's wallet" tscdistro hold-wallets "$HOLDER2" --from operator $FEES
+  WANT="[\"$HOLDER2|$OPERATOR\"]"
   [ "$(holds)" = "$WANT" ] || die "wallet holds: $(holds), expected $WANT"
   HOLD=$(Q tscdistro wallet-hold "$HOLDER2" | jq -c '.hold')
   HH=$(echo "$HOLD" | jq -r '.held_height')
+  [ "$(echo "$HOLD" | jq -c 'keys')" = '["held_by","held_height","held_time","wallet"]' ] || die "wallet hold fields: $HOLD, expected held_by, held_height, held_time and wallet only"
   ok "wallet hold: $HOLD"
-  refused "a hold of a wallet already on hold" tscdistro hold-wallets "again" "$HOLDER2" --from operator $FEES
-  refused "a release without tsc.rewards.wallet.release" tscdistro release-wallets "cleared" "$HOLDER2" --from operator $FEES
+  refused "a hold of a wallet already on hold" tscdistro hold-wallets "$HOLDER2" --from operator $FEES
+  refused "a release without tsc.rewards.wallet.release" tscdistro release-wallets "$HOLDER2" --from operator $FEES
   tx "$NEW_BIN" "the owner grants the operator tsc.rewards.wallet.release" distro grant-access "$OPERATOR" tsc.rewards.wallet.release - --from owner $FEES
-  tx "$NEW_BIN" "the operator releases holder2's wallet" tscdistro release-wallets "cleared" "$HOLDER2" --from operator $FEES
+  tx "$NEW_BIN" "the operator releases holder2's wallet" tscdistro release-wallets "$HOLDER2" --from operator $FEES
   [ "$(holds)" = "[]" ] || die "wallet holds after the release: $(holds)"
   [ "$(holds --height "$HH")" = "$WANT" ] || die "wallet holds at height $HH: $(holds --height "$HH"), expected $WANT"
   ok "no wallet hold after the release; at height $HH: $(holds --height "$HH")"

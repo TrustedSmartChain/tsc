@@ -15517,9 +15517,6 @@ paths:
                     wallet:
                       type: string
                       description: wallet is the wallet on hold.
-                    reason:
-                      type: string
-                      description: reason is why it was held.
                     held_by:
                       type: string
                       description: held_by is the signer of the hold.
@@ -15667,9 +15664,6 @@ paths:
                   wallet:
                     type: string
                     description: wallet is the wallet on hold.
-                  reason:
-                    type: string
-                    description: reason is why it was held.
                   held_by:
                     type: string
                     description: held_by is the signer of the hold.
@@ -29037,9 +29031,6 @@ definitions:
           wallet:
             type: string
             description: wallet is the wallet on hold.
-          reason:
-            type: string
-            description: reason is why it was held.
           held_by:
             type: string
             description: held_by is the signer of the hold.
@@ -29079,9 +29070,6 @@ definitions:
             wallet:
               type: string
               description: wallet is the wallet on hold.
-            reason:
-              type: string
-              description: reason is why it was held.
             held_by:
               type: string
               description: held_by is the signer of the hold.
@@ -29136,9 +29124,6 @@ definitions:
       wallet:
         type: string
         description: wallet is the wallet on hold.
-      reason:
-        type: string
-        description: reason is why it was held.
       held_by:
         type: string
         description: held_by is the signer of the hold.

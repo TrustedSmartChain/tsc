@@ -17,18 +17,17 @@ import (
 // in the wallet are not affected. The actions are unscoped and separate.
 // Neither message is fee-exempt: both pay the normal fee.
 
-// HoldWallets puts each wallet on hold, recording the reason, the signer,
-// the block and its time. It checks, before any write (walletsMsg): 1 to
+// HoldWallets puts each wallet on hold, recording the signer, the block and
+// its time. It checks, before any write (walletsMsg): 1 to
 // MaxWalletsPerMsg wallets (ErrNoWallets, ErrTooManyWallets), the signer
 // and each wallet a valid address (ErrInvalidAddress), no wallet listed
-// twice (ErrDuplicateWallet), the reason (ErrInvalidReason), that the
-// signer holds tsc.rewards.wallet.hold (the distro module's
-// ErrUnauthorized), and then that no wallet is on hold already
+// twice (ErrDuplicateWallet), that the signer holds
+// tsc.rewards.wallet.hold (the distro module's ErrUnauthorized), and then that no wallet is on hold already
 // (ErrWalletAlreadyOnHold). If any check fails no wallet changes. Then it
 // writes every hold and emits one EventWalletHeld per wallet, in the
 // message's order.
 func (m msgServer) HoldWallets(ctx context.Context, msg *types.MsgHoldWallets) (*types.MsgHoldWalletsResponse, error) {
-	signer, wallets, err := m.walletsMsg(ctx, msg.Signer, types.ActionWalletHold, msg.Wallets, msg.Reason)
+	signer, wallets, err := m.walletsMsg(ctx, msg.Signer, types.ActionWalletHold, msg.Wallets)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +44,6 @@ func (m msgServer) HoldWallets(ctx context.Context, msg *types.MsgHoldWallets) (
 	for _, w := range wallets {
 		if err := m.WalletHolds.Set(ctx, w.addr, types.WalletHold{
 			Wallet:     w.text,
-			Reason:     msg.Reason,
 			HeldBy:     signer,
 			HeldHeight: sdkCtx.BlockHeight(),
 			HeldTime:   sdkCtx.BlockTime().UTC(),
@@ -54,7 +52,7 @@ func (m msgServer) HoldWallets(ctx context.Context, msg *types.MsgHoldWallets) (
 		}
 	}
 	for _, w := range wallets {
-		if err := sdkCtx.EventManager().EmitTypedEvent(&types.EventWalletHeld{Wallet: w.text, Reason: msg.Reason, Signer: signer}); err != nil {
+		if err := sdkCtx.EventManager().EmitTypedEvent(&types.EventWalletHeld{Wallet: w.text, Signer: signer}); err != nil {
 			return nil, err
 		}
 	}
@@ -66,9 +64,9 @@ func (m msgServer) HoldWallets(ctx context.Context, msg *types.MsgHoldWallets) (
 // tsc.rewards.wallet.release, and then that every wallet is on hold
 // (ErrWalletHoldNotFound). If any check fails no wallet changes. Then it
 // deletes every hold and emits one EventWalletReleased per wallet, in the
-// message's order, with the release's reason.
+// message's order.
 func (m msgServer) ReleaseWallets(ctx context.Context, msg *types.MsgReleaseWallets) (*types.MsgReleaseWalletsResponse, error) {
-	signer, wallets, err := m.walletsMsg(ctx, msg.Signer, types.ActionWalletRelease, msg.Wallets, msg.Reason)
+	signer, wallets, err := m.walletsMsg(ctx, msg.Signer, types.ActionWalletRelease, msg.Wallets)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +86,7 @@ func (m msgServer) ReleaseWallets(ctx context.Context, msg *types.MsgReleaseWall
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	for _, w := range wallets {
-		if err := sdkCtx.EventManager().EmitTypedEvent(&types.EventWalletReleased{Wallet: w.text, Reason: msg.Reason, Signer: signer}); err != nil {
+		if err := sdkCtx.EventManager().EmitTypedEvent(&types.EventWalletReleased{Wallet: w.text, Signer: signer}); err != nil {
 			return nil, err
 		}
 	}
@@ -104,10 +102,10 @@ type heldWallet struct {
 
 // walletsMsg makes the checks a hold and a release share, which read
 // nothing but the signer's grant, in this order: the wallet count, the
-// signer's address, each wallet (types.ParseWallet), no wallet twice, the
-// reason, and the action. It returns the signer's canonical text and the
+// signer's address, each wallet (types.ParseWallet), no wallet twice, and
+// the action. It returns the signer's canonical text and the
 // wallets, in the message's order.
-func (k Keeper) walletsMsg(ctx context.Context, signer, action string, wallets []string, reason string) (string, []heldWallet, error) {
+func (k Keeper) walletsMsg(ctx context.Context, signer, action string, wallets []string) (string, []heldWallet, error) {
 	if err := types.CheckWalletCount(len(wallets)); err != nil {
 		return "", nil, err
 	}
@@ -127,9 +125,6 @@ func (k Keeper) walletsMsg(ctx context.Context, signer, action string, wallets [
 		}
 		seen[string(addr)] = i
 		out[i] = heldWallet{addr: addr, text: w}
-	}
-	if err := types.ValidateWalletReason(reason); err != nil {
-		return "", nil, err
 	}
 	if err := k.requireAction(ctx, signerText, action); err != nil {
 		return "", nil, err

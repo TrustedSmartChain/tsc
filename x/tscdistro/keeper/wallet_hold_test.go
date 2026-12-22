@@ -13,6 +13,7 @@ import (
 
 	abci "github.com/cometbft/cometbft/abci/types"
 
+	"github.com/cosmos/cosmos-sdk/codec/unknownproto"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
@@ -33,13 +34,13 @@ func holdFixture(t *testing.T) (*fixture, sdk.AccAddress, sdk.AccAddress) {
 	return f, holder, releaser
 }
 
-func (f *fixture) hold(signer sdk.AccAddress, reason string, wallets ...sdk.AccAddress) error {
-	_, err := f.ms.HoldWallets(f.ctx, &types.MsgHoldWallets{Signer: signer.String(), Wallets: texts(wallets), Reason: reason})
+func (f *fixture) hold(signer sdk.AccAddress, wallets ...sdk.AccAddress) error {
+	_, err := f.ms.HoldWallets(f.ctx, &types.MsgHoldWallets{Signer: signer.String(), Wallets: texts(wallets)})
 	return err
 }
 
-func (f *fixture) releaseHolds(signer sdk.AccAddress, reason string, wallets ...sdk.AccAddress) error {
-	_, err := f.ms.ReleaseWallets(f.ctx, &types.MsgReleaseWallets{Signer: signer.String(), Wallets: texts(wallets), Reason: reason})
+func (f *fixture) releaseHolds(signer sdk.AccAddress, wallets ...sdk.AccAddress) error {
+	_, err := f.ms.ReleaseWallets(f.ctx, &types.MsgReleaseWallets{Signer: signer.String(), Wallets: texts(wallets)})
 	return err
 }
 
@@ -59,25 +60,46 @@ func wallets(n int) []sdk.AccAddress {
 	return out
 }
 
-// walletEvents is the wallet, reason and signer of each event of the type
-// given, in order.
-func walletEvents(t *testing.T, ctx sdk.Context, typ string) [][3]string {
+// walletEvents is the wallet and signer of each event of the type given,
+// in order. It also requires each event's attributes to be exactly the
+// wallet and the signer, so an event that carries anything more (a reason,
+// say) fails.
+func walletEvents(t *testing.T, ctx sdk.Context, typ string) [][2]string {
 	t.Helper()
-	var out [][3]string
+	var out [][2]string
 	for _, e := range ctx.EventManager().Events() {
 		if e.Type != typ {
 			continue
 		}
 		msg, err := sdk.ParseTypedEvent(abci.Event(e))
 		require.NoError(t, err)
+		var pair [2]string
 		switch ev := msg.(type) {
 		case *types.EventWalletHeld:
-			out = append(out, [3]string{ev.Wallet, ev.Reason, ev.Signer})
+			pair = [2]string{ev.Wallet, ev.Signer}
 		case *types.EventWalletReleased:
-			out = append(out, [3]string{ev.Wallet, ev.Reason, ev.Signer})
+			pair = [2]string{ev.Wallet, ev.Signer}
 		default:
 			t.Fatalf("unexpected event %T", msg)
 		}
+		require.Equal(t, []abci.EventAttribute{
+			{Key: "signer", Value: `"` + pair[1] + `"`, Index: false},
+			{Key: "wallet", Value: `"` + pair[0] + `"`, Index: false},
+		}, attrs(e), "the event's exact attributes")
+		out = append(out, pair)
+	}
+	return out
+}
+
+// attrs is an event's attributes as ABCI gives them, without the msg_index
+// the SDK adds when it runs a transaction.
+func attrs(e sdk.Event) []abci.EventAttribute {
+	var out []abci.EventAttribute
+	for _, a := range e.Attributes {
+		if a.Key == "msg_index" {
+			continue
+		}
+		out = append(out, abci.EventAttribute{Key: a.Key, Value: a.Value, Index: a.Index})
 	}
 	return out
 }
@@ -86,23 +108,22 @@ func walletEvents(t *testing.T, ctx sdk.Context, typ string) [][3]string {
 // ErrTooManyWallets, for a hold and a release alike.
 func TestWalletHoldCount(t *testing.T) {
 	f, holder, releaser := holdFixture(t)
-	require.ErrorIs(t, f.hold(holder, "r"), types.ErrNoWallets)
-	require.ErrorIs(t, f.releaseHolds(releaser, "r"), types.ErrNoWallets)
+	require.ErrorIs(t, f.hold(holder), types.ErrNoWallets)
+	require.ErrorIs(t, f.releaseHolds(releaser), types.ErrNoWallets)
 	ws := wallets(101)
-	require.ErrorIs(t, f.hold(holder, "r", ws...), types.ErrTooManyWallets)
-	require.ErrorIs(t, f.releaseHolds(releaser, "r", ws...), types.ErrTooManyWallets)
+	require.ErrorIs(t, f.hold(holder, ws...), types.ErrTooManyWallets)
+	require.ErrorIs(t, f.releaseHolds(releaser, ws...), types.ErrTooManyWallets)
 	require.Empty(t, f.storeDump())
-	require.NoError(t, f.hold(holder, "r", ws[:100]...), "100 wallets")
+	require.NoError(t, f.hold(holder, ws[:100]...), "100 wallets")
 	require.Len(t, walletEvents(t, f.ctx, "tscdistro.v1.EventWalletHeld"), 100)
-	require.NoError(t, f.releaseHolds(releaser, "r", ws[:100]...), "100 wallets")
+	require.NoError(t, f.releaseHolds(releaser, ws[:100]...), "100 wallets")
 	require.Len(t, walletEvents(t, f.ctx, "tscdistro.v1.EventWalletReleased"), 100)
 	require.Empty(t, f.storeDump())
 }
 
 // Section 10, the fields: each wallet and the signer a canonical address
 // (and each wallet one a reward can be paid to, 20 or 32 bytes), no wallet
-// twice, a reason with a visible character and at most 512 bytes. Any
-// failure fails the whole message and holds nothing.
+// twice. Any failure fails the whole message and holds nothing.
 func TestWalletHoldValidation(t *testing.T) {
 	good := addr("good wallet")
 	zeros := make([]byte, 32)
@@ -113,23 +134,16 @@ func TestWalletHoldValidation(t *testing.T) {
 		name   string
 		signer string
 		ws     []string
-		reason string
 		want   error
 	}{
-		{"an empty wallet", "", []string{good.String(), ""}, "r", types.ErrInvalidAddress},
-		{"not an address", "", []string{good.String(), "tsc1nope"}, "r", types.ErrInvalidAddress},
-		{"upper case", "", []string{good.String(), strings.ToUpper(addr("x").String())}, "r", types.ErrInvalidAddress},
-		{"another prefix", "", []string{good.String(), sdk.MustBech32ifyAddressBytes("other", addr("x"))}, "r", types.ErrInvalidAddress},
-		{"32 bytes starting with twelve zeros", "", []string{good.String(), sdk.AccAddress(zeros).String()}, "r", types.ErrInvalidAddress},
-		{"33 bytes", "", []string{good.String(), sdk.AccAddress(long).String()}, "r", types.ErrInvalidAddress},
-		{"a bad signer", "nope", []string{good.String()}, "r", types.ErrInvalidAddress},
-		{"a wallet twice", "", []string{good.String(), addr("x").String(), good.String()}, "r", types.ErrDuplicateWallet},
-		{"no reason", "", []string{good.String()}, "", types.ErrInvalidReason},
-		{"a blank reason", "", []string{good.String()}, " \n ", types.ErrInvalidReason},
-		{"a reason of 513 bytes", "", []string{good.String()}, strings.Repeat("a", 513), types.ErrInvalidReason},
-		{"a control character", "", []string{good.String()}, "a\x00b", types.ErrInvalidReason},
-		{"a bidirectional override", "", []string{good.String()}, "a‮b", types.ErrInvalidReason},
-		{"not UTF-8", "", []string{good.String()}, "a\xffb", types.ErrInvalidReason},
+		{"an empty wallet", "", []string{good.String(), ""}, types.ErrInvalidAddress},
+		{"not an address", "", []string{good.String(), "tsc1nope"}, types.ErrInvalidAddress},
+		{"upper case", "", []string{good.String(), strings.ToUpper(addr("x").String())}, types.ErrInvalidAddress},
+		{"another prefix", "", []string{good.String(), sdk.MustBech32ifyAddressBytes("other", addr("x"))}, types.ErrInvalidAddress},
+		{"32 bytes starting with twelve zeros", "", []string{good.String(), sdk.AccAddress(zeros).String()}, types.ErrInvalidAddress},
+		{"33 bytes", "", []string{good.String(), sdk.AccAddress(long).String()}, types.ErrInvalidAddress},
+		{"a bad signer", "nope", []string{good.String()}, types.ErrInvalidAddress},
+		{"a wallet twice", "", []string{good.String(), addr("x").String(), good.String()}, types.ErrDuplicateWallet},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, holder, releaser := holdFixture(t)
@@ -138,11 +152,11 @@ func TestWalletHoldValidation(t *testing.T) {
 				send   func(signer string) error
 			}{
 				{holder, func(signer string) error {
-					_, err := f.ms.HoldWallets(f.ctx, &types.MsgHoldWallets{Signer: signer, Wallets: tc.ws, Reason: tc.reason})
+					_, err := f.ms.HoldWallets(f.ctx, &types.MsgHoldWallets{Signer: signer, Wallets: tc.ws})
 					return err
 				}},
 				{releaser, func(signer string) error {
-					_, err := f.ms.ReleaseWallets(f.ctx, &types.MsgReleaseWallets{Signer: signer, Wallets: tc.ws, Reason: tc.reason})
+					_, err := f.ms.ReleaseWallets(f.ctx, &types.MsgReleaseWallets{Signer: signer, Wallets: tc.ws})
 					return err
 				}},
 			} {
@@ -157,13 +171,36 @@ func TestWalletHoldValidation(t *testing.T) {
 			}
 		})
 	}
-	// The limits themselves: 512 bytes and a line feed are fine.
+	// A message with only the signer and good wallets, a 32-byte one among
+	// them, is enough.
 	f, holder, _ := holdFixture(t)
-	require.NoError(t, f.hold(holder, strings.Repeat("é", 256), good))
-	require.NoError(t, f.hold(holder, "line one\nline two", addr("other good")))
 	b32 := make([]byte, 32)
 	b32[0] = 1
-	require.NoError(t, f.hold(holder, "a 32-byte wallet", sdk.AccAddress(b32)))
+	require.NoError(t, f.hold(holder, good, sdk.AccAddress(b32)))
+}
+
+// Section 10, the fields: a hold and a release have only signer (1) and
+// wallets (2). An old message that still sends a reason as field 3 is
+// refused by the SDK's unknown-field check, as a transaction is decoded,
+// rather than having the reason dropped without a word.
+func TestWalletHoldMessagesHaveNoReason(t *testing.T) {
+	w := addr("held")
+	for _, msg := range []interface {
+		Marshal() ([]byte, error)
+		Reset()
+		ProtoMessage()
+		String() string
+	}{
+		&types.MsgHoldWallets{Signer: addr("signer").String(), Wallets: []string{w.String()}},
+		&types.MsgReleaseWallets{Signer: addr("signer").String(), Wallets: []string{w.String()}},
+	} {
+		bz, err := msg.Marshal()
+		require.NoError(t, err)
+		require.NoError(t, unknownproto.RejectUnknownFieldsStrict(bz, msg, nil))
+		// Field 3, wire type 2 (a string): the old reason.
+		old := append(append([]byte{}, bz...), 0x1a, 0x06, 'r', 'e', 'v', 'i', 'e', 'w')
+		require.ErrorContains(t, unknownproto.RejectUnknownFieldsStrict(old, msg, nil), "3", "%T", msg)
+	}
 }
 
 // Section 10, the actions: a hold needs tsc.rewards.wallet.hold and a
@@ -172,16 +209,16 @@ func TestWalletHoldValidation(t *testing.T) {
 func TestWalletHoldActionsAreSeparate(t *testing.T) {
 	f, holder, releaser := holdFixture(t)
 	w := addr("held")
-	require.ErrorIs(t, f.hold(releaser, "r", w), distrotypes.ErrUnauthorized)
-	require.ErrorIs(t, f.hold(f.signer, "r", w), distrotypes.ErrUnauthorized, "the Nano release action")
-	require.ErrorIs(t, f.hold(addr("nobody"), "r", w), distrotypes.ErrUnauthorized)
+	require.ErrorIs(t, f.hold(releaser, w), distrotypes.ErrUnauthorized)
+	require.ErrorIs(t, f.hold(f.signer, w), distrotypes.ErrUnauthorized, "the Nano release action")
+	require.ErrorIs(t, f.hold(addr("nobody"), w), distrotypes.ErrUnauthorized)
 	require.Empty(t, f.storeDump())
-	require.NoError(t, f.hold(holder, "r", w))
+	require.NoError(t, f.hold(holder, w))
 	before := f.storeDump()
-	require.ErrorIs(t, f.releaseHolds(holder, "r", w), distrotypes.ErrUnauthorized)
-	require.ErrorIs(t, f.releaseHolds(f.signer, "r", w), distrotypes.ErrUnauthorized)
+	require.ErrorIs(t, f.releaseHolds(holder, w), distrotypes.ErrUnauthorized)
+	require.ErrorIs(t, f.releaseHolds(f.signer, w), distrotypes.ErrUnauthorized)
 	require.Equal(t, before, f.storeDump())
-	require.NoError(t, f.releaseHolds(releaser, "r", w))
+	require.NoError(t, f.releaseHolds(releaser, w))
 	// A Nano release needs its own action: the wallet actions do not
 	// allow it.
 	f.licenses.add(w, types.NanoLicenseType, "2026-09-07", licensetypes.StatusActive)
@@ -191,21 +228,26 @@ func TestWalletHoldActionsAreSeparate(t *testing.T) {
 	require.ErrorIs(t, err, distrotypes.ErrUnauthorized)
 }
 
-// Section 10, the effects: a hold stores the wallet, the reason, the
-// signer, the block and its time, one EventWalletHeld per wallet in the
-// message's order; a wallet already on hold fails the whole message (no
-// wallet changes); a release deletes the holds, one EventWalletReleased
-// per wallet with the release's reason; a wallet not on hold fails the
-// whole release.
+// Section 10, the effects: a hold stores the wallet, the signer, the block
+// and its time and nothing else, one EventWalletHeld per wallet in the
+// message's order with only the wallet and the signer; a wallet already on
+// hold fails the whole message (no wallet changes); a release deletes the
+// holds, one EventWalletReleased per wallet with only the wallet and the
+// signer; a wallet not on hold fails the whole release.
 func TestWalletHoldEffects(t *testing.T) {
 	f, holder, releaser := holdFixture(t)
 	a, b, c := addr("a"), addr("b"), addr("c")
-	require.NoError(t, f.hold(holder, "fraud review", b, a))
-	require.Equal(t, [][3]string{{b.String(), "fraud review", holder.String()}, {a.String(), "fraud review", holder.String()}},
+	require.NoError(t, f.hold(holder, b, a))
+	require.Equal(t, [][2]string{{b.String(), holder.String()}, {a.String(), holder.String()}},
 		walletEvents(t, f.ctx, "tscdistro.v1.EventWalletHeld"))
 	got, err := f.k.WalletHolds.Get(f.ctx, a)
 	require.NoError(t, err)
-	require.Equal(t, types.WalletHold{Wallet: a.String(), Reason: "fraud review", HeldBy: holder.String(), HeldHeight: 7, HeldTime: fixtureTime}, got)
+	require.Equal(t, types.WalletHold{Wallet: a.String(), HeldBy: holder.String(), HeldHeight: 7, HeldTime: fixtureTime}, got)
+	// The stored bytes are exactly the record's four fields (numbers 1, 3,
+	// 4 and 5): no reason is kept.
+	want, err := (&types.WalletHold{Wallet: a.String(), HeldBy: holder.String(), HeldHeight: 7, HeldTime: fixtureTime}).Marshal()
+	require.NoError(t, err)
+	require.Equal(t, string(want), f.storeDump()[string(append([]byte{101}, a...))])
 	for _, w := range []sdk.AccAddress{a, b} {
 		held, err := f.k.IsWalletHeld(f.ctx, w)
 		require.NoError(t, err)
@@ -215,27 +257,26 @@ func TestWalletHoldEffects(t *testing.T) {
 	// All or nothing: c is new, a is on hold already.
 	before := f.storeDump()
 	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
-	require.ErrorIs(t, f.hold(holder, "again", c, a), types.ErrWalletAlreadyOnHold)
+	require.ErrorIs(t, f.hold(holder, c, a), types.ErrWalletAlreadyOnHold)
 	require.Equal(t, before, f.storeDump())
 	held, err := f.k.IsWalletHeld(f.ctx, c)
 	require.NoError(t, err)
 	require.False(t, held, "c is not held: the whole message failed")
-	require.ErrorIs(t, f.releaseHolds(releaser, "done", a, c), types.ErrWalletHoldNotFound)
+	require.ErrorIs(t, f.releaseHolds(releaser, a, c), types.ErrWalletHoldNotFound)
 	require.Equal(t, before, f.storeDump())
 
-	require.NoError(t, f.releaseHolds(releaser, "cleared", a))
-	require.Equal(t, [][3]string{{a.String(), "cleared", releaser.String()}}, walletEvents(t, f.ctx, "tscdistro.v1.EventWalletReleased"))
+	require.NoError(t, f.releaseHolds(releaser, a))
+	require.Equal(t, [][2]string{{a.String(), releaser.String()}}, walletEvents(t, f.ctx, "tscdistro.v1.EventWalletReleased"))
 	held, err = f.k.IsWalletHeld(f.ctx, a)
 	require.NoError(t, err)
 	require.False(t, held)
-	require.ErrorIs(t, f.releaseHolds(releaser, "cleared", a), types.ErrWalletHoldNotFound, "released already")
+	require.ErrorIs(t, f.releaseHolds(releaser, a), types.ErrWalletHoldNotFound, "released already")
 	// Held again after a release: a new hold, with the new block.
 	f.ctx = f.ctx.WithBlockHeight(9).WithBlockTime(fixtureTime.Add(time.Hour))
-	require.NoError(t, f.hold(holder, "again", a))
+	require.NoError(t, f.hold(holder, a))
 	got, err = f.k.WalletHolds.Get(f.ctx, a)
 	require.NoError(t, err)
-	require.Equal(t, int64(9), got.HeldHeight)
-	require.Equal(t, "again", got.Reason)
+	require.Equal(t, types.WalletHold{Wallet: a.String(), HeldBy: holder.String(), HeldHeight: 9, HeldTime: fixtureTime.Add(time.Hour)}, got)
 }
 
 // Section 10, the claim check: a held wallet's every reward is refused with
@@ -246,7 +287,7 @@ func TestWalletHoldEffects(t *testing.T) {
 func TestCheckClaimWalletHold(t *testing.T) {
 	f, holder, releaser := holdFixture(t)
 	w, other := addr("held wallet"), addr("free wallet")
-	require.NoError(t, f.hold(holder, "r", w))
+	require.NoError(t, f.hold(holder, w))
 	reward := func(typ, rewardType string, recipient sdk.AccAddress, date string, attrs map[string]string) distrotypes.ClaimReward {
 		return distrotypes.ClaimReward{DistributionType: typ, Day: day(t, date), Algorithm: 2,
 			RewardType: rewardType, Recipient: recipient, Amount: sdkmath.NewInt(5), Attributes: attrs}
@@ -276,7 +317,7 @@ func TestCheckClaimWalletHold(t *testing.T) {
 			require.Equal(t, before, f.storeDump(), "the check writes nothing")
 		})
 	}
-	require.NoError(t, f.releaseHolds(releaser, "r", w))
+	require.NoError(t, f.releaseHolds(releaser, w))
 	got, err := f.k.CheckClaim(f.ctx, reward("network", "network.node.trust", w, "2026-12-01", nil))
 	require.NoError(t, err)
 	require.Empty(t, got, "released: paid again")
@@ -289,7 +330,7 @@ func TestQueryWalletHolds(t *testing.T) {
 	f, holder, _ := holdFixture(t)
 	q := keeper.NewQuerier(f.k)
 	ws := wallets(5)
-	require.NoError(t, f.hold(holder, "q", ws...))
+	require.NoError(t, f.hold(holder, ws...))
 
 	one, err := q.WalletHold(f.ctx, &types.QueryWalletHoldRequest{Wallet: ws[2].String()})
 	require.NoError(t, err)
@@ -335,21 +376,24 @@ func TestQueryWalletHolds(t *testing.T) {
 }
 
 // Section 10, genesis: export and import carry every hold with the
-// releases; validation refuses a bad wallet, held_by or reason, a missing
-// height or time, and a wallet held twice; import refuses a hold already
+// releases, each with only its wallet, held_by, height and time;
+// validation refuses a bad wallet or held_by, a missing height or time, and a wallet held twice; import refuses a hold already
 // stored.
 func TestWalletHoldGenesis(t *testing.T) {
 	f, holder, _ := holdFixture(t)
 	a, b := addr("g1"), addr("g2")
-	require.NoError(t, f.hold(holder, "first", a))
+	require.NoError(t, f.hold(holder, a))
 	f.ctx = f.ctx.WithBlockHeight(8).WithBlockTime(fixtureTime.Add(time.Minute))
-	require.NoError(t, f.hold(holder, "second", b))
+	require.NoError(t, f.hold(holder, b))
 	f.licenses.add(a, types.NanoLicenseType, "2026-09-07", licensetypes.StatusActive)
 	_, err := f.release(f.signer, item(a, "2026-09-07"))
 	require.NoError(t, err)
 	gs, err := f.k.ExportGenesis(f.ctx)
 	require.NoError(t, err)
-	require.Len(t, gs.WalletHolds, 2)
+	require.ElementsMatch(t, []types.WalletHold{
+		{Wallet: a.String(), HeldBy: holder.String(), HeldHeight: 7, HeldTime: fixtureTime},
+		{Wallet: b.String(), HeldBy: holder.String(), HeldHeight: 8, HeldTime: fixtureTime.Add(time.Minute)},
+	}, gs.WalletHolds, "each hold exactly, with no reason")
 	require.Len(t, gs.Releases, 1)
 	require.NoError(t, gs.Validate())
 
@@ -375,8 +419,6 @@ func TestWalletHoldGenesis(t *testing.T) {
 		{"wallet in upper case", func(h *types.WalletHold) { h.Wallet = strings.ToUpper(h.Wallet) }, types.ErrInvalidAddress},
 		{"wallet no reward can be paid to", func(h *types.WalletHold) { h.Wallet = sdk.AccAddress(zeros).String() }, types.ErrInvalidAddress},
 		{"held_by", func(h *types.WalletHold) { h.HeldBy = "" }, types.ErrInvalidAddress},
-		{"reason", func(h *types.WalletHold) { h.Reason = "" }, types.ErrInvalidReason},
-		{"long reason", func(h *types.WalletHold) { h.Reason = strings.Repeat("a", 513) }, types.ErrInvalidReason},
 		{"height", func(h *types.WalletHold) { h.HeldHeight = 0 }, types.ErrInvalidGenesis},
 		{"time", func(h *types.WalletHold) { h.HeldTime = time.Time{} }, types.ErrInvalidGenesis},
 	} {

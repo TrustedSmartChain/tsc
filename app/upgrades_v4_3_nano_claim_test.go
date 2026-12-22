@@ -212,7 +212,7 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 		holdSigner := v4_3Addr("nano claim wallet holder")
 		grantDistroAction(t, chainApp, cctx, holdSigner, tscdistrotypes.ActionWalletHold)
 		_, err := tscdistrokeeper.NewMsgServerImpl(chainApp.TSCDistroKeeper).HoldWallets(cctx,
-			&tscdistrotypes.MsgHoldWallets{Signer: holdSigner, Wallets: []string{other.String()}, Reason: "test"})
+			&tscdistrotypes.MsgHoldWallets{Signer: holdSigner, Wallets: []string{other.String()}})
 		require.NoError(t, err)
 		hctx, _ := cctx.CacheContext()
 		_, err = ms.Claim(hctx, claim(nil, 2))
@@ -236,7 +236,7 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 		holdSigner := v4_3Addr("nano claim wallet holder")
 		grantDistroAction(t, chainApp, cctx, holdSigner, tscdistrotypes.ActionWalletHold)
 		_, err := tscdistrokeeper.NewMsgServerImpl(chainApp.TSCDistroKeeper).HoldWallets(cctx,
-			&tscdistrotypes.MsgHoldWallets{Signer: holdSigner, Wallets: []string{holder.String()}, Reason: "test"})
+			&tscdistrotypes.MsgHoldWallets{Signer: holdSigner, Wallets: []string{holder.String()}})
 		require.NoError(t, err)
 		saved := env.ctx
 		env.ctx = cctx

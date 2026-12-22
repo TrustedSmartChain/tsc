@@ -29,17 +29,6 @@ func ParseWallet(field, wallet string) (sdk.AccAddress, error) {
 	return addr, nil
 }
 
-// ValidateWalletReason checks a hold's or a release's reason: required, at
-// most MaxWalletReasonBytes bytes, UTF-8 text with a visible character and
-// none of the control characters the distro module refuses in free text
-// (distrotypes.ValidateText). ErrInvalidReason otherwise.
-func ValidateWalletReason(reason string) error {
-	if err := distrotypes.ValidateText("reason", reason, MaxWalletReasonBytes, true, ErrInvalidReason); err != nil {
-		return ErrInvalidReason.Wrap(err.Error())
-	}
-	return nil
-}
-
 // CheckWalletCount fails with ErrNoWallets when n is 0 and with
 // ErrTooManyWallets when it is above MaxWalletsPerMsg.
 func CheckWalletCount(n int) error {
@@ -53,9 +42,8 @@ func CheckWalletCount(n int) error {
 }
 
 // Validate checks one stored hold on its own: the wallet one a reward can
-// be paid to (ParseWallet), held_by a canonical address, the reason as a
-// message's (ValidateWalletReason), and a held_height of at least 1 with a
-// held_time. It returns the wallet's bytes.
+// be paid to (ParseWallet), held_by a canonical address, and a held_height
+// of at least 1 with a held_time. It returns the wallet's bytes.
 func (h WalletHold) Validate() (sdk.AccAddress, error) {
 	addr, err := ParseWallet("wallet", h.Wallet)
 	if err != nil {
@@ -63,9 +51,6 @@ func (h WalletHold) Validate() (sdk.AccAddress, error) {
 	}
 	if _, err := distrotypes.ParseAddress("held_by", h.HeldBy); err != nil {
 		return nil, ErrInvalidAddress.Wrapf("held_by %q: %s", h.HeldBy, err)
-	}
-	if err := ValidateWalletReason(h.Reason); err != nil {
-		return nil, err
 	}
 	if h.HeldHeight < 1 || h.HeldTime.IsZero() {
 		return nil, ErrInvalidGenesis.Wrapf("the hold of %s has no height or time", h.Wallet)

@@ -312,7 +312,7 @@ func TestV4_3StartsWithNoNanoRewardRelease(t *testing.T) {
 		chainApp := env.app
 		op := v4_3Addr("a stale hold signer")
 		require.NoError(t, chainApp.TSCDistroKeeper.InitGenesis(ctx, &tscdistrotypes.GenesisState{WalletHolds: []tscdistrotypes.WalletHold{{
-			Wallet: v4_3Addr("a stale held wallet"), Reason: "stale", HeldBy: op, HeldHeight: 1,
+			Wallet: v4_3Addr("a stale held wallet"), HeldBy: op, HeldHeight: 1,
 			HeldTime: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
 		}}}))
 		require.ErrorContains(t, chainApp.checkTSCDistroStoreEmpty(ctx), "0 Nano reward releases and 1 wallet holds are stored")

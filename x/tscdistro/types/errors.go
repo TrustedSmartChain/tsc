@@ -18,5 +18,8 @@ var (
 	ErrDuplicateWallet       = errors.Register(ModuleName, 1108, "a wallet is listed twice")
 	ErrWalletAlreadyOnHold   = errors.Register(ModuleName, 1109, "wallet already on hold")
 	ErrWalletHoldNotFound    = errors.Register(ModuleName, 1110, "wallet not on hold")
-	ErrInvalidReason         = errors.Register(ModuleName, 1111, "invalid reason")
+
+	// 1111 was ErrInvalidReason, for a wallet hold's or release's reason.
+	// Wallet holds have no reason any more (task T-24). The code is retired
+	// rather than reused.
 )

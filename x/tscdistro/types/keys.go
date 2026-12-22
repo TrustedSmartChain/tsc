@@ -67,10 +67,6 @@ const (
 	// MaxWalletsPerMsg is the most wallets one MsgHoldWallets or
 	// MsgReleaseWallets may name.
 	MaxWalletsPerMsg = 100
-
-	// MaxWalletReasonBytes is the longest reason a MsgHoldWallets or
-	// MsgReleaseWallets may give, in bytes.
-	MaxWalletReasonBytes = 512
 )
 
 // Names this module shares with the distro and license modules.

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"cosmossdk.io/collections"
+	errorsmod "cosmossdk.io/errors"
 	"cosmossdk.io/log"
 	sdkmath "cosmossdk.io/math"
 	storetypes "cosmossdk.io/store/types"
@@ -581,9 +582,13 @@ func TestModuleNamesAndPrefixes(t *testing.T) {
 		code uint32
 	}{
 		{types.ErrNoWallets, 1106}, {types.ErrTooManyWallets, 1107}, {types.ErrDuplicateWallet, 1108},
-		{types.ErrWalletAlreadyOnHold, 1109}, {types.ErrWalletHoldNotFound, 1110}, {types.ErrInvalidReason, 1111},
+		{types.ErrWalletAlreadyOnHold, 1109}, {types.ErrWalletHoldNotFound, 1110},
 	} {
 		require.Equal(t, tc.code, tc.err.(interface{ ABCICode() uint32 }).ABCICode())
 		require.Equal(t, "tscdistro", tc.err.(interface{ Codespace() string }).Codespace())
 	}
+	// 1111 was the wallet hold's invalid reason; it is retired, so nothing
+	// is registered under it.
+	require.ErrorIs(t, errorsmod.ABCIError(types.ModuleName, 1110, ""), types.ErrWalletHoldNotFound)
+	require.EqualError(t, errorsmod.ABCIError(types.ModuleName, 1111, "retired"), "retired: unknown")
 }

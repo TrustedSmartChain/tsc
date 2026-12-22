@@ -43,8 +43,8 @@ func TestV4_3WalletHoldsInRealBlocks(t *testing.T) {
 	require.False(t, chainApp.FeeExemptGate.IsFeeExempt(sdk.MsgTypeURL(&tscdistrotypes.MsgReleaseWallets{})))
 
 	a, b := sdk.AccAddress([]byte("tscdistro held a....")), sdk.AccAddress([]byte("tscdistro held b...."))
-	hold := &tscdistrotypes.MsgHoldWallets{Signer: env.operator.String(), Wallets: []string{a.String(), b.String()}, Reason: "review"}
-	release := &tscdistrotypes.MsgReleaseWallets{Signer: env.operator.String(), Wallets: []string{a.String()}, Reason: "cleared"}
+	hold := &tscdistrotypes.MsgHoldWallets{Signer: env.operator.String(), Wallets: []string{a.String(), b.String()}}
+	release := &tscdistrotypes.MsgReleaseWallets{Signer: env.operator.String(), Wallets: []string{a.String()}}
 	const gas = 300_000
 	fee := sdk.NewCoins(sdk.NewCoin(BaseDenom, env.baseFee.MulInt64(gas).TruncateInt()))
 	send := func(msg sdk.Msg, fee sdk.Coins) *abci.ExecTxResult {
@@ -67,7 +67,9 @@ func TestV4_3WalletHoldsInRealBlocks(t *testing.T) {
 	heldAt := env.ctx.BlockHeight()
 	res = send(hold, fee)
 	require.Zero(t, res.Code, res.Log)
-	require.Equal(t, 2, countEvents(res.Events, "tscdistro.v1.EventWalletHeld"))
+	require.Equal(t, [][]abci.EventAttribute{
+		walletEventAttrs(env.operator.String(), a.String()), walletEventAttrs(env.operator.String(), b.String()),
+	}, eventAttrs(res.Events, "tscdistro.v1.EventWalletHeld"), "one event per wallet, with only the wallet and the signer")
 	require.Equal(t, distroBefore, distroStoreKeys(t, chainApp, env.ctx), "nothing in the distro store changes")
 	own := storeKeys(t, chainApp, env.ctx, tscdistrotypes.StoreKey)
 	require.Len(t, own, 2)
@@ -86,7 +88,8 @@ func TestV4_3WalletHoldsInRealBlocks(t *testing.T) {
 	releasedAt := env.ctx.BlockHeight()
 	res = send(release, fee)
 	require.Zero(t, res.Code, res.Log)
-	require.Equal(t, 1, countEvents(res.Events, "tscdistro.v1.EventWalletReleased"))
+	require.Equal(t, [][]abci.EventAttribute{walletEventAttrs(env.operator.String(), a.String())},
+		eventAttrs(res.Events, "tscdistro.v1.EventWalletReleased"), "with only the wallet and the signer")
 	require.Equal(t, distroBefore, distroStoreKeys(t, chainApp, env.ctx))
 
 	queryOne := func(height int64, w sdk.AccAddress) (uint32, *tscdistrotypes.WalletHold) {
@@ -123,27 +126,39 @@ func TestV4_3WalletHoldsInRealBlocks(t *testing.T) {
 	require.ElementsMatch(t, []string{a.String(), b.String()}, queryAll(heldAt))
 	code, h := queryOne(heldAt, a)
 	require.Zero(t, code)
-	require.Equal(t, "review", h.Reason)
-	require.Equal(t, env.operator.String(), h.HeldBy)
-	require.Equal(t, heldAt, h.HeldHeight, "the block the hold was in")
+	stored := tscdistrotypes.WalletHold{Wallet: a.String(), HeldBy: env.operator.String(), HeldHeight: heldAt, HeldTime: h.HeldTime}
+	require.Equal(t, stored, *h, "the hold exactly: the wallet, who held it and the block, no reason")
+	require.False(t, h.HeldTime.IsZero())
 	require.ElementsMatch(t, []string{a.String(), b.String()}, queryAll(releasedAt-1), "before the release's block")
 	require.Equal(t, []string{b.String()}, queryAll(releasedAt), "at the release's block")
 	code, h = queryOne(releasedAt-1, a)
 	require.Zero(t, code)
-	require.Equal(t, "review", h.Reason, "a past height shows the hold")
+	require.Equal(t, stored, *h, "a past height shows the hold")
 	require.Equal(t, []string{b.String()}, queryAll(0), "the latest height")
 	code, _ = queryOne(0, a)
 	require.NotZero(t, code, "released")
 }
 
-func countEvents(events []abci.Event, typ string) int {
-	n := 0
+// eventAttrs is the attributes of each event of the type given, in order.
+func eventAttrs(events []abci.Event, typ string) [][]abci.EventAttribute {
+	var out [][]abci.EventAttribute
 	for _, e := range events {
 		if e.Type == typ {
-			n++
+			out = append(out, e.Attributes)
 		}
 	}
-	return n
+	return out
+}
+
+// walletEventAttrs is the exact attributes of an EventWalletHeld or
+// EventWalletReleased of the first message of a transaction: the signer
+// and the wallet, and the msg_index the SDK adds.
+func walletEventAttrs(signer, wallet string) []abci.EventAttribute {
+	return []abci.EventAttribute{
+		{Key: "signer", Value: `"` + signer + `"`, Index: true},
+		{Key: "wallet", Value: `"` + wallet + `"`, Index: true},
+		{Key: "msg_index", Value: "0", Index: true},
+	}
 }
 
 // A held wallet's rewards on the upgraded chain (TSC D-26): the network
@@ -310,7 +325,7 @@ func TestV4_3WalletHoldClaims(t *testing.T) {
 	grantDistroAction(t, chainApp, env.ctx, holder, tscdistrotypes.ActionWalletRelease)
 	{
 		cctx, _ := env.ctx.CacheContext()
-		_, err := tms.HoldWallets(cctx, &tscdistrotypes.MsgHoldWallets{Signer: holder, Wallets: []string{free.String()}, Reason: "r"})
+		_, err := tms.HoldWallets(cctx, &tscdistrotypes.MsgHoldWallets{Signer: holder, Wallets: []string{free.String()}})
 		require.NoError(t, err)
 		_, err = claim(cctx, nil, paidEarly)
 		require.ErrorIs(t, err, distrotypes.ErrClaimAlreadyPaid)
@@ -321,7 +336,7 @@ func TestV4_3WalletHoldClaims(t *testing.T) {
 	}
 
 	// The held wallet on hold.
-	_, err = tms.HoldWallets(env.ctx, &tscdistrotypes.MsgHoldWallets{Signer: holder, Wallets: []string{held.String()}, Reason: "review"})
+	_, err = tms.HoldWallets(env.ctx, &tscdistrotypes.MsgHoldWallets{Signer: holder, Wallets: []string{held.String()}})
 	require.NoError(t, err)
 	var heldItems, freeItems []distrotypes.ClaimItem
 	for _, ds := range dists {
@@ -371,7 +386,7 @@ func TestV4_3WalletHoldClaims(t *testing.T) {
 
 	// Released: the held wallet's four rewards are paid, and every date
 	// closes.
-	_, err = tms.ReleaseWallets(env.ctx, &tscdistrotypes.MsgReleaseWallets{Signer: holder, Wallets: []string{held.String()}, Reason: "cleared"})
+	_, err = tms.ReleaseWallets(env.ctx, &tscdistrotypes.MsgReleaseWallets{Signer: holder, Wallets: []string{held.String()}})
 	require.NoError(t, err)
 	res, err = claim(env.ctx, nil, heldItems...)
 	require.NoError(t, err)

@@ -59,8 +59,6 @@ message EventNanoRewardsReleased {
 message WalletHold {
   // wallet is the wallet on hold.
   string wallet = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
-  // reason is why it was held.
-  string reason = 2;
   // held_by is the signer of the hold.
   string held_by = 3 [(cosmos_proto.scalar) = "cosmos.AddressString"];
   // held_height is the block the hold was placed in.
@@ -78,8 +76,6 @@ message WalletHold {
 message EventWalletHeld {
   // wallet is the wallet put on hold.
   string wallet = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
-  // reason is the message's reason.
-  string reason = 2;
   // signer is who held it.
   string signer = 3 [(cosmos_proto.scalar) = "cosmos.AddressString"];
 }
@@ -89,8 +85,6 @@ message EventWalletHeld {
 message EventWalletReleased {
   // wallet is the wallet released.
   string wallet = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
-  // reason is the release message's reason.
-  string reason = 2;
   // signer is who released it.
   string signer = 3 [(cosmos_proto.scalar) = "cosmos.AddressString"];
 }

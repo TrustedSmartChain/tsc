@@ -1119,7 +1119,6 @@ var (
 	md_MsgHoldWallets         protoreflect.MessageDescriptor
 	fd_MsgHoldWallets_signer  protoreflect.FieldDescriptor
 	fd_MsgHoldWallets_wallets protoreflect.FieldDescriptor
-	fd_MsgHoldWallets_reason  protoreflect.FieldDescriptor
 )
 
 func init() {
@@ -1127,7 +1126,6 @@ func init() {
 	md_MsgHoldWallets = File_tscdistro_v1_tx_proto.Messages().ByName("MsgHoldWallets")
 	fd_MsgHoldWallets_signer = md_MsgHoldWallets.Fields().ByName("signer")
 	fd_MsgHoldWallets_wallets = md_MsgHoldWallets.Fields().ByName("wallets")
-	fd_MsgHoldWallets_reason = md_MsgHoldWallets.Fields().ByName("reason")
 }
 
 var _ protoreflect.Message = (*fastReflection_MsgHoldWallets)(nil)
@@ -1207,12 +1205,6 @@ func (x *fastReflection_MsgHoldWallets) Range(f func(protoreflect.FieldDescripto
 			return
 		}
 	}
-	if x.Reason != "" {
-		value := protoreflect.ValueOfString(x.Reason)
-		if !f(fd_MsgHoldWallets_reason, value) {
-			return
-		}
-	}
 }
 
 // Has reports whether a field is populated.
@@ -1232,8 +1224,6 @@ func (x *fastReflection_MsgHoldWallets) Has(fd protoreflect.FieldDescriptor) boo
 		return x.Signer != ""
 	case "tscdistro.v1.MsgHoldWallets.wallets":
 		return len(x.Wallets) != 0
-	case "tscdistro.v1.MsgHoldWallets.reason":
-		return x.Reason != ""
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: tscdistro.v1.MsgHoldWallets"))
@@ -1254,8 +1244,6 @@ func (x *fastReflection_MsgHoldWallets) Clear(fd protoreflect.FieldDescriptor) {
 		x.Signer = ""
 	case "tscdistro.v1.MsgHoldWallets.wallets":
 		x.Wallets = nil
-	case "tscdistro.v1.MsgHoldWallets.reason":
-		x.Reason = ""
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: tscdistro.v1.MsgHoldWallets"))
@@ -1281,9 +1269,6 @@ func (x *fastReflection_MsgHoldWallets) Get(descriptor protoreflect.FieldDescrip
 		}
 		listValue := &_MsgHoldWallets_2_list{list: &x.Wallets}
 		return protoreflect.ValueOfList(listValue)
-	case "tscdistro.v1.MsgHoldWallets.reason":
-		value := x.Reason
-		return protoreflect.ValueOfString(value)
 	default:
 		if descriptor.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: tscdistro.v1.MsgHoldWallets"))
@@ -1310,8 +1295,6 @@ func (x *fastReflection_MsgHoldWallets) Set(fd protoreflect.FieldDescriptor, val
 		lv := value.List()
 		clv := lv.(*_MsgHoldWallets_2_list)
 		x.Wallets = *clv.list
-	case "tscdistro.v1.MsgHoldWallets.reason":
-		x.Reason = value.Interface().(string)
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: tscdistro.v1.MsgHoldWallets"))
@@ -1340,8 +1323,6 @@ func (x *fastReflection_MsgHoldWallets) Mutable(fd protoreflect.FieldDescriptor)
 		return protoreflect.ValueOfList(value)
 	case "tscdistro.v1.MsgHoldWallets.signer":
 		panic(fmt.Errorf("field signer of message tscdistro.v1.MsgHoldWallets is not mutable"))
-	case "tscdistro.v1.MsgHoldWallets.reason":
-		panic(fmt.Errorf("field reason of message tscdistro.v1.MsgHoldWallets is not mutable"))
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: tscdistro.v1.MsgHoldWallets"))
@@ -1360,8 +1341,6 @@ func (x *fastReflection_MsgHoldWallets) NewField(fd protoreflect.FieldDescriptor
 	case "tscdistro.v1.MsgHoldWallets.wallets":
 		list := []string{}
 		return protoreflect.ValueOfList(&_MsgHoldWallets_2_list{list: &list})
-	case "tscdistro.v1.MsgHoldWallets.reason":
-		return protoreflect.ValueOfString("")
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: tscdistro.v1.MsgHoldWallets"))
@@ -1441,10 +1420,6 @@ func (x *fastReflection_MsgHoldWallets) ProtoMethods() *protoiface.Methods {
 				n += 1 + l + runtime.Sov(uint64(l))
 			}
 		}
-		l = len(x.Reason)
-		if l > 0 {
-			n += 1 + l + runtime.Sov(uint64(l))
-		}
 		if x.unknownFields != nil {
 			n += len(x.unknownFields)
 		}
@@ -1473,13 +1448,6 @@ func (x *fastReflection_MsgHoldWallets) ProtoMethods() *protoiface.Methods {
 		if x.unknownFields != nil {
 			i -= len(x.unknownFields)
 			copy(dAtA[i:], x.unknownFields)
-		}
-		if len(x.Reason) > 0 {
-			i -= len(x.Reason)
-			copy(dAtA[i:], x.Reason)
-			i = runtime.EncodeVarint(dAtA, i, uint64(len(x.Reason)))
-			i--
-			dAtA[i] = 0x1a
 		}
 		if len(x.Wallets) > 0 {
 			for iNdEx := len(x.Wallets) - 1; iNdEx >= 0; iNdEx-- {
@@ -1609,38 +1577,6 @@ func (x *fastReflection_MsgHoldWallets) ProtoMethods() *protoiface.Methods {
 					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
 				}
 				x.Wallets = append(x.Wallets, string(dAtA[iNdEx:postIndex]))
-				iNdEx = postIndex
-			case 3:
-				if wireType != 2 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, fmt.Errorf("proto: wrong wireType = %d for field Reason", wireType)
-				}
-				var stringLen uint64
-				for shift := uint(0); ; shift += 7 {
-					if shift >= 64 {
-						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrIntOverflow
-					}
-					if iNdEx >= l {
-						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
-					}
-					b := dAtA[iNdEx]
-					iNdEx++
-					stringLen |= uint64(b&0x7F) << shift
-					if b < 0x80 {
-						break
-					}
-				}
-				intStringLen := int(stringLen)
-				if intStringLen < 0 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
-				}
-				postIndex := iNdEx + intStringLen
-				if postIndex < 0 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
-				}
-				if postIndex > l {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
-				}
-				x.Reason = string(dAtA[iNdEx:postIndex])
 				iNdEx = postIndex
 			default:
 				iNdEx = preIndex
@@ -2083,7 +2019,6 @@ var (
 	md_MsgReleaseWallets         protoreflect.MessageDescriptor
 	fd_MsgReleaseWallets_signer  protoreflect.FieldDescriptor
 	fd_MsgReleaseWallets_wallets protoreflect.FieldDescriptor
-	fd_MsgReleaseWallets_reason  protoreflect.FieldDescriptor
 )
 
 func init() {
@@ -2091,7 +2026,6 @@ func init() {
 	md_MsgReleaseWallets = File_tscdistro_v1_tx_proto.Messages().ByName("MsgReleaseWallets")
 	fd_MsgReleaseWallets_signer = md_MsgReleaseWallets.Fields().ByName("signer")
 	fd_MsgReleaseWallets_wallets = md_MsgReleaseWallets.Fields().ByName("wallets")
-	fd_MsgReleaseWallets_reason = md_MsgReleaseWallets.Fields().ByName("reason")
 }
 
 var _ protoreflect.Message = (*fastReflection_MsgReleaseWallets)(nil)
@@ -2171,12 +2105,6 @@ func (x *fastReflection_MsgReleaseWallets) Range(f func(protoreflect.FieldDescri
 			return
 		}
 	}
-	if x.Reason != "" {
-		value := protoreflect.ValueOfString(x.Reason)
-		if !f(fd_MsgReleaseWallets_reason, value) {
-			return
-		}
-	}
 }
 
 // Has reports whether a field is populated.
@@ -2196,8 +2124,6 @@ func (x *fastReflection_MsgReleaseWallets) Has(fd protoreflect.FieldDescriptor) 
 		return x.Signer != ""
 	case "tscdistro.v1.MsgReleaseWallets.wallets":
 		return len(x.Wallets) != 0
-	case "tscdistro.v1.MsgReleaseWallets.reason":
-		return x.Reason != ""
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: tscdistro.v1.MsgReleaseWallets"))
@@ -2218,8 +2144,6 @@ func (x *fastReflection_MsgReleaseWallets) Clear(fd protoreflect.FieldDescriptor
 		x.Signer = ""
 	case "tscdistro.v1.MsgReleaseWallets.wallets":
 		x.Wallets = nil
-	case "tscdistro.v1.MsgReleaseWallets.reason":
-		x.Reason = ""
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: tscdistro.v1.MsgReleaseWallets"))
@@ -2245,9 +2169,6 @@ func (x *fastReflection_MsgReleaseWallets) Get(descriptor protoreflect.FieldDesc
 		}
 		listValue := &_MsgReleaseWallets_2_list{list: &x.Wallets}
 		return protoreflect.ValueOfList(listValue)
-	case "tscdistro.v1.MsgReleaseWallets.reason":
-		value := x.Reason
-		return protoreflect.ValueOfString(value)
 	default:
 		if descriptor.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: tscdistro.v1.MsgReleaseWallets"))
@@ -2274,8 +2195,6 @@ func (x *fastReflection_MsgReleaseWallets) Set(fd protoreflect.FieldDescriptor, 
 		lv := value.List()
 		clv := lv.(*_MsgReleaseWallets_2_list)
 		x.Wallets = *clv.list
-	case "tscdistro.v1.MsgReleaseWallets.reason":
-		x.Reason = value.Interface().(string)
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: tscdistro.v1.MsgReleaseWallets"))
@@ -2304,8 +2223,6 @@ func (x *fastReflection_MsgReleaseWallets) Mutable(fd protoreflect.FieldDescript
 		return protoreflect.ValueOfList(value)
 	case "tscdistro.v1.MsgReleaseWallets.signer":
 		panic(fmt.Errorf("field signer of message tscdistro.v1.MsgReleaseWallets is not mutable"))
-	case "tscdistro.v1.MsgReleaseWallets.reason":
-		panic(fmt.Errorf("field reason of message tscdistro.v1.MsgReleaseWallets is not mutable"))
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: tscdistro.v1.MsgReleaseWallets"))
@@ -2324,8 +2241,6 @@ func (x *fastReflection_MsgReleaseWallets) NewField(fd protoreflect.FieldDescrip
 	case "tscdistro.v1.MsgReleaseWallets.wallets":
 		list := []string{}
 		return protoreflect.ValueOfList(&_MsgReleaseWallets_2_list{list: &list})
-	case "tscdistro.v1.MsgReleaseWallets.reason":
-		return protoreflect.ValueOfString("")
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: tscdistro.v1.MsgReleaseWallets"))
@@ -2405,10 +2320,6 @@ func (x *fastReflection_MsgReleaseWallets) ProtoMethods() *protoiface.Methods {
 				n += 1 + l + runtime.Sov(uint64(l))
 			}
 		}
-		l = len(x.Reason)
-		if l > 0 {
-			n += 1 + l + runtime.Sov(uint64(l))
-		}
 		if x.unknownFields != nil {
 			n += len(x.unknownFields)
 		}
@@ -2437,13 +2348,6 @@ func (x *fastReflection_MsgReleaseWallets) ProtoMethods() *protoiface.Methods {
 		if x.unknownFields != nil {
 			i -= len(x.unknownFields)
 			copy(dAtA[i:], x.unknownFields)
-		}
-		if len(x.Reason) > 0 {
-			i -= len(x.Reason)
-			copy(dAtA[i:], x.Reason)
-			i = runtime.EncodeVarint(dAtA, i, uint64(len(x.Reason)))
-			i--
-			dAtA[i] = 0x1a
 		}
 		if len(x.Wallets) > 0 {
 			for iNdEx := len(x.Wallets) - 1; iNdEx >= 0; iNdEx-- {
@@ -2573,38 +2477,6 @@ func (x *fastReflection_MsgReleaseWallets) ProtoMethods() *protoiface.Methods {
 					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
 				}
 				x.Wallets = append(x.Wallets, string(dAtA[iNdEx:postIndex]))
-				iNdEx = postIndex
-			case 3:
-				if wireType != 2 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, fmt.Errorf("proto: wrong wireType = %d for field Reason", wireType)
-				}
-				var stringLen uint64
-				for shift := uint(0); ; shift += 7 {
-					if shift >= 64 {
-						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrIntOverflow
-					}
-					if iNdEx >= l {
-						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
-					}
-					b := dAtA[iNdEx]
-					iNdEx++
-					stringLen |= uint64(b&0x7F) << shift
-					if b < 0x80 {
-						break
-					}
-				}
-				intStringLen := int(stringLen)
-				if intStringLen < 0 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
-				}
-				postIndex := iNdEx + intStringLen
-				if postIndex < 0 {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
-				}
-				if postIndex > l {
-					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
-				}
-				x.Reason = string(dAtA[iNdEx:postIndex])
 				iNdEx = postIndex
 			default:
 				iNdEx = preIndex
@@ -3105,8 +2977,6 @@ type MsgHoldWallets struct {
 	Signer string `protobuf:"bytes,1,opt,name=signer,proto3" json:"signer,omitempty"`
 	// wallets are the wallets put on hold, 1 to 100, none twice.
 	Wallets []string `protobuf:"bytes,2,rep,name=wallets,proto3" json:"wallets,omitempty"`
-	// reason is why, required, at most 512 bytes.
-	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 }
 
 func (x *MsgHoldWallets) Reset() {
@@ -3141,13 +3011,6 @@ func (x *MsgHoldWallets) GetWallets() []string {
 		return x.Wallets
 	}
 	return nil
-}
-
-func (x *MsgHoldWallets) GetReason() string {
-	if x != nil {
-		return x.Reason
-	}
-	return ""
 }
 
 // MsgHoldWalletsResponse is the Msg/HoldWallets response type.
@@ -3187,8 +3050,6 @@ type MsgReleaseWallets struct {
 	Signer string `protobuf:"bytes,1,opt,name=signer,proto3" json:"signer,omitempty"`
 	// wallets are the wallets released, 1 to 100, none twice.
 	Wallets []string `protobuf:"bytes,2,rep,name=wallets,proto3" json:"wallets,omitempty"`
-	// reason is why, required, at most 512 bytes.
-	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 }
 
 func (x *MsgReleaseWallets) Reset() {
@@ -3223,13 +3084,6 @@ func (x *MsgReleaseWallets) GetWallets() []string {
 		return x.Wallets
 	}
 	return nil
-}
-
-func (x *MsgReleaseWallets) GetReason() string {
-	if x != nil {
-		return x.Reason
-	}
-	return ""
 }
 
 // MsgReleaseWalletsResponse is the Msg/ReleaseWallets response type.
@@ -3293,30 +3147,27 @@ var file_tscdistro_v1_tx_proto_rawDesc = []byte{
 	0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x2e, 0x76, 0x31, 0x2e, 0x4e, 0x61, 0x6e, 0x6f, 0x52, 0x65,
 	0x77, 0x61, 0x72, 0x64, 0x52, 0x65, 0x6c, 0x65, 0x61, 0x73, 0x65, 0x49, 0x74, 0x65, 0x6d, 0x42,
 	0x04, 0xc8, 0xde, 0x1f, 0x00, 0x52, 0x08, 0x72, 0x65, 0x6c, 0x65, 0x61, 0x73, 0x65, 0x64, 0x22,
-	0xbd, 0x01, 0x0a, 0x0e, 0x4d, 0x73, 0x67, 0x48, 0x6f, 0x6c, 0x64, 0x57, 0x61, 0x6c, 0x6c, 0x65,
+	0xa5, 0x01, 0x0a, 0x0e, 0x4d, 0x73, 0x67, 0x48, 0x6f, 0x6c, 0x64, 0x57, 0x61, 0x6c, 0x6c, 0x65,
 	0x74, 0x73, 0x12, 0x30, 0x0a, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x18, 0x01, 0x20, 0x01,
 	0x28, 0x09, 0x42, 0x18, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41,
 	0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69, 0x6e, 0x67, 0x52, 0x06, 0x73, 0x69,
 	0x67, 0x6e, 0x65, 0x72, 0x12, 0x37, 0x0a, 0x07, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x73, 0x18,
 	0x02, 0x20, 0x03, 0x28, 0x09, 0x42, 0x1d, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f, 0x73, 0x6d, 0x6f,
 	0x73, 0x2e, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69, 0x6e, 0x67, 0xa8,
-	0xe7, 0xb0, 0x2a, 0x01, 0x52, 0x07, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x73, 0x12, 0x16, 0x0a,
-	0x06, 0x72, 0x65, 0x61, 0x73, 0x6f, 0x6e, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06, 0x72,
-	0x65, 0x61, 0x73, 0x6f, 0x6e, 0x3a, 0x28, 0x82, 0xe7, 0xb0, 0x2a, 0x06, 0x73, 0x69, 0x67, 0x6e,
-	0x65, 0x72, 0x8a, 0xe7, 0xb0, 0x2a, 0x18, 0x74, 0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f,
-	0x2f, 0x4d, 0x73, 0x67, 0x48, 0x6f, 0x6c, 0x64, 0x57, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x73, 0x22,
-	0x18, 0x0a, 0x16, 0x4d, 0x73, 0x67, 0x48, 0x6f, 0x6c, 0x64, 0x57, 0x61, 0x6c, 0x6c, 0x65, 0x74,
-	0x73, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x22, 0xc3, 0x01, 0x0a, 0x11, 0x4d, 0x73,
-	0x67, 0x52, 0x65, 0x6c, 0x65, 0x61, 0x73, 0x65, 0x57, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x73, 0x12,
-	0x30, 0x0a, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x42,
-	0x18, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72,
-	0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69, 0x6e, 0x67, 0x52, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65,
-	0x72, 0x12, 0x37, 0x0a, 0x07, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x73, 0x18, 0x02, 0x20, 0x03,
-	0x28, 0x09, 0x42, 0x1d, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41,
-	0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69, 0x6e, 0x67, 0xa8, 0xe7, 0xb0, 0x2a,
-	0x01, 0x52, 0x07, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x73, 0x12, 0x16, 0x0a, 0x06, 0x72, 0x65,
-	0x61, 0x73, 0x6f, 0x6e, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06, 0x72, 0x65, 0x61, 0x73,
-	0x6f, 0x6e, 0x3a, 0x2b, 0x82, 0xe7, 0xb0, 0x2a, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x8a,
+	0xe7, 0xb0, 0x2a, 0x01, 0x52, 0x07, 0x77, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x73, 0x3a, 0x28, 0x82,
+	0xe7, 0xb0, 0x2a, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x8a, 0xe7, 0xb0, 0x2a, 0x18, 0x74,
+	0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x2f, 0x4d, 0x73, 0x67, 0x48, 0x6f, 0x6c, 0x64,
+	0x57, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x73, 0x22, 0x18, 0x0a, 0x16, 0x4d, 0x73, 0x67, 0x48, 0x6f,
+	0x6c, 0x64, 0x57, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x73, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73,
+	0x65, 0x22, 0xab, 0x01, 0x0a, 0x11, 0x4d, 0x73, 0x67, 0x52, 0x65, 0x6c, 0x65, 0x61, 0x73, 0x65,
+	0x57, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x73, 0x12, 0x30, 0x0a, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65,
+	0x72, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x42, 0x18, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f, 0x73,
+	0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69, 0x6e,
+	0x67, 0x52, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x12, 0x37, 0x0a, 0x07, 0x77, 0x61, 0x6c,
+	0x6c, 0x65, 0x74, 0x73, 0x18, 0x02, 0x20, 0x03, 0x28, 0x09, 0x42, 0x1d, 0xd2, 0xb4, 0x2d, 0x14,
+	0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x53, 0x74,
+	0x72, 0x69, 0x6e, 0x67, 0xa8, 0xe7, 0xb0, 0x2a, 0x01, 0x52, 0x07, 0x77, 0x61, 0x6c, 0x6c, 0x65,
+	0x74, 0x73, 0x3a, 0x2b, 0x82, 0xe7, 0xb0, 0x2a, 0x06, 0x73, 0x69, 0x67, 0x6e, 0x65, 0x72, 0x8a,
 	0xe7, 0xb0, 0x2a, 0x1b, 0x74, 0x73, 0x63, 0x64, 0x69, 0x73, 0x74, 0x72, 0x6f, 0x2f, 0x4d, 0x73,
 	0x67, 0x52, 0x65, 0x6c, 0x65, 0x61, 0x73, 0x65, 0x57, 0x61, 0x6c, 0x6c, 0x65, 0x74, 0x73, 0x22,
 	0x1b, 0x0a, 0x19, 0x4d, 0x73, 0x67, 0x52, 0x65, 0x6c, 0x65, 0x61, 0x73, 0x65, 0x57, 0x61, 0x6c,
