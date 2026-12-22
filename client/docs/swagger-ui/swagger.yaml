@@ -6690,13 +6690,15 @@ paths:
           type: boolean
       tags:
         - Query
-  /nodelabs/distro/claim_status/{distribution_type}/{day}:
+  /nodelabs/distro/claimed_rewards/{distribution_type}/{day}:
     get:
       summary: |-
-        ClaimStatus returns, for up to 100 leaf indexes of a distribution,
-        whether each is claimed. Every leaf of a CLOSED distribution is claimed,
-        whether or not its claim chunks have been pruned.
-      operationId: ClaimStatus
+        ClaimedRewards returns which of a distribution's rewards are claimed,
+        one bit per reward for the whole date, with its status, reward count and
+        leaves claimed. It is not paginated. Every reward of a CLOSED
+        distribution is claimed, whether or not its claim chunks have been
+        pruned. Before approval there are no bits.
+      operationId: ClaimedRewards
       responses:
         '200':
           description: A successful response.
@@ -6718,28 +6720,42 @@ paths:
               reward_count:
                 type: string
                 format: uint64
-                description: reward_count is R, the number of leaves; 0 before approval.
+                description: >-
+                  reward_count is R, the number of rewards of its approved
+                  summary; 0
+
+                  before approval and after a reset.
               leaves_claimed:
                 type: string
                 format: uint64
-                description: leaves_claimed is how many leaves have been paid.
-              claims:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    index:
-                      type: string
-                      format: uint64
-                      description: index is the leaf's index.
-                    claimed:
-                      type: boolean
-                      description: claimed is whether it has been paid.
-                  description: LeafClaimStatus is whether one leaf is claimed.
-                description: claims are the answers, in the order asked.
+                description: >-
+                  leaves_claimed is how many rewards have been paid: the number
+                  of 1 bits
+
+                  in bits.
+              bits:
+                type: string
+                format: byte
+                description: >-
+                  bits holds one bit per reward, ceil(reward_count / 8) bytes:
+                  reward i is
+
+                  bit i % 8, counting from the lowest, of byte i / 8, and 1
+                  means
+
+                  claimed. The bits past reward_count in the last byte are 0. It
+                  is the
+
+                  claim chunks joined in chunk order, 32 zero bytes for a chunk
+                  not
+
+                  stored, so the positions are the chunks' own. Every bit of a
+                  CLOSED
+
+                  distribution is 1; before approval it is empty.
             description: >-
-              QueryClaimStatusResponse is the response type for
-              Query/ClaimStatus.
+              QueryClaimedRewardsResponse is the response type for
+              Query/ClaimedRewards.
         default:
           description: An unexpected error response.
           schema:
@@ -6773,17 +6789,6 @@ paths:
           in: path
           required: true
           type: string
-        - name: indexes
-          description: |-
-            indexes are the leaf indexes asked about, 1 to 100. Once the date is
-            FINALIZED or CLOSED each must be below its reward count.
-          in: query
-          required: false
-          type: array
-          items:
-            type: string
-            format: uint64
-          collectionFormat: multi
       tags:
         - Query
   /nodelabs/distro/config:
@@ -7953,7 +7958,7 @@ paths:
     get:
       summary: |-
         DistributionTypes queries every distribution type an algorithm in code
-        lists, with its state.
+        lists, in id order, each as Query/DistributionType gives it.
       operationId: DistributionTypes
       responses:
         '200':
@@ -7961,174 +7966,60 @@ paths:
           schema:
             type: object
             properties:
-              entries:
+              distribution_types:
                 type: array
                 items:
                   type: object
                   properties:
-                    distribution_type:
+                    id:
+                      type: string
+                      description: id is the type's id.
+                    last_finalized_day:
+                      type: integer
+                      format: int64
                       description: >-
-                        distribution_type is the type with its first and last
-                        dates.
+                        last_finalized_day is the type's last finalized date, as
+                        a Unix day
+
+                        number. Before its first date is finalized, and for a
+                        type the module
+
+                        has not started yet, it is the day before the type's
+                        first date in code.
+                    pause:
+                      description: pause is the type's pause, unset when it is not paused.
                       type: object
                       properties:
-                        id:
+                        from_day:
+                          type: integer
+                          format: int64
+                          description: from_day is the first date paused; 0 is every date.
+                        updated_height:
                           type: string
-                          description: id matches [a-z0-9_]{1,32}, for example "network".
-                        start_day:
-                          type: integer
                           format: int64
                           description: >-
-                            start_day is the type's first date, as a Unix day
-                            number: the effective
-
-                            date of the first algorithm that lists it. It cannot
-                            change once the
-
-                            type has distributions.
-                        end_day:
-                          type: integer
-                          format: int64
-                          description: >-
-                            end_day, when not 0, is the type's last date: the
-                            day before the first
-
-                            later algorithm that leaves it out. No distribution
-                            is created after it,
-
-                            and its existing dates carry on.
-                    state:
-                      description: >-
-                        state is the type's state: the last finalized date and
-                        the pause. It is
-
-                        unset until the module has seen the type.
-                      type: object
-                      properties:
-                        distribution_type:
+                            updated_height is the block that set the pause or
+                            last moved its date.
+                        updated_time:
                           type: string
-                          description: distribution_type is the type's id.
-                        last_finalized_day:
-                          type: integer
-                          format: int64
-                          description: >-
-                            last_finalized_day is the type's last finalized
-                            date. It starts at the
-
-                            day before the type's first date and is set to each
-                            date as it is
-
-                            finalized. The block step walks the type's dates
-                            from the day after it.
-
-                            Every date from the first date to it is FINALIZED or
-                            CLOSED, and no
-
-                            later date is.
-                        pause:
-                          description: >-
-                            pause is the type's current pause, unset when the
-                            type is not paused.
-                          type: object
-                          properties:
-                            from_day:
-                              type: integer
-                              format: int64
-                              description: >-
-                                from_day is the first date paused; 0 is every
-                                date.
-                            updated_height:
-                              type: string
-                              format: int64
-                              description: >-
-                                updated_height is the block that set the pause
-                                or last moved its date.
-                            updated_time:
-                              type: string
-                              format: date-time
-                              description: updated_time is when.
-                            updated_by:
-                              type: string
-                              description: updated_by is who.
-                            reason:
-                              type: string
-                              description: >-
-                                reason is the reason given for that change, if
-                                any.
-                        start_day:
-                          type: integer
-                          format: int64
-                          description: >-
-                            start_day is the type's first date, worked out from
-                            the algorithms in
-
-                            code, when this record was written, or rewritten
-                            after the first date moved before the type had a
-
-                            distribution. While the chain runs it equals the
-                            first date in code. The
-
-                            block step compares the two to find a moved first
-                            date with one read
-
-                            per type, however many dates are finalized. Added by
-                            this plan; the
-
-                            design's record has no such field.
-                        votes_pruned_day:
-                          type: integer
-                          format: int64
-                          description: >-
-                            votes_pruned_day is the last date whose votes and
-                            vote counters, of
-
-                            every round, the block step's pruning has removed
-                            (Technical reference
-
-                            8.6, D-169): no date from start_day to it has a vote
-                            or a vote counter.
-
-                            It starts at start_day - 1, never passes
-                            last_finalized_day, and moves
-
-                            forward as pruning catches up with finalization, so
-                            a block with nothing
-
-                            to prune reads nothing more than this record.
-                            Nothing is pruned before a
-
-                            date is finalized. Added by this plan; the design's
-                            record has no such
-
-                            field.
-                        closed_days_to_prune:
-                          type: integer
-                          format: int64
-                          description: >-
-                            closed_days_to_prune counts the type's CLOSED dates
-                            that still have claim
-
-                            chunks: the dates in the module's prune queue for
-                            the type. A claim that
-
-                            closes a date adds it; the block step's pruning
-                            removes the date once its
-
-                            chunks are gone. While it is 0 the pruning reads
-                            nothing more than this
-
-                            record. Added by this plan; the design's record has
-                            no such field.
+                          format: date-time
+                          description: updated_time is when.
+                        updated_by:
+                          type: string
+                          description: updated_by is who.
+                        reason:
+                          type: string
+                          description: reason is the reason given for that change, if any.
                   description: >-
-                    DistributionTypeEntry is a distribution type, with its first
-                    and last
+                    DistributionTypeInfo is one distribution type in
+                    Query/DistributionType
 
-                    dates worked out from the algorithms in code, and its state.
+                    and Query/DistributionTypes. It is never stored.
                 description: >-
-                  entries are the types with their states, in id order. The list
-                  is
+                  distribution_types are the types, in id order. The list is
+                  fixed in
 
-                  fixed in code and bounded, so it is not paginated.
+                  code and bounded, so it is not paginated.
             description: >-
               QueryDistributionTypesResponse is the response type for
               Query/DistributionTypes.
@@ -8159,10 +8050,10 @@ paths:
   /nodelabs/distro/distribution_types/{id}:
     get:
       summary: |-
-        DistributionType queries one distribution type: its first and last
-        dates, worked out from the algorithms in code (D-192), and its state
-        (the last finalized date and the pause). Its reward types are listed by
-        each algorithm (Query/RewardTypes).
+        DistributionType queries one distribution type an algorithm in code
+        lists: its id, its last finalized date and its pause. The dates it
+        covers come from the algorithms that list it (Query/Algorithms, D-192),
+        and its reward types from each algorithm (Query/RewardTypes).
       operationId: DistributionType
       responses:
         '200':
@@ -8170,167 +8061,53 @@ paths:
           schema:
             type: object
             properties:
-              entry:
+              distribution_type:
                 type: object
                 properties:
-                  distribution_type:
+                  id:
+                    type: string
+                    description: id is the type's id.
+                  last_finalized_day:
+                    type: integer
+                    format: int64
                     description: >-
-                      distribution_type is the type with its first and last
-                      dates.
+                      last_finalized_day is the type's last finalized date, as a
+                      Unix day
+
+                      number. Before its first date is finalized, and for a type
+                      the module
+
+                      has not started yet, it is the day before the type's first
+                      date in code.
+                  pause:
+                    description: pause is the type's pause, unset when it is not paused.
                     type: object
                     properties:
-                      id:
+                      from_day:
+                        type: integer
+                        format: int64
+                        description: from_day is the first date paused; 0 is every date.
+                      updated_height:
                         type: string
-                        description: id matches [a-z0-9_]{1,32}, for example "network".
-                      start_day:
-                        type: integer
                         format: int64
                         description: >-
-                          start_day is the type's first date, as a Unix day
-                          number: the effective
-
-                          date of the first algorithm that lists it. It cannot
-                          change once the
-
-                          type has distributions.
-                      end_day:
-                        type: integer
-                        format: int64
-                        description: >-
-                          end_day, when not 0, is the type's last date: the day
-                          before the first
-
-                          later algorithm that leaves it out. No distribution is
-                          created after it,
-
-                          and its existing dates carry on.
-                  state:
-                    description: >-
-                      state is the type's state: the last finalized date and the
-                      pause. It is
-
-                      unset until the module has seen the type.
-                    type: object
-                    properties:
-                      distribution_type:
+                          updated_height is the block that set the pause or last
+                          moved its date.
+                      updated_time:
                         type: string
-                        description: distribution_type is the type's id.
-                      last_finalized_day:
-                        type: integer
-                        format: int64
-                        description: >-
-                          last_finalized_day is the type's last finalized date.
-                          It starts at the
-
-                          day before the type's first date and is set to each
-                          date as it is
-
-                          finalized. The block step walks the type's dates from
-                          the day after it.
-
-                          Every date from the first date to it is FINALIZED or
-                          CLOSED, and no
-
-                          later date is.
-                      pause:
-                        description: >-
-                          pause is the type's current pause, unset when the type
-                          is not paused.
-                        type: object
-                        properties:
-                          from_day:
-                            type: integer
-                            format: int64
-                            description: >-
-                              from_day is the first date paused; 0 is every
-                              date.
-                          updated_height:
-                            type: string
-                            format: int64
-                            description: >-
-                              updated_height is the block that set the pause or
-                              last moved its date.
-                          updated_time:
-                            type: string
-                            format: date-time
-                            description: updated_time is when.
-                          updated_by:
-                            type: string
-                            description: updated_by is who.
-                          reason:
-                            type: string
-                            description: >-
-                              reason is the reason given for that change, if
-                              any.
-                      start_day:
-                        type: integer
-                        format: int64
-                        description: >-
-                          start_day is the type's first date, worked out from
-                          the algorithms in
-
-                          code, when this record was written, or rewritten after
-                          the first date moved before the type had a
-
-                          distribution. While the chain runs it equals the first
-                          date in code. The
-
-                          block step compares the two to find a moved first date
-                          with one read
-
-                          per type, however many dates are finalized. Added by
-                          this plan; the
-
-                          design's record has no such field.
-                      votes_pruned_day:
-                        type: integer
-                        format: int64
-                        description: >-
-                          votes_pruned_day is the last date whose votes and vote
-                          counters, of
-
-                          every round, the block step's pruning has removed
-                          (Technical reference
-
-                          8.6, D-169): no date from start_day to it has a vote
-                          or a vote counter.
-
-                          It starts at start_day - 1, never passes
-                          last_finalized_day, and moves
-
-                          forward as pruning catches up with finalization, so a
-                          block with nothing
-
-                          to prune reads nothing more than this record. Nothing
-                          is pruned before a
-
-                          date is finalized. Added by this plan; the design's
-                          record has no such
-
-                          field.
-                      closed_days_to_prune:
-                        type: integer
-                        format: int64
-                        description: >-
-                          closed_days_to_prune counts the type's CLOSED dates
-                          that still have claim
-
-                          chunks: the dates in the module's prune queue for the
-                          type. A claim that
-
-                          closes a date adds it; the block step's pruning
-                          removes the date once its
-
-                          chunks are gone. While it is 0 the pruning reads
-                          nothing more than this
-
-                          record. Added by this plan; the design's record has no
-                          such field.
+                        format: date-time
+                        description: updated_time is when.
+                      updated_by:
+                        type: string
+                        description: updated_by is who.
+                      reason:
+                        type: string
+                        description: reason is the reason given for that change, if any.
                 description: >-
-                  DistributionTypeEntry is a distribution type, with its first
-                  and last
+                  DistributionTypeInfo is one distribution type in
+                  Query/DistributionType
 
-                  dates worked out from the algorithms in code, and its state.
+                  and Query/DistributionTypes. It is never stored.
             description: >-
               QueryDistributionTypeResponse is the response type for
               Query/DistributionType.
@@ -8368,8 +8145,10 @@ paths:
     get:
       summary: |-
         Distributions queries distributions, optionally by type, status and day
-        range. A status filter scans the dates; there is no status index
-        (D-125).
+        range, in (type, day) order: each its full record and whether it is
+        paused. The read starts at from_day and stops after to_day, so dates
+        outside the range are not read. A status filter scans the dates in the
+        range; there is no status index (D-125).
       operationId: Distributions
       responses:
         '200':
@@ -8408,34 +8187,15 @@ paths:
                         round is 0 until voting first opens, and goes up by one
                         each time it
 
-                        opens (D-118).
+                        opens.
                     next_tally_time:
                       type: string
                       format: date-time
-                      description: >-
-                        next_tally_time is when the next tally is due. Set at
-                        opening; moved
-
-                        later by approval spacing, by a tally that approves
-                        nothing, when the
-
-                        minimums checked before a tally have not passed, and by
-                        a resume that
-
-                        releases the date (D-38). Kept while STALE; cleared by a
-                        reset.
+                      description: next_tally_time is when the next tally is due.
                     summary_root:
                       type: string
                       format: byte
-                      description: >-
-                        summary_root is the approved root's summary half. It,
-                        rewards_root and
-
-                        summary stay on a date that goes STALE from APPROVED,
-                        and a reset
-
-                        clears them (D-116); the round record keeps the approved
-                        root.
+                      description: summary_root is the approved root's summary half.
                     rewards_root:
                       type: string
                       format: byte
@@ -8543,47 +8303,27 @@ paths:
                       format: date-time
                       description: >-
                         challenge_period_end_time is when the challenge period
-                        ends. Only ever
-
-                        moved later (D-50), by a ruling's or extension's least
-                        time left and by
-
-                        a resume. Cleared by a reset.
+                        ends.
                     min_challenge_period_end_time:
                       type: string
                       format: date-time
                       description: >-
                         min_challenge_period_end_time is a minimum
-                        challenge-period end set by a
+                        challenge-period end set
 
-                        ruling or extension before approval, applied at approval
-                        (D-51). A
-
-                        ruling or extension on a STALE date sets it too, even
-                        one approved
-
-                        before it went stale, and leaves
-                        challenge_period_end_time as it was;
-
-                        the two are then not compared until a reset clears both.
+                        before approval, applied at approval.
                     finalized_height:
                       type: string
                       format: int64
-                      description: >-
-                        finalized_height is set once at finalization, never
-                        cleared.
+                      description: finalized_height is the block that finalized it.
                     finalized_time:
                       type: string
                       format: date-time
-                      description: finalized_time is set once at finalization.
+                      description: finalized_time is when it was finalized.
                     closed_height:
                       type: string
                       format: int64
-                      description: >-
-                        closed_height is the block that closed it: the one that
-                        paid its last
-
-                        leaf, or, with no leaves, the one that finalized it.
+                      description: closed_height is the block that closed it.
                     closed_time:
                       type: string
                       format: date-time
@@ -8591,90 +8331,43 @@ paths:
                     leaves_claimed:
                       type: string
                       format: uint64
-                      description: >-
-                        leaves_claimed is how many leaves have been claimed
-                        (D-67).
+                      description: leaves_claimed is how many leaves have been claimed.
                     amount_claimed:
                       type: string
                       description: >-
                         amount_claimed is how much its claims have minted, in
-                        base units. Never
-
-                        above summary.reward_total (D-148).
+                        base units.
                     finalization_blocked:
                       type: boolean
                       description: >-
-                        finalization_blocked is set when the finalize pass first
-                        finds this
+                        finalization_blocked is set while an APPROVED date due
+                        for
 
-                        APPROVED date due but failing a check made at
-                        finalization: its subtree
-
-                        roots do not join to its round's approved root, its
-                        total is over the
-
-                        limits the network's code gives for the date now, or
-                        those limits
-
-                        cannot be read (D-148, D-150). That block emits
-                        finalization_blocked;
-
-                        while the flag
-
-                        is set the event is not emitted again. The date does not
-                        finalize and
-
-                        holds back the later dates of its type. It is cleared
-                        when the date
-
-                        finalizes or leaves APPROVED (made STALE). Set only on
-                        an APPROVED
-
-                        date. The design records no such
-
-                        field; it is the stored marker its "emitted once" needs
-                        (P-13).
+                        finalization fails a check made at finalization.
                     open_challenges:
                       type: string
                       format: uint64
                       description: >-
                         open_challenges is how many of its challenges are OPEN
                         or UNDER_REVIEW.
+                    paused:
+                      type: boolean
+                      description: >-
+                        paused is whether it is paused: its type is paused from
+                        a date on or
 
-                        While it is above 0 the date is not finalized (D-49),
-                        and the dates
-
-                        after it wait behind it. Filing adds one and a ruling
-                        takes one away.
-
-                        The design walks the date's challenges at finalization;
-                        the count makes
-
-                        that check cost no read, however many challenges a date
-                        has had
-
-                        (D-138, D-144). An invariant and genesis validation
-                        check it against the
-
-                        challenges.
+                        before its day (D-127). It is worked out from its type,
+                        never stored.
                   description: >-
-                    Distribution is one distribution type for one date (D-4).
-                    Key
+                    DistributionInfo is one distribution in Query/Distributions:
+                    every field
 
-                    (distribution_type, day). Nothing is copied onto it from the
-                    parameters:
+                    of its record, with the record's field numbers and names,
+                    and whether it
 
-                    the voter groups and thresholds are read at each tally
-                    (D-120). Whether it
-
-                    is paused is worked out from its type, never stored (D-127).
-                    When the
-
-                    current round opened, when it was approved and its approved
-                    root are kept
-
-                    only in the current round's record (DistributionRound).
-                description: distributions are the records, in (type, day) order.
+                    is paused. It is never stored; the stored record is
+                    Distribution.
+                description: distributions are the distributions, in (type, day) order.
               pagination:
                 description: pagination is the page response.
                 type: object
@@ -8838,6 +8531,7 @@ paths:
             type: object
             properties:
               distribution:
+                description: distribution is the full record.
                 type: object
                 properties:
                   distribution_type:
@@ -9115,22 +8809,6 @@ paths:
                       it against the
 
                       challenges.
-                description: >-
-                  Distribution is one distribution type for one date (D-4). Key
-
-                  (distribution_type, day). Nothing is copied onto it from the
-                  parameters:
-
-                  the voter groups and thresholds are read at each tally
-                  (D-120). Whether it
-
-                  is paused is worked out from its type, never stored (D-127).
-                  When the
-
-                  current round opened, when it was approved and its approved
-                  root are kept
-
-                  only in the current round's record (DistributionRound).
               paused:
                 type: boolean
                 description: >-
@@ -20656,6 +20334,188 @@ definitions:
       is paused is worked out from its type, never stored (D-127). When the
       current round opened, when it was approved and its approved root are kept
       only in the current round's record (DistributionRound).
+  distro.v2.DistributionInfo:
+    type: object
+    properties:
+      distribution_type:
+        type: string
+        description: distribution_type is the type's id.
+      day:
+        type: integer
+        format: int64
+        description: day is the Unix day number.
+      status:
+        description: status is the lifecycle status.
+        type: string
+        enum:
+          - DISTRIBUTION_STATUS_UNSPECIFIED
+          - DISTRIBUTION_STATUS_WAITING
+          - DISTRIBUTION_STATUS_VOTING
+          - DISTRIBUTION_STATUS_APPROVED
+          - DISTRIBUTION_STATUS_STALE
+          - DISTRIBUTION_STATUS_FINALIZED
+          - DISTRIBUTION_STATUS_CLOSED
+        default: DISTRIBUTION_STATUS_UNSPECIFIED
+      round:
+        type: integer
+        format: int64
+        description: |-
+          round is 0 until voting first opens, and goes up by one each time it
+          opens.
+      next_tally_time:
+        type: string
+        format: date-time
+        description: next_tally_time is when the next tally is due.
+      summary_root:
+        type: string
+        format: byte
+        description: summary_root is the approved root's summary half.
+      rewards_root:
+        type: string
+        format: byte
+        description: |-
+          rewards_root is the approved root's rewards half, which claims prove
+          against.
+      summary:
+        description: summary is the approved root's distribution summary values.
+        type: object
+        properties:
+          tree_format_version:
+            type: integer
+            format: int64
+            description: >-
+              tree_format_version is the SDK Tree Format version the tree uses
+              (D-172,
+
+              D-173), at least 1. A vote's must be the date's version under the
+
+              running code; claims build leaves in the one stored with the
+              approved
+
+              summary.
+          reward_count:
+            type: string
+            format: uint64
+            description: reward_count is R, the number of reward leaves.
+          reward_denom:
+            type: string
+            description: >-
+              reward_denom is the denomination the rewards are paid in, at most
+              32
+
+              bytes (D-146).
+          reward_total:
+            type: string
+            description: |-
+              reward_total is the sum of every reward leaf, in base units, below
+              2^256.
+          reward_type_totals:
+            type: array
+            items:
+              type: object
+              properties:
+                reward_type:
+                  type: string
+                  description: reward_type is the reward type ID.
+                amount:
+                  type: string
+                  description: amount is in base units.
+              description: RewardTypeAmount is a summary's total for one reward type.
+            description: >-
+              reward_type_totals are the totals per reward type, each reward
+              type at
+
+              most once and at most 32 of them. A vote may list them in any
+              order:
+
+              the leaf hashes them sorted by the reward type ID strings' UTF-8
+              bytes.
+          algorithm:
+            type: integer
+            format: int64
+            description: >-
+              algorithm is the number of the algorithm the tree was calculated
+              with
+
+              (D-190). It must be the algorithm the network's code gives for the
+              date
+
+              (D-194): checked at each vote, at the tally, at finalization and
+              at each
+
+              claim.
+          snapshot_height:
+            type: string
+            format: int64
+            description: >-
+              snapshot_height is the height the tree was calculated at. A vote
+              that
+
+              states a height other than the recorded one is recorded and
+              flagged by
+
+              an event; its root can never be approved (D-5).
+          summary_leaf_count:
+            type: integer
+            format: int64
+            description: >-
+              summary_leaf_count is the number of leaves in the summary subtree,
+              the
+
+              distribution summary included: at least 1.
+      challenge_period_end_time:
+        type: string
+        format: date-time
+        description: challenge_period_end_time is when the challenge period ends.
+      min_challenge_period_end_time:
+        type: string
+        format: date-time
+        description: |-
+          min_challenge_period_end_time is a minimum challenge-period end set
+          before approval, applied at approval.
+      finalized_height:
+        type: string
+        format: int64
+        description: finalized_height is the block that finalized it.
+      finalized_time:
+        type: string
+        format: date-time
+        description: finalized_time is when it was finalized.
+      closed_height:
+        type: string
+        format: int64
+        description: closed_height is the block that closed it.
+      closed_time:
+        type: string
+        format: date-time
+        description: closed_time is when it was closed.
+      leaves_claimed:
+        type: string
+        format: uint64
+        description: leaves_claimed is how many leaves have been claimed.
+      amount_claimed:
+        type: string
+        description: amount_claimed is how much its claims have minted, in base units.
+      finalization_blocked:
+        type: boolean
+        description: |-
+          finalization_blocked is set while an APPROVED date due for
+          finalization fails a check made at finalization.
+      open_challenges:
+        type: string
+        format: uint64
+        description: >-
+          open_challenges is how many of its challenges are OPEN or
+          UNDER_REVIEW.
+      paused:
+        type: boolean
+        description: |-
+          paused is whether it is paused: its type is paused from a date on or
+          before its day (D-127). It is worked out from its type, never stored.
+    description: |-
+      DistributionInfo is one distribution in Query/Distributions: every field
+      of its record, with the record's field numbers and names, and whether it
+      is paused. It is never stored; the stored record is Distribution.
   distro.v2.DistributionRound:
     type: object
     properties:
@@ -21131,189 +20991,49 @@ definitions:
       snapshot_height, reward_denom, reward_count, reward_total, the hash of
       reward_type_totals and summary_leaf_count. It is also MsgVote's summary:
       a vote sends exactly the values that are stored.
-  distro.v2.DistributionType:
+  distro.v2.DistributionTypeInfo:
     type: object
     properties:
       id:
         type: string
-        description: id matches [a-z0-9_]{1,32}, for example "network".
-      start_day:
+        description: id is the type's id.
+      last_finalized_day:
         type: integer
         format: int64
         description: >-
-          start_day is the type's first date, as a Unix day number: the
-          effective
+          last_finalized_day is the type's last finalized date, as a Unix day
 
-          date of the first algorithm that lists it. It cannot change once the
+          number. Before its first date is finalized, and for a type the module
 
-          type has distributions.
-      end_day:
-        type: integer
-        format: int64
-        description: >-
-          end_day, when not 0, is the type's last date: the day before the first
-
-          later algorithm that leaves it out. No distribution is created after
-          it,
-
-          and its existing dates carry on.
-    description: |-
-      DistributionType is a distribution type as the algorithms in a network's
-      code give it (D-137, D-192): its id, and its first and last dates worked
-      out from the algorithms. It is never stored, and changes only in a
-      software upgrade. Its emission limits are the network's limit rules
-      (D-61). Its reward types are listed by each algorithm that lists it.
-  distro.v2.DistributionTypeEntry:
-    type: object
-    properties:
-      distribution_type:
-        description: distribution_type is the type with its first and last dates.
+          has not started yet, it is the day before the type's first date in
+          code.
+      pause:
+        description: pause is the type's pause, unset when it is not paused.
         type: object
         properties:
-          id:
+          from_day:
+            type: integer
+            format: int64
+            description: from_day is the first date paused; 0 is every date.
+          updated_height:
             type: string
-            description: id matches [a-z0-9_]{1,32}, for example "network".
-          start_day:
-            type: integer
             format: int64
             description: >-
-              start_day is the type's first date, as a Unix day number: the
-              effective
-
-              date of the first algorithm that lists it. It cannot change once
-              the
-
-              type has distributions.
-          end_day:
-            type: integer
-            format: int64
-            description: >-
-              end_day, when not 0, is the type's last date: the day before the
-              first
-
-              later algorithm that leaves it out. No distribution is created
-              after it,
-
-              and its existing dates carry on.
-      state:
-        description: >-
-          state is the type's state: the last finalized date and the pause. It
-          is
-
-          unset until the module has seen the type.
-        type: object
-        properties:
-          distribution_type:
+              updated_height is the block that set the pause or last moved its
+              date.
+          updated_time:
             type: string
-            description: distribution_type is the type's id.
-          last_finalized_day:
-            type: integer
-            format: int64
-            description: >-
-              last_finalized_day is the type's last finalized date. It starts at
-              the
-
-              day before the type's first date and is set to each date as it is
-
-              finalized. The block step walks the type's dates from the day
-              after it.
-
-              Every date from the first date to it is FINALIZED or CLOSED, and
-              no
-
-              later date is.
-          pause:
-            description: >-
-              pause is the type's current pause, unset when the type is not
-              paused.
-            type: object
-            properties:
-              from_day:
-                type: integer
-                format: int64
-                description: from_day is the first date paused; 0 is every date.
-              updated_height:
-                type: string
-                format: int64
-                description: >-
-                  updated_height is the block that set the pause or last moved
-                  its date.
-              updated_time:
-                type: string
-                format: date-time
-                description: updated_time is when.
-              updated_by:
-                type: string
-                description: updated_by is who.
-              reason:
-                type: string
-                description: reason is the reason given for that change, if any.
-          start_day:
-            type: integer
-            format: int64
-            description: >-
-              start_day is the type's first date, worked out from the algorithms
-              in
-
-              code, when this record was written, or rewritten after the first
-              date moved before the type had a
-
-              distribution. While the chain runs it equals the first date in
-              code. The
-
-              block step compares the two to find a moved first date with one
-              read
-
-              per type, however many dates are finalized. Added by this plan;
-              the
-
-              design's record has no such field.
-          votes_pruned_day:
-            type: integer
-            format: int64
-            description: >-
-              votes_pruned_day is the last date whose votes and vote counters,
-              of
-
-              every round, the block step's pruning has removed (Technical
-              reference
-
-              8.6, D-169): no date from start_day to it has a vote or a vote
-              counter.
-
-              It starts at start_day - 1, never passes last_finalized_day, and
-              moves
-
-              forward as pruning catches up with finalization, so a block with
-              nothing
-
-              to prune reads nothing more than this record. Nothing is pruned
-              before a
-
-              date is finalized. Added by this plan; the design's record has no
-              such
-
-              field.
-          closed_days_to_prune:
-            type: integer
-            format: int64
-            description: >-
-              closed_days_to_prune counts the type's CLOSED dates that still
-              have claim
-
-              chunks: the dates in the module's prune queue for the type. A
-              claim that
-
-              closes a date adds it; the block step's pruning removes the date
-              once its
-
-              chunks are gone. While it is 0 the pruning reads nothing more than
-              this
-
-              record. Added by this plan; the design's record has no such field.
+            format: date-time
+            description: updated_time is when.
+          updated_by:
+            type: string
+            description: updated_by is who.
+          reason:
+            type: string
+            description: reason is the reason given for that change, if any.
     description: |-
-      DistributionTypeEntry is a distribution type, with its first and last
-      dates worked out from the algorithms in code, and its state.
+      DistributionTypeInfo is one distribution type in Query/DistributionType
+      and Query/DistributionTypes. It is never stored.
   distro.v2.DistributionTypePause:
     type: object
     properties:
@@ -21338,110 +21058,6 @@ definitions:
     description: |-
       DistributionTypePause is a type's pause. A distribution is paused when its
       type's pause is set and its day is on or after from_day.
-  distro.v2.DistributionTypeState:
-    type: object
-    properties:
-      distribution_type:
-        type: string
-        description: distribution_type is the type's id.
-      last_finalized_day:
-        type: integer
-        format: int64
-        description: >-
-          last_finalized_day is the type's last finalized date. It starts at the
-
-          day before the type's first date and is set to each date as it is
-
-          finalized. The block step walks the type's dates from the day after
-          it.
-
-          Every date from the first date to it is FINALIZED or CLOSED, and no
-
-          later date is.
-      pause:
-        description: pause is the type's current pause, unset when the type is not paused.
-        type: object
-        properties:
-          from_day:
-            type: integer
-            format: int64
-            description: from_day is the first date paused; 0 is every date.
-          updated_height:
-            type: string
-            format: int64
-            description: >-
-              updated_height is the block that set the pause or last moved its
-              date.
-          updated_time:
-            type: string
-            format: date-time
-            description: updated_time is when.
-          updated_by:
-            type: string
-            description: updated_by is who.
-          reason:
-            type: string
-            description: reason is the reason given for that change, if any.
-      start_day:
-        type: integer
-        format: int64
-        description: >-
-          start_day is the type's first date, worked out from the algorithms in
-
-          code, when this record was written, or rewritten after the first date
-          moved before the type had a
-
-          distribution. While the chain runs it equals the first date in code.
-          The
-
-          block step compares the two to find a moved first date with one read
-
-          per type, however many dates are finalized. Added by this plan; the
-
-          design's record has no such field.
-      votes_pruned_day:
-        type: integer
-        format: int64
-        description: >-
-          votes_pruned_day is the last date whose votes and vote counters, of
-
-          every round, the block step's pruning has removed (Technical reference
-
-          8.6, D-169): no date from start_day to it has a vote or a vote
-          counter.
-
-          It starts at start_day - 1, never passes last_finalized_day, and moves
-
-          forward as pruning catches up with finalization, so a block with
-          nothing
-
-          to prune reads nothing more than this record. Nothing is pruned before
-          a
-
-          date is finalized. Added by this plan; the design's record has no such
-
-          field.
-      closed_days_to_prune:
-        type: integer
-        format: int64
-        description: >-
-          closed_days_to_prune counts the type's CLOSED dates that still have
-          claim
-
-          chunks: the dates in the module's prune queue for the type. A claim
-          that
-
-          closes a date adds it; the block step's pruning removes the date once
-          its
-
-          chunks are gone. While it is 0 the pruning reads nothing more than
-          this
-
-          record. Added by this plan; the design's record has no such field.
-    description: |-
-      DistributionTypeState is what changes about a distribution type while the
-      chain runs: where its walk starts (D-125) and its pause (D-127). Key
-      distribution_type. It is written when the module first sees the type.
   distro.v2.EvidenceEntry:
     type: object
     properties:
@@ -21584,17 +21200,6 @@ definitions:
       Implementation identifies the app implementation behind a vote, as it
       reports itself (Q-27). It is recorded, not checked against anything. A
       vote may leave it out; if it sends one, id is required.
-  distro.v2.LeafClaimStatus:
-    type: object
-    properties:
-      index:
-        type: string
-        format: uint64
-        description: index is the leaf's index.
-      claimed:
-        type: boolean
-        description: claimed is whether it has been paid.
-    description: LeafClaimStatus is whether one leaf is claimed.
   distro.v2.LicenseVoterGroup:
     type: object
     properties:
@@ -22762,7 +22367,7 @@ definitions:
 
               was set, its value is undefined otherwise
     description: QueryChallengesResponse is the response type for Query/Challenges.
-  distro.v2.QueryClaimStatusResponse:
+  distro.v2.QueryClaimedRewardsResponse:
     type: object
     properties:
       status:
@@ -22780,26 +22385,34 @@ definitions:
       reward_count:
         type: string
         format: uint64
-        description: reward_count is R, the number of leaves; 0 before approval.
+        description: |-
+          reward_count is R, the number of rewards of its approved summary; 0
+          before approval and after a reset.
       leaves_claimed:
         type: string
         format: uint64
-        description: leaves_claimed is how many leaves have been paid.
-      claims:
-        type: array
-        items:
-          type: object
-          properties:
-            index:
-              type: string
-              format: uint64
-              description: index is the leaf's index.
-            claimed:
-              type: boolean
-              description: claimed is whether it has been paid.
-          description: LeafClaimStatus is whether one leaf is claimed.
-        description: claims are the answers, in the order asked.
-    description: QueryClaimStatusResponse is the response type for Query/ClaimStatus.
+        description: >-
+          leaves_claimed is how many rewards have been paid: the number of 1
+          bits
+
+          in bits.
+      bits:
+        type: string
+        format: byte
+        description: >-
+          bits holds one bit per reward, ceil(reward_count / 8) bytes: reward i
+          is
+
+          bit i % 8, counting from the lowest, of byte i / 8, and 1 means
+
+          claimed. The bits past reward_count in the last byte are 0. It is the
+
+          claim chunks joined in chunk order, 32 zero bytes for a chunk not
+
+          stored, so the positions are the chunks' own. Every bit of a CLOSED
+
+          distribution is 1; before approval it is empty.
+    description: QueryClaimedRewardsResponse is the response type for Query/ClaimedRewards.
   distro.v2.QueryConfigResponse:
     type: object
     properties:
@@ -23183,6 +22796,7 @@ definitions:
     type: object
     properties:
       distribution:
+        description: distribution is the full record.
         type: object
         properties:
           distribution_type:
@@ -23443,21 +23057,6 @@ definitions:
               against the
 
               challenges.
-        description: >-
-          Distribution is one distribution type for one date (D-4). Key
-
-          (distribution_type, day). Nothing is copied onto it from the
-          parameters:
-
-          the voter groups and thresholds are read at each tally (D-120).
-          Whether it
-
-          is paused is worked out from its type, never stored (D-127). When the
-
-          current round opened, when it was approved and its approved root are
-          kept
-
-          only in the current round's record (DistributionRound).
       paused:
         type: boolean
         description: >-
@@ -24218,325 +23817,111 @@ definitions:
   distro.v2.QueryDistributionTypeResponse:
     type: object
     properties:
-      entry:
+      distribution_type:
         type: object
         properties:
-          distribution_type:
-            description: distribution_type is the type with its first and last dates.
-            type: object
-            properties:
-              id:
-                type: string
-                description: id matches [a-z0-9_]{1,32}, for example "network".
-              start_day:
-                type: integer
-                format: int64
-                description: >-
-                  start_day is the type's first date, as a Unix day number: the
-                  effective
-
-                  date of the first algorithm that lists it. It cannot change
-                  once the
-
-                  type has distributions.
-              end_day:
-                type: integer
-                format: int64
-                description: >-
-                  end_day, when not 0, is the type's last date: the day before
-                  the first
-
-                  later algorithm that leaves it out. No distribution is created
-                  after it,
-
-                  and its existing dates carry on.
-          state:
+          id:
+            type: string
+            description: id is the type's id.
+          last_finalized_day:
+            type: integer
+            format: int64
             description: >-
-              state is the type's state: the last finalized date and the pause.
-              It is
+              last_finalized_day is the type's last finalized date, as a Unix
+              day
 
-              unset until the module has seen the type.
+              number. Before its first date is finalized, and for a type the
+              module
+
+              has not started yet, it is the day before the type's first date in
+              code.
+          pause:
+            description: pause is the type's pause, unset when it is not paused.
             type: object
             properties:
-              distribution_type:
+              from_day:
+                type: integer
+                format: int64
+                description: from_day is the first date paused; 0 is every date.
+              updated_height:
                 type: string
-                description: distribution_type is the type's id.
-              last_finalized_day:
-                type: integer
                 format: int64
                 description: >-
-                  last_finalized_day is the type's last finalized date. It
-                  starts at the
+                  updated_height is the block that set the pause or last moved
+                  its date.
+              updated_time:
+                type: string
+                format: date-time
+                description: updated_time is when.
+              updated_by:
+                type: string
+                description: updated_by is who.
+              reason:
+                type: string
+                description: reason is the reason given for that change, if any.
+        description: >-
+          DistributionTypeInfo is one distribution type in
+          Query/DistributionType
 
-                  day before the type's first date and is set to each date as it
-                  is
-
-                  finalized. The block step walks the type's dates from the day
-                  after it.
-
-                  Every date from the first date to it is FINALIZED or CLOSED,
-                  and no
-
-                  later date is.
-              pause:
-                description: >-
-                  pause is the type's current pause, unset when the type is not
-                  paused.
-                type: object
-                properties:
-                  from_day:
-                    type: integer
-                    format: int64
-                    description: from_day is the first date paused; 0 is every date.
-                  updated_height:
-                    type: string
-                    format: int64
-                    description: >-
-                      updated_height is the block that set the pause or last
-                      moved its date.
-                  updated_time:
-                    type: string
-                    format: date-time
-                    description: updated_time is when.
-                  updated_by:
-                    type: string
-                    description: updated_by is who.
-                  reason:
-                    type: string
-                    description: reason is the reason given for that change, if any.
-              start_day:
-                type: integer
-                format: int64
-                description: >-
-                  start_day is the type's first date, worked out from the
-                  algorithms in
-
-                  code, when this record was written, or rewritten after the
-                  first date moved before the type had a
-
-                  distribution. While the chain runs it equals the first date in
-                  code. The
-
-                  block step compares the two to find a moved first date with
-                  one read
-
-                  per type, however many dates are finalized. Added by this
-                  plan; the
-
-                  design's record has no such field.
-              votes_pruned_day:
-                type: integer
-                format: int64
-                description: >-
-                  votes_pruned_day is the last date whose votes and vote
-                  counters, of
-
-                  every round, the block step's pruning has removed (Technical
-                  reference
-
-                  8.6, D-169): no date from start_day to it has a vote or a vote
-                  counter.
-
-                  It starts at start_day - 1, never passes last_finalized_day,
-                  and moves
-
-                  forward as pruning catches up with finalization, so a block
-                  with nothing
-
-                  to prune reads nothing more than this record. Nothing is
-                  pruned before a
-
-                  date is finalized. Added by this plan; the design's record has
-                  no such
-
-                  field.
-              closed_days_to_prune:
-                type: integer
-                format: int64
-                description: >-
-                  closed_days_to_prune counts the type's CLOSED dates that still
-                  have claim
-
-                  chunks: the dates in the module's prune queue for the type. A
-                  claim that
-
-                  closes a date adds it; the block step's pruning removes the
-                  date once its
-
-                  chunks are gone. While it is 0 the pruning reads nothing more
-                  than this
-
-                  record. Added by this plan; the design's record has no such
-                  field.
-        description: |-
-          DistributionTypeEntry is a distribution type, with its first and last
-          dates worked out from the algorithms in code, and its state.
+          and Query/DistributionTypes. It is never stored.
     description: >-
       QueryDistributionTypeResponse is the response type for
       Query/DistributionType.
   distro.v2.QueryDistributionTypesResponse:
     type: object
     properties:
-      entries:
+      distribution_types:
         type: array
         items:
           type: object
           properties:
-            distribution_type:
-              description: distribution_type is the type with its first and last dates.
-              type: object
-              properties:
-                id:
-                  type: string
-                  description: id matches [a-z0-9_]{1,32}, for example "network".
-                start_day:
-                  type: integer
-                  format: int64
-                  description: >-
-                    start_day is the type's first date, as a Unix day number:
-                    the effective
-
-                    date of the first algorithm that lists it. It cannot change
-                    once the
-
-                    type has distributions.
-                end_day:
-                  type: integer
-                  format: int64
-                  description: >-
-                    end_day, when not 0, is the type's last date: the day before
-                    the first
-
-                    later algorithm that leaves it out. No distribution is
-                    created after it,
-
-                    and its existing dates carry on.
-            state:
+            id:
+              type: string
+              description: id is the type's id.
+            last_finalized_day:
+              type: integer
+              format: int64
               description: >-
-                state is the type's state: the last finalized date and the
-                pause. It is
+                last_finalized_day is the type's last finalized date, as a Unix
+                day
 
-                unset until the module has seen the type.
+                number. Before its first date is finalized, and for a type the
+                module
+
+                has not started yet, it is the day before the type's first date
+                in code.
+            pause:
+              description: pause is the type's pause, unset when it is not paused.
               type: object
               properties:
-                distribution_type:
+                from_day:
+                  type: integer
+                  format: int64
+                  description: from_day is the first date paused; 0 is every date.
+                updated_height:
                   type: string
-                  description: distribution_type is the type's id.
-                last_finalized_day:
-                  type: integer
                   format: int64
                   description: >-
-                    last_finalized_day is the type's last finalized date. It
-                    starts at the
-
-                    day before the type's first date and is set to each date as
-                    it is
-
-                    finalized. The block step walks the type's dates from the
-                    day after it.
-
-                    Every date from the first date to it is FINALIZED or CLOSED,
-                    and no
-
-                    later date is.
-                pause:
-                  description: >-
-                    pause is the type's current pause, unset when the type is
-                    not paused.
-                  type: object
-                  properties:
-                    from_day:
-                      type: integer
-                      format: int64
-                      description: from_day is the first date paused; 0 is every date.
-                    updated_height:
-                      type: string
-                      format: int64
-                      description: >-
-                        updated_height is the block that set the pause or last
-                        moved its date.
-                    updated_time:
-                      type: string
-                      format: date-time
-                      description: updated_time is when.
-                    updated_by:
-                      type: string
-                      description: updated_by is who.
-                    reason:
-                      type: string
-                      description: reason is the reason given for that change, if any.
-                start_day:
-                  type: integer
-                  format: int64
-                  description: >-
-                    start_day is the type's first date, worked out from the
-                    algorithms in
-
-                    code, when this record was written, or rewritten after the
-                    first date moved before the type had a
-
-                    distribution. While the chain runs it equals the first date
-                    in code. The
-
-                    block step compares the two to find a moved first date with
-                    one read
-
-                    per type, however many dates are finalized. Added by this
-                    plan; the
-
-                    design's record has no such field.
-                votes_pruned_day:
-                  type: integer
-                  format: int64
-                  description: >-
-                    votes_pruned_day is the last date whose votes and vote
-                    counters, of
-
-                    every round, the block step's pruning has removed (Technical
-                    reference
-
-                    8.6, D-169): no date from start_day to it has a vote or a
-                    vote counter.
-
-                    It starts at start_day - 1, never passes last_finalized_day,
-                    and moves
-
-                    forward as pruning catches up with finalization, so a block
-                    with nothing
-
-                    to prune reads nothing more than this record. Nothing is
-                    pruned before a
-
-                    date is finalized. Added by this plan; the design's record
-                    has no such
-
-                    field.
-                closed_days_to_prune:
-                  type: integer
-                  format: int64
-                  description: >-
-                    closed_days_to_prune counts the type's CLOSED dates that
-                    still have claim
-
-                    chunks: the dates in the module's prune queue for the type.
-                    A claim that
-
-                    closes a date adds it; the block step's pruning removes the
-                    date once its
-
-                    chunks are gone. While it is 0 the pruning reads nothing
-                    more than this
-
-                    record. Added by this plan; the design's record has no such
-                    field.
+                    updated_height is the block that set the pause or last moved
+                    its date.
+                updated_time:
+                  type: string
+                  format: date-time
+                  description: updated_time is when.
+                updated_by:
+                  type: string
+                  description: updated_by is who.
+                reason:
+                  type: string
+                  description: reason is the reason given for that change, if any.
           description: >-
-            DistributionTypeEntry is a distribution type, with its first and
-            last
+            DistributionTypeInfo is one distribution type in
+            Query/DistributionType
 
-            dates worked out from the algorithms in code, and its state.
+            and Query/DistributionTypes. It is never stored.
         description: |-
-          entries are the types with their states, in id order. The list is
-          fixed in code and bounded, so it is not paginated.
+          distribution_types are the types, in id order. The list is fixed in
+          code and bounded, so it is not paginated.
     description: >-
       QueryDistributionTypesResponse is the response type for
       Query/DistributionTypes.
@@ -24574,32 +23959,15 @@ definitions:
                 round is 0 until voting first opens, and goes up by one each
                 time it
 
-                opens (D-118).
+                opens.
             next_tally_time:
               type: string
               format: date-time
-              description: >-
-                next_tally_time is when the next tally is due. Set at opening;
-                moved
-
-                later by approval spacing, by a tally that approves nothing,
-                when the
-
-                minimums checked before a tally have not passed, and by a resume
-                that
-
-                releases the date (D-38). Kept while STALE; cleared by a reset.
+              description: next_tally_time is when the next tally is due.
             summary_root:
               type: string
               format: byte
-              description: >-
-                summary_root is the approved root's summary half. It,
-                rewards_root and
-
-                summary stay on a date that goes STALE from APPROVED, and a
-                reset
-
-                clears them (D-116); the round record keeps the approved root.
+              description: summary_root is the approved root's summary half.
             rewards_root:
               type: string
               format: byte
@@ -24701,47 +24069,27 @@ definitions:
             challenge_period_end_time:
               type: string
               format: date-time
-              description: >-
-                challenge_period_end_time is when the challenge period ends.
-                Only ever
-
-                moved later (D-50), by a ruling's or extension's least time left
-                and by
-
-                a resume. Cleared by a reset.
+              description: challenge_period_end_time is when the challenge period ends.
             min_challenge_period_end_time:
               type: string
               format: date-time
               description: >-
                 min_challenge_period_end_time is a minimum challenge-period end
-                set by a
+                set
 
-                ruling or extension before approval, applied at approval (D-51).
-                A
-
-                ruling or extension on a STALE date sets it too, even one
-                approved
-
-                before it went stale, and leaves challenge_period_end_time as it
-                was;
-
-                the two are then not compared until a reset clears both.
+                before approval, applied at approval.
             finalized_height:
               type: string
               format: int64
-              description: finalized_height is set once at finalization, never cleared.
+              description: finalized_height is the block that finalized it.
             finalized_time:
               type: string
               format: date-time
-              description: finalized_time is set once at finalization.
+              description: finalized_time is when it was finalized.
             closed_height:
               type: string
               format: int64
-              description: >-
-                closed_height is the block that closed it: the one that paid its
-                last
-
-                leaf, or, with no leaves, the one that finalized it.
+              description: closed_height is the block that closed it.
             closed_time:
               type: string
               format: date-time
@@ -24749,85 +24097,40 @@ definitions:
             leaves_claimed:
               type: string
               format: uint64
-              description: leaves_claimed is how many leaves have been claimed (D-67).
+              description: leaves_claimed is how many leaves have been claimed.
             amount_claimed:
               type: string
               description: >-
                 amount_claimed is how much its claims have minted, in base
-                units. Never
-
-                above summary.reward_total (D-148).
+                units.
             finalization_blocked:
               type: boolean
-              description: >-
-                finalization_blocked is set when the finalize pass first finds
-                this
-
-                APPROVED date due but failing a check made at finalization: its
-                subtree
-
-                roots do not join to its round's approved root, its total is
-                over the
-
-                limits the network's code gives for the date now, or those
-                limits
-
-                cannot be read (D-148, D-150). That block emits
-                finalization_blocked;
-
-                while the flag
-
-                is set the event is not emitted again. The date does not
-                finalize and
-
-                holds back the later dates of its type. It is cleared when the
-                date
-
-                finalizes or leaves APPROVED (made STALE). Set only on an
-                APPROVED
-
-                date. The design records no such
-
-                field; it is the stored marker its "emitted once" needs (P-13).
+              description: |-
+                finalization_blocked is set while an APPROVED date due for
+                finalization fails a check made at finalization.
             open_challenges:
               type: string
               format: uint64
               description: >-
                 open_challenges is how many of its challenges are OPEN or
                 UNDER_REVIEW.
+            paused:
+              type: boolean
+              description: >-
+                paused is whether it is paused: its type is paused from a date
+                on or
 
-                While it is above 0 the date is not finalized (D-49), and the
-                dates
-
-                after it wait behind it. Filing adds one and a ruling takes one
-                away.
-
-                The design walks the date's challenges at finalization; the
-                count makes
-
-                that check cost no read, however many challenges a date has had
-
-                (D-138, D-144). An invariant and genesis validation check it
-                against the
-
-                challenges.
+                before its day (D-127). It is worked out from its type, never
+                stored.
           description: >-
-            Distribution is one distribution type for one date (D-4). Key
+            DistributionInfo is one distribution in Query/Distributions: every
+            field
 
-            (distribution_type, day). Nothing is copied onto it from the
-            parameters:
+            of its record, with the record's field numbers and names, and
+            whether it
 
-            the voter groups and thresholds are read at each tally (D-120).
-            Whether it
-
-            is paused is worked out from its type, never stored (D-127). When
-            the
-
-            current round opened, when it was approved and its approved root are
-            kept
-
-            only in the current round's record (DistributionRound).
-        description: distributions are the records, in (type, day) order.
+            is paused. It is never stored; the stored record is Distribution.
+        description: distributions are the distributions, in (type, day) order.
       pagination:
         description: pagination is the page response.
         type: object

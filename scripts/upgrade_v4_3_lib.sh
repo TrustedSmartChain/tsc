@@ -145,8 +145,8 @@ dates_and_binaries() {
   # writes no algorithm or type state (TSC's only algorithm, 2, takes effect
   # on the first date and is in code), and -trimpath drops the link flags
   # from the build settings. The checks after the upgrade read it from the
-  # distribution types' start_day, and fail on a binary built for another
-  # date.
+  # algorithms' effective date and the types' last finalized date, and fail
+  # on a binary built for another date.
   ok "new binary $NEW_BIN: version $("$NEW_BIN" version 2>&1 | head -1), built for distro first date $FIRST_DATE (checked after the upgrade)"
 
   # The wrongly dated binary: its first date is the day before the upgrade
@@ -402,11 +402,12 @@ verify_upgrade() {
   ok "supply.max_supply: $MAXS"
 
   TYPES=$(Q distro distribution-types)
-  [ "$(echo "$TYPES" | jq -r '[.entries[].distribution_type.id] | sort | join(",")')" = "network,staking" ] || die "distribution types: $(echo "$TYPES" | jq -c '[.entries[].distribution_type.id]')"
-  for d in $(echo "$TYPES" | jq -r '.entries[].distribution_type.start_day'); do
-    [ "$d" = "$FIRST_DAY" ] || die "a distribution type starts on day $d, expected $FIRST_DAY"
-  done
-  ok "distribution types network and staking, both from $FIRST_DATE (day $FIRST_DAY)"
+  [ "$(echo "$TYPES" | jq -r '[.distribution_types[].id] | sort | join(",")')" = "network,staking" ] || die "distribution types: $(echo "$TYPES" | jq -c '[.distribution_types[].id]')"
+  # A type's first date is the effective date of the first algorithm that
+  # lists it: the earliest effective day of the algorithms listing each type.
+  STARTS=$(Q distro algorithms | jq -c '[(.entries // [])[].algorithm | .effective_day as $d | .distribution_types[] | {id, d: $d}] | group_by(.id) | map("\(.[0].id)=\(map(.d) | min)")')
+  [ "$STARTS" = "[\"network=$FIRST_DAY\",\"staking=$FIRST_DAY\"]" ] || die "the types' first days from the algorithms: $STARTS, expected both $FIRST_DAY"
+  ok "distribution types network and staking, both from $FIRST_DATE (day $FIRST_DAY, from the algorithms)"
   SNAPS=$(Q distro snapshots | jq -c '[(.snapshots // [])[] | "\(.day)=\(.height)"]')
   DISTS=$(Q distro distributions | jq -c '[(.distributions // [])[] | "\(.distribution_type)|\(.day)|\(.status)"] | sort')
   if [ -n "$BACKFILL_HEIGHTS" ]; then
@@ -421,21 +422,31 @@ verify_upgrade() {
     [ "$DISTS" = "$WANT_DISTS" ] || die "distributions: $DISTS, expected $WANT_DISTS"
     ok "distributions (type|day|status): $DISTS"
     ok "first tally times: $(Q distro distributions | jq -c '[(.distributions // [])[] | .next_tally_time] | unique')"
+    # The claimed-rewards query answers for the first date: voting, so no
+    # reward count and nothing claimed.
+    CR=$(Q distro claimed-rewards network "$FIRST_DATE" 2>&1) || die "claimed-rewards network $FIRST_DATE: $CR"
+    echo "$CR" | jq -e '.status == "DISTRIBUTION_STATUS_VOTING" and (.reward_count | tostring) == "0" and (.leaves_claimed | tostring) == "0" and .claimed_indexes == []' > /dev/null \
+      || die "claimed-rewards network $FIRST_DATE: $CR"
+    ok "claimed-rewards network $FIRST_DATE: $(echo "$CR" | jq -c .)"
   else
     # The blocks since the upgrade ran on dates before the first date ended:
     # no snapshot or distribution yet.
     [ "$SNAPS" = "[]" ] || die "snapshots before the first date has ended: $SNAPS"
     [ "$DISTS" = "[]" ] || die "distributions before the first date has ended: $DISTS"
     ok "no snapshot or distribution yet"
+    # The claimed-rewards query answers for the first date: no distribution.
+    CR=$(Q distro claimed-rewards network "$FIRST_DATE" 2>&1) && die "claimed-rewards network $FIRST_DATE before the date has ended: $CR"
+    echo "$CR" | grep -q 'distribution not found' || die "claimed-rewards network $FIRST_DATE: $CR, expected distribution not found"
+    ok "claimed-rewards network $FIRST_DATE: distribution not found"
   fi
   # Each type's state waits at the day before its first date (nothing is
   # finalized), and the limit rules give the first date's allocation per
   # distribution type: the first cycle's 80% and 20% of 7,186.85831622 TSC
   # (TSC's emission package, through the chain's limit rules).
-  for lf in $(echo "$TYPES" | jq -r '.entries[].state.last_finalized_day'); do
-    [ "$lf" = "$(( FIRST_DAY - 1 ))" ] || die "a type state's last_finalized_day is $lf, expected $(( FIRST_DAY - 1 ))"
+  for lf in $(echo "$TYPES" | jq -r '.distribution_types[].last_finalized_day'); do
+    [ "$lf" = "$(( FIRST_DAY - 1 ))" ] || die "a type's last_finalized_day is $lf, expected $(( FIRST_DAY - 1 ))"
   done
-  ok "both type states at last_finalized_day $(( FIRST_DAY - 1 ))"
+  ok "both types at last_finalized_day $(( FIRST_DAY - 1 )), the day before the first date"
   ok "distro timing params: $(Q distro params | jq -c '{approval: .params.approval, finalization: .params.finalization}')"
   for tl in network:5749486652970000000000 staking:1437371663240000000000; do
     typ=${tl%%:*}; want=${tl#*:}
