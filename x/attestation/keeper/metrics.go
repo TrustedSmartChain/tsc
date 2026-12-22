@@ -41,6 +41,7 @@ const (
 
 	ResultOK    = "ok"
 	ResultError = "error"
+	ResultPanic = "panic"
 
 	MsgNameAttestRwa    = "AttestRwa"
 	MsgNameAttestRwu    = "AttestRwu"
@@ -65,15 +66,19 @@ func inFinalize(ctx context.Context) bool {
 // recordMsg records one handled message: the counter attestation_msg with its
 // result, and its duration. Called by defer with the handler's named
 // results, it sees the final response and error. A handler that panics (out
-// of gas, for one) has neither a response nor an error and is not recorded.
+// of gas, for one) has neither a response nor an error: it is recorded with
+// the result panic. The panic itself is not recovered and goes on as before.
 func recordMsg[R any](ctx context.Context, msg string, start time.Time, res **R, err *error) {
-	if !inFinalize(ctx) || (*err == nil && *res == nil) {
+	if !inFinalize(ctx) {
 		return
 	}
 	result, codespace, code := ResultOK, "", uint32(0)
-	if *err != nil {
+	switch {
+	case *err != nil:
 		result = ResultError
 		codespace, code, _ = errorsmod.ABCIInfo(*err, false)
+	case *res == nil:
+		result = ResultPanic
 	}
 	telemetry.IncrCounterWithLabels([]string{types.ModuleName, MetricMsg}, 1, []metrics.Label{
 		telemetry.NewLabel(LabelMsg, msg),

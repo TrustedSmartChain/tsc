@@ -86,7 +86,7 @@ TSC's modules record the metrics below. The nodelabs modules (`x/license`, `x/ne
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `tscdistro_msg` | counter | `msg`, `result`, `codespace`, `code` | Messages handled: `msg` is `ReleaseNanoRewards`, `HoldWallets` or `ReleaseWallets`; `result` is `ok` (with an empty `codespace` and `code` `0`) or `error`, with the error's codespace and code as in the transaction result. |
+| `tscdistro_msg` | counter | `msg`, `result`, `codespace`, `code` | Messages handled: `msg` is `ReleaseNanoRewards`, `HoldWallets` or `ReleaseWallets`; `result` is `ok` (with an empty `codespace` and `code` `0`), `error` (with the error's codespace and code as in the transaction result) or `panic` (empty `codespace`, `code` `0`). `panic` means the handler stopped part-way, normally because the transaction ran out of gas; the transaction fails and its changes are undone. |
 | `tscdistro_msg_duration` | summary | `msg` | Time to handle a message, in milliseconds. |
 | `tscdistro_nano_released` | counter | none | Pairs of operator and hold start date newly released. A pair released already, or listed twice in a message, is not counted. |
 | `tscdistro_wallets_held` | counter | none | Wallets put on hold. |

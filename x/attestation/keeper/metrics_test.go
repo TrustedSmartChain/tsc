@@ -208,11 +208,12 @@ func outOfGas(t *testing.T, fn func()) {
 }
 
 // A handler that panics part-way (out of gas) in real block execution has
-// neither a response nor an error: no series of the module is added or
-// changed, so it is never counted as ok. The test first measures the gas
+// neither a response nor an error: it is counted once in <module>_msg with
+// result="panic" and timed once, never counted as ok, and no other series
+// of the module moves. The test first measures the gas
 // MsgAttestRwa needs, then runs it again on an identical fixture with one
 // gas less, so the gas runs out at its last write.
-func TestMetricsNotRecordedWhenHandlerPanics(t *testing.T) {
+func TestMetricsPanicCountedAsPanic(t *testing.T) {
 	scrape(t)
 	setup := func(gas uint64) (*testFixture, func()) {
 		f := SetupTest(t)
@@ -231,5 +232,26 @@ func TestMetricsNotRecordedWhenHandlerPanics(t *testing.T) {
 	before, _ := scrape(t)
 	outOfGas(t, run)
 	after, _ := scrape(t)
-	require.Equal(t, before, after)
+	requireOnlyPanicRecorded(t, before, after, "AttestRwa")
+}
+
+// requireOnlyPanicRecorded requires that, from before to after, the only
+// series of the module that moved are one count of <module>_msg with
+// result="panic" for msg and one timing of msg: no ok or error count, and
+// no domain counter.
+func requireOnlyPanicRecorded(t *testing.T, before, after map[string]float64, msg string) {
+	t.Helper()
+	panicked := msgSeries(msg, "panic", "", 0)
+	require.Equal(t, before[panicked]+1, after[panicked], panicked)
+	require.Equal(t, before[durationCount(msg)]+1, after[durationCount(msg)], durationCount(msg))
+	require.Equal(t, before[okSeries(msg)], after[okSeries(msg)], "a panic is not counted as ok")
+	timing := fmt.Sprintf(`%s_msg_duration`, types.ModuleName)
+	for _, values := range []map[string]float64{before, after} {
+		for series := range values {
+			if series == panicked || (strings.HasPrefix(series, timing) && strings.Contains(series, fmt.Sprintf(`msg="%s"`, msg))) {
+				continue
+			}
+			require.Equal(t, before[series], after[series], series)
+		}
+	}
 }
