@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/cosmos/cosmos-sdk/telemetry"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types"
@@ -26,7 +27,8 @@ import (
 // (ErrWalletAlreadyOnHold). If any check fails no wallet changes. Then it
 // writes every hold and emits one EventWalletHeld per wallet, in the
 // message's order.
-func (m msgServer) HoldWallets(ctx context.Context, msg *types.MsgHoldWallets) (*types.MsgHoldWalletsResponse, error) {
+func (m msgServer) HoldWallets(ctx context.Context, msg *types.MsgHoldWallets) (res *types.MsgHoldWalletsResponse, err error) {
+	defer recordMsg(ctx, MsgNameHoldWallets, telemetry.Now(), &res, &err)
 	signer, wallets, err := m.walletsMsg(ctx, msg.Signer, types.ActionWalletHold, msg.Wallets)
 	if err != nil {
 		return nil, err
@@ -56,6 +58,7 @@ func (m msgServer) HoldWallets(ctx context.Context, msg *types.MsgHoldWallets) (
 			return nil, err
 		}
 	}
+	incr(ctx, MetricWalletsHeld, len(wallets))
 	return &types.MsgHoldWalletsResponse{}, nil
 }
 
@@ -65,7 +68,8 @@ func (m msgServer) HoldWallets(ctx context.Context, msg *types.MsgHoldWallets) (
 // (ErrWalletHoldNotFound). If any check fails no wallet changes. Then it
 // deletes every hold and emits one EventWalletReleased per wallet, in the
 // message's order.
-func (m msgServer) ReleaseWallets(ctx context.Context, msg *types.MsgReleaseWallets) (*types.MsgReleaseWalletsResponse, error) {
+func (m msgServer) ReleaseWallets(ctx context.Context, msg *types.MsgReleaseWallets) (res *types.MsgReleaseWalletsResponse, err error) {
+	defer recordMsg(ctx, MsgNameReleaseWallets, telemetry.Now(), &res, &err)
 	signer, wallets, err := m.walletsMsg(ctx, msg.Signer, types.ActionWalletRelease, msg.Wallets)
 	if err != nil {
 		return nil, err
@@ -90,6 +94,7 @@ func (m msgServer) ReleaseWallets(ctx context.Context, msg *types.MsgReleaseWall
 			return nil, err
 		}
 	}
+	incr(ctx, MetricWalletsReleased, len(wallets))
 	return &types.MsgReleaseWalletsResponse{}, nil
 }
 

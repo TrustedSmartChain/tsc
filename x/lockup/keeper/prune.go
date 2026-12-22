@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/cosmos/cosmos-sdk/telemetry"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/x/lockup/types"
@@ -19,7 +20,9 @@ const MaxPrunedPerBlock = 100
 
 // EndBlocker prunes expired locks; see PruneExpiredLocks.
 func (k Keeper) EndBlocker(ctx context.Context) error {
-	_, err := k.PruneExpiredLocks(ctx, MaxPrunedPerBlock)
+	defer telemetry.ModuleMeasureSince(types.ModuleName, telemetry.Now(), telemetry.MetricKeyEndBlocker)
+	n, err := k.PruneExpiredLocks(ctx, MaxPrunedPerBlock)
+	incr(ctx, MetricPruned, n)
 	return err
 }
 

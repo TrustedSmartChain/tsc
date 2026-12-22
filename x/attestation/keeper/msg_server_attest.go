@@ -8,6 +8,7 @@ import (
 	errorsmod "cosmossdk.io/errors"
 
 	"cosmossdk.io/collections"
+	"github.com/cosmos/cosmos-sdk/telemetry"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrustedSmartChain/tsc/v4/x/attestation/types"
@@ -22,7 +23,8 @@ import (
 // There is no type-conditional logic here: the node types allowed to send this
 // message are declared on the message itself, and checkNode enforces that the
 // same way it does for every other attestation.
-func (ms msgServer) AttestRwa(ctx context.Context, msg *types.MsgAttestRwa) (*types.MsgAttestRwaResponse, error) {
+func (ms msgServer) AttestRwa(ctx context.Context, msg *types.MsgAttestRwa) (res *types.MsgAttestRwaResponse, err error) {
+	defer recordMsg(ctx, MsgNameAttestRwa, telemetry.Now(), &res, &err)
 	params, err := ms.k.Params.Get(ctx)
 	if err != nil {
 		return nil, err
@@ -41,13 +43,15 @@ func (ms msgServer) AttestRwa(ctx context.Context, msg *types.MsgAttestRwa) (*ty
 		return nil, err
 	}
 
+	recordAttested(ctx, KindRwa, len(msg.Attestations))
 	return &types.MsgAttestRwaResponse{}, nil
 }
 
 // AttestRwu records RWU contract-supply attestations. Like RWA it admits only
 // the node types the message names, so a tier not on that list reports nothing
 // even though it is active and licensed.
-func (ms msgServer) AttestRwu(ctx context.Context, msg *types.MsgAttestRwu) (*types.MsgAttestRwuResponse, error) {
+func (ms msgServer) AttestRwu(ctx context.Context, msg *types.MsgAttestRwu) (res *types.MsgAttestRwuResponse, err error) {
+	defer recordMsg(ctx, MsgNameAttestRwu, telemetry.Now(), &res, &err)
 	params, err := ms.k.Params.Get(ctx)
 	if err != nil {
 		return nil, err
@@ -66,6 +70,7 @@ func (ms msgServer) AttestRwu(ctx context.Context, msg *types.MsgAttestRwu) (*ty
 		return nil, err
 	}
 
+	recordAttested(ctx, KindRwu, len(msg.Attestations))
 	return &types.MsgAttestRwuResponse{}, nil
 }
 

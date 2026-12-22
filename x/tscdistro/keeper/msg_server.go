@@ -6,6 +6,7 @@ import (
 
 	"cosmossdk.io/collections"
 
+	"github.com/cosmos/cosmos-sdk/telemetry"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
@@ -42,7 +43,8 @@ func NewMsgServerImpl(k Keeper) types.MsgServer {
 // Every pair is checked before anything is written, so a failure releases
 // nothing. Then each new pair is stored, with the block's height and time
 // and the signer, and one EventNanoRewardsReleased is emitted for it.
-func (m msgServer) ReleaseNanoRewards(ctx context.Context, msg *types.MsgReleaseNanoRewards) (*types.MsgReleaseNanoRewardsResponse, error) {
+func (m msgServer) ReleaseNanoRewards(ctx context.Context, msg *types.MsgReleaseNanoRewards) (res *types.MsgReleaseNanoRewardsResponse, err error) {
+	defer recordMsg(ctx, MsgNameReleaseNanoRewards, telemetry.Now(), &res, &err)
 	if n := len(msg.Releases); n == 0 || n > types.MaxReleasesPerMsg {
 		return nil, types.ErrTooManyNanoReleases.Wrapf("%d pairs; a message releases 1 to %d", n, types.MaxReleasesPerMsg)
 	}
@@ -106,7 +108,7 @@ func (m msgServer) ReleaseNanoRewards(ctx context.Context, msg *types.MsgRelease
 		fresh = append(fresh, p)
 	}
 
-	res := &types.MsgReleaseNanoRewardsResponse{Released: []types.NanoRewardReleaseItem{}}
+	out := &types.MsgReleaseNanoRewardsResponse{Released: []types.NanoRewardReleaseItem{}}
 	for _, p := range fresh {
 		if err := m.Releases.Set(ctx, collections.Join(p.operator, p.day), types.NanoRewardRelease{
 			Operator:       p.operatorText,
@@ -122,7 +124,8 @@ func (m msgServer) ReleaseNanoRewards(ctx context.Context, msg *types.MsgRelease
 		}); err != nil {
 			return nil, err
 		}
-		res.Released = append(res.Released, types.NanoRewardReleaseItem{Operator: p.operatorText, HoldStartDate: p.date})
+		out.Released = append(out.Released, types.NanoRewardReleaseItem{Operator: p.operatorText, HoldStartDate: p.date})
 	}
-	return res, nil
+	incr(ctx, MetricNanoReleased, len(fresh))
+	return out, nil
 }

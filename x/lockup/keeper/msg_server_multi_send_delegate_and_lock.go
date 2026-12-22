@@ -5,14 +5,16 @@ import (
 
 	"cosmossdk.io/math"
 	"github.com/TrustedSmartChain/tsc/v4/x/lockup/types"
+	"github.com/cosmos/cosmos-sdk/telemetry"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 )
 
-func (k msgServer) MultiSendDelegateAndLock(goCtx context.Context, msg *types.MsgMultiSendDelegateAndLock) (*types.MsgMultiSendDelegateAndLockResponse, error) {
+func (k msgServer) MultiSendDelegateAndLock(goCtx context.Context, msg *types.MsgMultiSendDelegateAndLock) (res *types.MsgMultiSendDelegateAndLockResponse, err error) {
+	defer recordMsg(goCtx, MsgNameMultiSendDelegateAndLock, telemetry.Now(), &res, &err)
 	ctx := sdk.UnwrapSDKContext(goCtx)
 
-	_, err := sdk.AccAddressFromBech32(msg.FromAddress)
+	_, err = sdk.AccAddressFromBech32(msg.FromAddress)
 	if err != nil {
 		return nil, sdkerrors.ErrInvalidAddress.Wrapf("invalid from address: %s", err)
 	}
@@ -37,11 +39,12 @@ func (k msgServer) MultiSendDelegateAndLock(goCtx context.Context, msg *types.Ms
 			UnlockDate:       output.UnlockDate,
 			Amount:           output.Amount,
 		}
-		_, err := k.SendDelegateAndLock(ctx, sendMsg)
+		_, err := k.sendDelegateAndLock(ctx, sendMsg)
 		if err != nil {
 			return nil, err
 		}
 	}
 
+	incr(goCtx, MetricLocked, len(msg.Outputs))
 	return &types.MsgMultiSendDelegateAndLockResponse{}, nil
 }

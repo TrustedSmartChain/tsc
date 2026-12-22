@@ -307,6 +307,7 @@ func (h Hooks) checkLockupInvariantExcluding(ctx context.Context, delAddr sdk.Ac
 	}
 
 	if totalDelegated.LT(*totalLocked) {
+		incr(ctx, MetricDelegationRefused, 1)
 		return types.ErrInsufficientDelegations.Wrapf(
 			"undelegation would cause delegated amount to drop below locked amount: delegated %s < locked %s",
 			totalDelegated.String(),

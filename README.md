@@ -67,6 +67,52 @@ Default local endpoints:
 | gRPC | `localhost:9090` |
 | EVM JSON-RPC | `localhost:8545` |
 
+## Metrics
+
+A node serves Prometheus metrics when telemetry is on. In `app.toml`:
+
+```toml
+[telemetry]
+enabled = true
+prometheus-retention-time = 86400   # seconds; any positive value turns on the Prometheus output
+
+[api]
+enable = true
+```
+
+The metrics are then served on the REST port (`api.address`, 1317 by default) at `/metrics?format=prometheus`. CometBFT's own metrics (consensus, peers, mempool) are separate: set `prometheus = true` in the `[instrumentation]` section of `config.toml`, and they are served at `prometheus_listen_addr` (`:26660` by default).
+
+TSC's modules record the metrics below. The nodelabs modules (`x/license`, `x/network`, `x/distro` and the rest) list theirs in their own READMEs.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `tscdistro_msg` | counter | `msg`, `result`, `codespace`, `code` | Messages handled: `msg` is `ReleaseNanoRewards`, `HoldWallets` or `ReleaseWallets`; `result` is `ok` (with an empty `codespace` and `code` `0`) or `error`, with the error's codespace and code as in the transaction result. |
+| `tscdistro_msg_duration` | summary | `msg` | Time to handle a message, in milliseconds. |
+| `tscdistro_nano_released` | counter | none | Pairs of operator and hold start date newly released. A pair released already, or listed twice in a message, is not counted. |
+| `tscdistro_wallets_held` | counter | none | Wallets put on hold. |
+| `tscdistro_wallets_released` | counter | none | Wallets released from hold. |
+| `lockup_msg` | counter | `msg`, `result`, `codespace`, `code` | Messages handled, as for `tscdistro_msg`: `msg` is `Lock`, `Extend`, `SendDelegateAndLock` or `MultiSendDelegateAndLock`, also when sent through the lockup EVM precompile. A message is counted once, as itself: the outputs of a `MultiSendDelegateAndLock` are not counted again as `SendDelegateAndLock` or `Lock`. |
+| `lockup_msg_duration` | summary | `msg` | Time to handle a message, in milliseconds. |
+| `lockup_locked` | counter | none | Locks made or added to by accepted messages: one for each `Lock` and `SendDelegateAndLock`, one for each output of a `MultiSendDelegateAndLock`. |
+| `lockup_extended` | counter | none | Extensions of accepted `Extend` messages (one for each entry). |
+| `lockup_pruned` | counter | none | Expired locks removed at the end of a block (at most 100 a block). |
+| `lockup_delegation_refused` | counter | none | Reductions of a delegation (an undelegation, the source side of a redelegation, a removal), by any path, refused because the delegator's delegations would fall below its active locks. |
+| `end_blocker` | summary | `module="lockup"` | Time of the lockup module's end-block work, in milliseconds. This is the SDK's shared end-block summary; other modules report under their own `module`. |
+| `attestation_msg` | counter | `msg`, `result`, `codespace`, `code` | Messages handled, as for `tscdistro_msg`: `msg` is `AttestRwa`, `AttestRwu` or `UpdateParams`. |
+| `attestation_msg_duration` | summary | `msg` | Time to handle a message, in milliseconds. |
+| `attestation_attested` | counter | `kind` (`rwa` or `rwu`) | Contract attestations recorded by accepted messages: one for each entry of a message, not one for each message. |
+
+A summary has quantiles 0.5, 0.9 and 0.99 over the last 10 seconds, and `_sum` and `_count` series.
+
+Things to know when reading them:
+
+- Counts restart from zero when the node restarts. Prometheus' `rate()` and `increase()` allow for this.
+- A series not recorded for `prometheus-retention-time` seconds drops out of the output, and starts again from zero when next recorded. Choose a retention longer than the quiet periods you want to see through (a day, say).
+- If `service-name` is set in `[telemetry]`, it is put in front of every name (`tscd_lockup_msg` for `service-name = "tscd"`). The names above assume it is empty, the default.
+- `global-labels` from `[telemetry]` are added to every metric above except the `_msg_duration` summaries.
+- Only block execution is recorded: never CheckTx, gas simulation, `eth_call` or `eth_estimateGas`. A message is counted with its own result. If a later message in the same transaction fails, or the EVM transaction that called the lockup precompile reverts, the chain undoes the message's changes but the count stays.
+- Recording reads nothing from the chain's state, writes nothing and uses no gas, so a node with metrics on processes every block exactly as one with them off.
+
 ## Testing
 
 ```sh

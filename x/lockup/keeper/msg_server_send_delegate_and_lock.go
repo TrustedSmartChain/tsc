@@ -4,13 +4,25 @@ import (
 	"context"
 
 	"github.com/TrustedSmartChain/tsc/v4/x/lockup/types"
+	"github.com/cosmos/cosmos-sdk/telemetry"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 )
 
-func (k msgServer) SendDelegateAndLock(goCtx context.Context, msg *types.MsgSendDelegateAndLock) (*types.MsgSendDelegateAndLockResponse, error) {
+// SendDelegateAndLock handles MsgSendDelegateAndLock.
+// MultiSendDelegateAndLock makes each output with sendDelegateAndLock, so
+// that only the message the transaction sent is recorded in the metrics.
+func (k msgServer) SendDelegateAndLock(goCtx context.Context, msg *types.MsgSendDelegateAndLock) (res *types.MsgSendDelegateAndLockResponse, err error) {
+	defer recordMsg(goCtx, MsgNameSendDelegateAndLock, telemetry.Now(), &res, &err)
+	if res, err = k.sendDelegateAndLock(goCtx, msg); err == nil {
+		incr(goCtx, MetricLocked, 1)
+	}
+	return res, err
+}
+
+func (k msgServer) sendDelegateAndLock(goCtx context.Context, msg *types.MsgSendDelegateAndLock) (*types.MsgSendDelegateAndLockResponse, error) {
 	ctx := sdk.UnwrapSDKContext(goCtx)
 
 	if !msg.Amount.IsPositive() {
@@ -69,7 +81,7 @@ func (k msgServer) SendDelegateAndLock(goCtx context.Context, msg *types.MsgSend
 		),
 	})
 
-	_, err = k.Lock(
+	_, err = k.lock(
 		goCtx,
 		&types.MsgLock{
 			Address:    msg.ToAddress,

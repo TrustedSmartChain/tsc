@@ -7,6 +7,7 @@ import (
 	errorsmod "cosmossdk.io/errors"
 
 	"github.com/TrustedSmartChain/tsc/v4/x/lockup/types"
+	"github.com/cosmos/cosmos-sdk/telemetry"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
@@ -17,7 +18,8 @@ import (
 // date. It refuses a from_date lock that is no longer active on the block's
 // day, and refuses the whole message if, afterwards, the account's delegations
 // do not cover its active locks.
-func (k msgServer) Extend(goCtx context.Context, msg *types.MsgExtend) (*types.MsgExtendResponse, error) {
+func (k msgServer) Extend(goCtx context.Context, msg *types.MsgExtend) (res *types.MsgExtendResponse, err error) {
+	defer recordMsg(goCtx, MsgNameExtend, telemetry.Now(), &res, &err)
 	ctx := sdk.UnwrapSDKContext(goCtx)
 
 	addr, err := sdk.AccAddressFromBech32(msg.Address)
@@ -156,5 +158,6 @@ func (k msgServer) Extend(goCtx context.Context, msg *types.MsgExtend) (*types.M
 
 	ctx.EventManager().EmitEvents(events)
 
+	incr(goCtx, MetricExtended, len(msg.Extensions))
 	return &types.MsgExtendResponse{}, nil
 }

@@ -7,12 +7,23 @@ import (
 	errorsmod "cosmossdk.io/errors"
 
 	"github.com/TrustedSmartChain/tsc/v4/x/lockup/types"
+	"github.com/cosmos/cosmos-sdk/telemetry"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 )
 
-func (k msgServer) Lock(goCtx context.Context, msg *types.MsgLock) (*types.MsgLockResponse, error) {
+// Lock handles MsgLock. SendDelegateAndLock makes its lock with lock, so
+// that only the message the transaction sent is recorded in the metrics.
+func (k msgServer) Lock(goCtx context.Context, msg *types.MsgLock) (res *types.MsgLockResponse, err error) {
+	defer recordMsg(goCtx, MsgNameLock, telemetry.Now(), &res, &err)
+	if res, err = k.lock(goCtx, msg); err == nil {
+		incr(goCtx, MetricLocked, 1)
+	}
+	return res, err
+}
+
+func (k msgServer) lock(goCtx context.Context, msg *types.MsgLock) (*types.MsgLockResponse, error) {
 	ctx := sdk.UnwrapSDKContext(goCtx)
 
 	bondDenom, err := k.stakingKeeper.BondDenom(ctx)
