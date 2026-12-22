@@ -1,0 +1,47 @@
+# Sample Prometheus configuration for TSC nodes. Replace the targets with
+# your own nodes; the host names below are placeholders. Prometheus must reach
+# these ports over a private network: do not open them to the internet.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - alerts.yml
+
+# Send alerts to your Alertmanager.
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ["alertmanager.example.internal:9093"]
+
+scrape_configs:
+  # The app's metrics: the Cosmos SDK, TSC's modules and the nodelabs
+  # modules. Served by the API server ([api] in app.toml) when
+  # [telemetry] enabled = true and prometheus-retention-time > 0.
+  - job_name: tsc-app
+    metrics_path: /metrics
+    params:
+      format: [prometheus]
+    static_configs:
+      - targets:
+          - node-1.example.internal:1317
+          - node-2.example.internal:1317
+    relabel_configs:
+      # A "node" label without the port, the same in both jobs, so the two
+      # jobs of one node can be matched.
+      - source_labels: [__address__]
+        regex: "([^:]+):\\d+"
+        target_label: node
+
+  # CometBFT's own metrics: [instrumentation] prometheus = true in
+  # config.toml, served at prometheus_listen_addr (:26660 by default).
+  - job_name: tsc-cometbft
+    static_configs:
+      - targets:
+          - node-1.example.internal:26660
+          - node-2.example.internal:26660
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: "([^:]+):\\d+"
+        target_label: node

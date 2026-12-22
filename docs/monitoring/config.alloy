@@ -1,0 +1,48 @@
+// Sample Grafana Alloy configuration: ship a TSC node's journal to Loki.
+// NOT RUN: written from Grafana's Alloy reference documentation
+// (loki.relabel, loki.source.journal, loki.process, loki.write); check it
+// with your Alloy version before use. See README.md, "Logs".
+//
+// Assumes the node runs as the systemd unit tscd.service with
+// log_format = "json" in config.toml. Replace the values marked SET.
+
+// Keep the unit name as a label (Alloy drops labels starting with "__").
+loki.relabel "journal" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+}
+
+// Read only the node's unit from the journal.
+loki.source.journal "tscd" {
+  matches       = "_SYSTEMD_UNIT=tscd.service" // SET: your unit's name
+  forward_to    = [loki.process.tscd.receiver]
+  relabel_rules = loki.relabel.journal.rules
+  labels        = {
+    chain_id = "CHAIN_ID",  // SET: the chain ID
+    host     = "node-1",    // SET: a short name for this host
+  }
+}
+
+// Read the level from each JSON log line and make it a label. Lines that are
+// not JSON (a Go panic's stack trace, for one) pass through without a level.
+loki.process "tscd" {
+  forward_to = [loki.write.default.receiver]
+
+  stage.json {
+    expressions = {level = "level"}
+  }
+
+  stage.labels {
+    values = {level = ""}
+  }
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki.example.internal:3100/loki/api/v1/push" // SET: your Loki
+  }
+}

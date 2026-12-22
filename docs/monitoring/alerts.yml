@@ -1,0 +1,174 @@
+# Prometheus alerting rules for TSC nodes. See README.md in this folder for
+# what each alert means and what to look at when it fires.
+#
+# Every line marked "SET:" holds a value that depends on your network or your
+# nodes. The values given are a starting point for TSC mainnet.
+#
+# The counters below come from the Cosmos SDK telemetry package (go-metrics).
+# They have no _total suffix, they start from zero when the node restarts,
+# and a series that is not updated for prometheus-retention-time seconds
+# disappears and starts again from zero. So the rules use increase() and
+# rate(), and the "any increase" rules use this form:
+#
+#   (increase(m[15m]) > 0) or (m unless m offset 15m)
+#
+# The second half catches a series that first appeared in the last 15
+# minutes: increase() needs two samples, so it misses the first count of a
+# new series, and for these counters the first count is usually the only one.
+# Keep prometheus-retention-time in app.toml well above 15 minutes (a day is
+# a good value) or the rules will miss counts.
+
+groups:
+  - name: tsc-chain
+    rules:
+      - alert: TSCMetricsTargetDown
+        # A node, or its metrics port, does not answer the scrape. Every other
+        # rule for that node goes quiet while this one fires.
+        expr: up{job=~"tsc-app|tsc-cometbft"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} ({{ $labels.job }}) cannot be scraped"
+
+      - alert: TSCChainNotProducingBlocks
+        # CometBFT's own gauge (namespace "cometbft", subsystem "consensus").
+        # It has a chain_id label. Two minutes is many times the normal block
+        # time, so no new height means the chain, or this node, is stuck.
+        expr: changes(cometbft_consensus_height[2m]) == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "No new block on {{ $labels.instance }} ({{ $labels.chain_id }}) for 2 minutes"
+
+  - name: tsc-distro
+    rules:
+      - alert: TSCDistroDaysBehind
+        # A healthy chain is always some days behind: a date cannot finalize
+        # before its voting period and the minimum challenge window have
+        # passed after its end (on TSC mainnet 4 hours and 72 hours, so 3 to 4
+        # days behind is normal). The threshold is that normal value plus a
+        # margin.
+        expr: max by (instance, distribution_type) (distro_days_behind) > 5 # SET: normal days behind on your network, plus a margin
+        for: 2h # SET
+        labels:
+          severity: warning
+        annotations:
+          summary: "distro type {{ $labels.distribution_type }} is {{ $value }} days behind on {{ $labels.instance }}"
+
+      - alert: TSCDistroDateStale
+        # The first open date is STALE (a challenge was upheld) and waits for
+        # MsgResetDistribution.
+        expr: max by (instance, distribution_type) (distro_first_open_status{status="STALE"}) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "distro type {{ $labels.distribution_type }}: the first open date is stale and waits for a reset"
+
+      - alert: TSCDistroFirstOpenFinalizationBlocked
+        expr: max by (instance, distribution_type) (distro_first_open_finalization_blocked) == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "distro type {{ $labels.distribution_type }}: the first open date is blocked at finalization"
+
+      # Failures the chain logs or reports and carries on from. Nothing else
+      # shows them, so any count is worth a look.
+      - alert: TSCDistroLimitUnavailable
+        expr: (increase(distro_limit_unavailable[15m]) > 0) or (distro_limit_unavailable unless distro_limit_unavailable offset 15m)
+        labels:
+          severity: critical
+        annotations:
+          summary: "distro type {{ $labels.distribution_type }}: limit rules or summary check failed at {{ $labels.stage }} ({{ $labels.source }}, {{ $labels.reason }})"
+
+      - alert: TSCDistroSummaryCheckRefused
+        expr: (increase(distro_summary_check_refused{stage=~"tally|finalization"}[15m]) > 0) or (distro_summary_check_refused{stage=~"tally|finalization"} unless distro_summary_check_refused{stage=~"tally|finalization"} offset 15m)
+        labels:
+          severity: critical
+        annotations:
+          summary: "distro type {{ $labels.distribution_type }}: summary check refused at {{ $labels.stage }} ({{ $labels.reason }})"
+
+      - alert: TSCDistroFinalizationBlocked
+        expr: (increase(distro_finalization_blocked[15m]) > 0) or (distro_finalization_blocked unless distro_finalization_blocked offset 15m)
+        labels:
+          severity: critical
+        annotations:
+          summary: "distro type {{ $labels.distribution_type }}: a date was blocked at finalization ({{ $labels.reason }})"
+
+      - alert: TSCDistroRecordMismatch
+        expr: (increase(distro_record_mismatch[15m]) > 0) or (distro_record_mismatch unless distro_record_mismatch offset 15m)
+        labels:
+          severity: critical
+        annotations:
+          summary: "distro type {{ $labels.distribution_type }}: a {{ $labels.record }} record does not match its key"
+
+      - alert: TSCDistroStartupLimitRulesFailed
+        expr: (increase(distro_startup_limit_rules_failed[15m]) > 0) or (distro_startup_limit_rules_failed unless distro_startup_limit_rules_failed offset 15m)
+        labels:
+          severity: critical
+        annotations:
+          summary: "distro type {{ $labels.distribution_type }}: the start-up check of the limit rules failed ({{ $labels.reason }}) on {{ $labels.instance }}"
+
+      - alert: TSCDistroStartupLicenseTypeMissing
+        expr: (increase(distro_startup_license_type_missing[15m]) > 0) or (distro_startup_license_type_missing unless distro_startup_license_type_missing offset 15m)
+        labels:
+          severity: critical
+        annotations:
+          summary: "distro start-up check: license type {{ $labels.license_type }} is {{ $labels.reason }} on {{ $labels.instance }}"
+
+      - alert: TSCDistroTallyFailed
+        # approved and no_root are normal tally results; every other result
+        # means the tally could not be completed as it should.
+        expr: (increase(distro_tally_run{result!~"approved|no_root"}[15m]) > 0) or (distro_tally_run{result!~"approved|no_root"} unless distro_tally_run{result!~"approved|no_root"} offset 15m)
+        labels:
+          severity: critical
+        annotations:
+          summary: "distro type {{ $labels.distribution_type }}: tally result {{ $labels.result }}"
+
+      - alert: TSCDistroTypePaused
+        expr: max by (instance, distribution_type) (distro_type_paused) == 1
+        for: 6h # SET: how long a pause may last before someone should be told
+        labels:
+          severity: info
+        annotations:
+          summary: "distro type {{ $labels.distribution_type }} has been paused for more than 6 hours"
+
+      - alert: TSCDistroBeginBlockSlow
+        # Milliseconds. The summary covers the last 10 seconds of blocks.
+        expr: max by (instance) (begin_blocker{module="distro",quantile="0.99"}) > 500 # SET: milliseconds, well above what your nodes normally show
+        for: 10m # SET
+        labels:
+          severity: warning
+        annotations:
+          summary: "distro begin-block p99 is {{ $value }} ms on {{ $labels.instance }}"
+
+  - name: tsc-transactions
+    rules:
+      - alert: TSCFeeExemptRefusedSpike
+        # Zero-fee transactions refused in CheckTx, per second. A spike means
+        # someone is sending many zero-fee transactions that fail.
+        expr: sum by (instance, reason) (rate(feeexempt_refused{mode="check"}[5m])) > 1 # SET: refusals per second
+        for: 10m # SET
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} zero-fee transactions refused per second on {{ $labels.instance }} ({{ $labels.reason }})"
+
+      - alert: TSCHandlerPanics
+        # A handler that stops part-way, normally because the transaction ran
+        # out of gas. Some out-of-gas is normal, so this only fires on many.
+        expr: |
+          (
+              label_replace(sum by (instance, msg) (increase(distro_msg{result="panic"}[1h])), "module", "distro", "", "")
+            or
+              label_replace(sum by (instance, msg) (increase(tscdistro_msg{result="panic"}[1h])), "module", "tscdistro", "", "")
+            or
+              label_replace(sum by (instance, msg) (increase(lockup_msg{result="panic"}[1h])), "module", "lockup", "", "")
+          ) > 10
+        # SET: the number of panics per hour above which you want to know
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $value }} {{ $labels.module }} {{ $labels.msg }} handlers panicked in the last hour on {{ $labels.instance }}"
