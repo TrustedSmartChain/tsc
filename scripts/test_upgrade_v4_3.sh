@@ -24,7 +24,17 @@
 #      and message, and a Nano reward release is made by grant and
 #      MsgReleaseNanoRewards (x/tscdistro) and read back, also at past
 #      heights, and a wallet is held and released by grant and
-#      MsgHoldWallets / MsgReleaseWallets; the script fails on any miss.
+#      MsgHoldWallets / MsgReleaseWallets; the script fails on any miss;
+#   7. the v4.3 node runs with telemetry on (app.toml [telemetry], set
+#      before it starts), and after those transactions its Prometheus
+#      metrics are read once from the REST port
+#      (/metrics?format=prometheus) and checked: Prometheus text, the distro
+#      block step's timing and gauges, distro_msg and tscdistro_msg "ok"
+#      lines for messages this run sent, the tscdistro counters at the
+#      values its transactions imply, feeexempt_admitted at finalize for
+#      the zero-fee status updates, and no failure series and no "panic"
+#      result. The text is saved as metrics-v4.3.prom in the run directory.
+#      This is the only rehearsal that turns telemetry on.
 #
 # Usage:
 #   OLD_BINARY=/path/to/tscd-v4.2.0 bash scripts/test_upgrade_v4_3.sh
@@ -202,6 +212,89 @@ wait_for_height() {
 }
 vote_yes() { tx "$OLD_BINARY" "the validator votes yes" gov vote "$1" yes --from validator $FEES; }
 
+# telemetry_on turns on the app's Prometheus output in the node's app.toml:
+# [telemetry] enabled, with a retention above 0. The API server that serves
+# it is already on, at 127.0.0.1:$REST (--api.enable and the address above).
+METRICS_RETENTION=3600
+telemetry_on() {
+  A="$HOME_DIR/config/app.toml"
+  sed -e "/^\[telemetry\]/,/^\[/ s/^enabled = .*/enabled = true/" \
+      -e "/^\[telemetry\]/,/^\[/ s/^prometheus-retention-time = .*/prometheus-retention-time = $METRICS_RETENTION/" \
+      "$A" > "$A.tmp" && mv "$A.tmp" "$A"
+  T=$(sed -n '/^\[telemetry\]/,/^\[/p' "$A")
+  echo "$T" | grep -q '^enabled = true$' || die "could not turn telemetry on in $A"
+  echo "$T" | grep -q "^prometheus-retention-time = $METRICS_RETENTION\$" || die "could not set prometheus-retention-time in $A"
+  ok "app.toml [telemetry]: enabled = true, prometheus-retention-time = $METRICS_RETENTION"
+}
+
+# check_metrics reads the v4.3 node's Prometheus metrics once and checks
+# them against what this run did on v4.3. Labels are matched in any order.
+check_metrics() {
+  step "Prometheus metrics of the v4.3 node"
+  M="$RUN_DIR/metrics-v4.3.prom"
+  got=$(curl -s -o "$M" -w '%{http_code} %{content_type}' "http://127.0.0.1:$REST/metrics?format=prometheus") || die "could not fetch /metrics from port $REST"
+  [ "${got%% *}" = "200" ] || die "/metrics?format=prometheus answered $got"
+  case "${got#* }" in text/plain*) ;; *) die "/metrics?format=prometheus content type \"${got#* }\", expected Prometheus text" ;; esac
+  head -c1 "$M" | grep -q '[{[]' && die "/metrics?format=prometheus answered JSON (see $M)"
+  grep -q '^# TYPE ' "$M" || die "no \"# TYPE\" line in $M"
+  ok "$(wc -l < "$M" | tr -d ' ') lines of Prometheus text ($got), saved in $M"
+
+  # lines <name> [label=value...]: the samples of metric name having every
+  # label given.
+  lines() {
+    l=$(grep -E "^$1[{ ]" "$M" || true); shift
+    for lv in "$@"; do l=$(printf '%s\n' "$l" | grep -F "${lv%%=*}=\"${lv#*=}\"" || true); done
+    printf '%s' "$l"
+  }
+  # one <name> [label=value...]: exactly one sample; prints it.
+  one() {
+    l=$(lines "$@")
+    [ -n "$l" ] || die "no $* in $M"
+    [ "$(printf '%s\n' "$l" | wc -l | tr -d ' ')" = "1" ] || die "more than one $* in $M: $l"
+    printf '%s' "$l"
+  }
+  value() { echo "${1##* }"; }
+
+  l=$(one begin_blocker_count module=distro)
+  awk -v v="$(value "$l")" 'BEGIN { exit !(v + 0 > 0) }' || die "begin_blocker_count{module=\"distro\"} is not above 0: $l"
+  ok "$l"
+  for n in distro_days_behind distro_first_open_status; do
+    l=$(lines $n)
+    printf '%s\n' "$l" | grep -q 'distribution_type="' || die "no $n with a distribution_type in $M"
+    printf '%s\n' "$l" | sed 's/^/  ok: /'
+  done
+  # (one runs in a subshell: its die ends the script through set -e only
+  # when its output is assigned, as here.)
+  for m in AuthorizeVotingAgent AddTrustedMembers GrantAccess; do
+    l=$(one distro_msg msg=$m result=ok)
+    ok "$l"
+  done
+  for m in ReleaseNanoRewards HoldWallets ReleaseWallets; do
+    l=$(one tscdistro_msg msg=$m result=ok)
+    ok "$l"
+  done
+  # One pair newly released (the repeat releases nothing new), one wallet
+  # held and released.
+  for nv in tscdistro_nano_released:1 tscdistro_wallets_held:1 tscdistro_wallets_released:1; do
+    l=$(one "${nv%%:*}")
+    [ "$(value "$l")" = "${nv#*:}" ] || die "${nv%%:*} is $(value "$l"), expected ${nv#*:}: $l"
+    ok "$l"
+  done
+  # The three zero-fee status updates admitted on v4.3 (declared at 148000,
+  # 148001 and 700000 gas).
+  l=$(one feeexempt_admitted mode=finalize msg_type=/network.v1.MsgUpdateNodeStatus)
+  [ "$(value "$l")" = "3" ] || die "feeexempt_admitted at finalize is $(value "$l"), expected 3: $l"
+  ok "$l"
+  for n in distro_record_mismatch distro_finalization_blocked distro_limit_unavailable \
+           distro_startup_limit_rules_failed distro_startup_license_type_missing; do
+    [ -z "$(lines $n)" ] || die "$n in $M: $(lines $n)"
+  done
+  ok "no distro_record_mismatch, distro_finalization_blocked, distro_limit_unavailable, distro_startup_limit_rules_failed or distro_startup_license_type_missing series"
+  P=$(grep -E '^[a-z_]+_msg\{' "$M" | grep -F 'result="panic"' || true)
+  [ -z "$P" ] || die "a message handler panicked: $P"
+  ok "no *_msg line with result=\"panic\""
+}
+
 
 # ---------------------------------------------------------------------------
 step "Running v4.2.0"
@@ -256,6 +349,7 @@ fi
 # ---------------------------------------------------------------------------
 step "Running v4.3"
 
+telemetry_on
 start_node "$NEW_BIN" "$NEW_LOG"
 echo "pid $NODE_PID, log $NEW_LOG"
 wait_for_height $(( UPGRADE_HEIGHT + 3 )) 120 > /dev/null
@@ -263,6 +357,8 @@ ok "blocks continue past the upgrade height (at $(rpc_height))"
 
 VERIFY_LOG="$NEW_LOG"
 verify_upgrade
+
+check_metrics
 
 
 # ---------------------------------------------------------------------------
