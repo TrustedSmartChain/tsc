@@ -36,16 +36,16 @@ func (q Querier) NanoRewardReleases(ctx context.Context, req *types.QueryNanoRew
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "empty request")
 	}
-	var opts []func(*query.CollectionsPaginateOptions[collections.Pair[sdk.AccAddress, uint32]])
+	var opts []func(*query.CollectionsPaginateOptions[collections.Pair[sdk.AccAddress, string]])
 	if req.Operator != "" {
 		addr, _, err := q.canonical("operator", req.Operator)
 		if err != nil {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
-		opts = append(opts, query.WithCollectionPaginationPairPrefix[sdk.AccAddress, uint32](addr))
+		opts = append(opts, query.WithCollectionPaginationPairPrefix[sdk.AccAddress, string](addr))
 	}
 	releases, pageRes, err := query.CollectionPaginate(ctx, q.Releases, req.Pagination,
-		func(_ collections.Pair[sdk.AccAddress, uint32], r types.NanoRewardRelease) (types.NanoRewardRelease, error) {
+		func(_ collections.Pair[sdk.AccAddress, string], r types.NanoRewardRelease) (types.NanoRewardRelease, error) {
 			return r, nil
 		}, opts...)
 	if err != nil {

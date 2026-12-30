@@ -71,13 +71,13 @@ const (
 
 // Names this module shares with the distro and license modules.
 const (
-	// ActionRelease is TSC's own distro action, unscoped, that a
+	// ActionRelease is TSC's own distro action, with no scope, that a
 	// MsgReleaseNanoRewards signer must hold (D-18). The distro module's
 	// owner grants it like the module's own actions.
 	ActionRelease = "tsc.rewards.nano.release"
 
 	// ActionWalletHold and ActionWalletRelease are TSC's own distro
-	// actions, unscoped, that a MsgHoldWallets or a MsgReleaseWallets
+	// actions, with no scope, that a MsgHoldWallets or a MsgReleaseWallets
 	// signer must hold (D-26). They are separate: holding one does not allow
 	// the other. The distro module's owner grants them like the module's own
 	// actions.

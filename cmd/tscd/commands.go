@@ -33,6 +33,8 @@ import (
 	evmoscmd "github.com/cosmos/evm/client"
 	evmosserver "github.com/cosmos/evm/server"
 	srvflags "github.com/cosmos/evm/server/flags"
+
+	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 )
 
 // initCometBFTConfig helps to override default CometBFT Config values.
@@ -53,6 +55,13 @@ type CustomAppConfig struct {
 	EVM     evmosserverconfig.EVMConfig
 	JSONRPC evmosserverconfig.JSONRPCConfig
 	TLS     evmosserverconfig.TLSConfig
+
+	// Distro is the distro module's node options, the distro.queries
+	// section: the largest page of its paged queries and whether the node
+	// answers its Audit, TallyPreview and ChallengeSupport queries. Each
+	// node chooses its own; they never affect the chain. The app reads
+	// them at start (distrotypes.ReadQueryOptions).
+	Distro distrotypes.AppConfig `mapstructure:"distro"`
 }
 
 // initAppConfig helps to override default appConfig template and configs.
@@ -87,10 +96,14 @@ func initAppConfig(evmChainID uint64) (string, interface{}) {
 		EVM:     *evmCfg,
 		JSONRPC: *evmosserverconfig.DefaultJSONRPCConfig(),
 		TLS:     *evmosserverconfig.DefaultTLSConfig(),
+		Distro:  distrotypes.DefaultAppConfig(),
 	}
 
 	customAppTemplate := serverconfig.DefaultConfigTemplate
 	customAppTemplate += evmosserverconfig.DefaultEVMConfigTemplate
+	// The distro module's [distro.queries] section, with each option's
+	// default and what it does.
+	customAppTemplate += distrotypes.QueryOptionsTemplate
 
 	return customAppTemplate, customAppConfig
 }

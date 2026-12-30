@@ -56,14 +56,14 @@ func v4_3Addr(label string) string {
 	return sdk.AccAddress(h[:20]).String()
 }
 
-// v4_3TrustedMembers is two made-up trusted members, throwaway addresses no
-// test signs with, that tests add by MsgAddTrustedMembers after the upgrade
-// (addTrustedMembersByGrant or addTrustedMembersByAuthority). A function, as the address prefix is set
+// v4_3TrustedOperators is two made-up trusted operators, throwaway addresses no
+// test signs with, that tests add by MsgAddTrustedOperators after the upgrade
+// (addTrustedOperatorsByGrant or addTrustedOperatorsByAuthority). A function, as the address prefix is set
 // after package variables are.
-func v4_3TrustedMembers() []string {
+func v4_3TrustedOperators() []string {
 	return []string{
-		sdk.AccAddress([]byte("v4.3 trusted member 1")).String(),
-		sdk.AccAddress([]byte("v4.3 trusted member 2")).String(),
+		sdk.AccAddress([]byte("v4.3 trusted operator 1")).String(),
+		sdk.AccAddress([]byte("v4.3 trusted operator 2")).String(),
 	}
 }
 
@@ -244,34 +244,40 @@ func TestV4_3ReplacesTheDistroModule(t *testing.T) {
 	exported, err := chainApp.DistroKeeper.ExportGenesis(ctx)
 	require.NoError(t, err)
 	require.Empty(t, exported.Grants)
-	require.Empty(t, exported.TrustedMembers, "no trusted member: they are added by message after the upgrade")
+	require.Empty(t, exported.TrustedOperators, "no trusted operator: they are added by message after the upgrade")
 	require.Equal(t, 4*time.Hour, params.Approval.VotingPeriod)
 	require.Equal(t, 48*time.Hour, params.Finalization.ChallengePeriod)
 	require.Equal(t, 72*time.Hour, params.Finalization.MinChallengeWindow)
 	require.Equal(t, uint32(5), params.Voting.Agents.MaxVotesPerRound)
-	require.Equal(t, uint32(10), params.Voting.Agents.MaxChangesPerDay)
+	require.Equal(t, uint32(5), params.Voting.Agents.MaxChangesPerDay)
 	// Algorithm 2 from the first date, in the app's code; no algorithm 1,
 	// and none before the first date. Tree format
 	// version 1, in code (DistroTreeFormats).
 	dq := distrokeeper.NewQuerier(chainApp.DistroKeeper)
 	algs, err := dq.Algorithms(ctx, &distrotypes.QueryAlgorithmsRequest{})
 	require.NoError(t, err)
-	require.Len(t, algs.Entries, 1)
-	require.Equal(t, distrotypes.NormalizeAlgorithms(DistroAlgorithms(firstDay)), []distrotypes.Algorithm{algs.Entries[0].Algorithm}, "TSC's algorithm in code, in id order")
-	active, err := dq.ActiveAlgorithm(ctx, &distrotypes.QueryActiveAlgorithmRequest{Day: v4_3FirstDate})
+	require.Len(t, algs.Algorithms, 1)
+	alg := distrotypes.NormalizeAlgorithms(DistroAlgorithms(firstDay))[0]
+	require.Equal(t, distrotypes.AlgorithmView{Number: alg.Number, EffectiveDate: v4_3FirstDate, DistributionTypes: alg.DistributionTypes},
+		algs.Algorithms[0], "TSC's algorithm in code, in id order")
+	one, err := dq.Algorithm(ctx, &distrotypes.QueryAlgorithmRequest{Number: 2})
 	require.NoError(t, err)
-	require.Equal(t, uint32(2), active.Entry.Algorithm.Number)
-	_, err = dq.ActiveAlgorithm(ctx, &distrotypes.QueryActiveAlgorithmRequest{Day: distrotypes.DateFromDay(firstDay - 1)})
-	require.Error(t, err, "no algorithm before the first date")
+	require.Equal(t, algs.Algorithms[0], one.Algorithm)
+	rewardTypes := 0
+	for _, dt := range one.Algorithm.DistributionTypes {
+		rewardTypes += len(dt.RewardTypes)
+	}
+	require.Equal(t, 5, rewardTypes, "algorithm 2 defines TSC's five reward types")
 	_, err = dq.Algorithm(ctx, &distrotypes.QueryAlgorithmRequest{Number: 1})
 	require.Error(t, err, "no algorithm 1")
-	tf, err := dq.TreeFormatVersion(ctx, &distrotypes.QueryTreeFormatVersionRequest{Day: v4_3FirstDate})
+	_, err = dq.Allocations(ctx, &distrotypes.QueryAllocationsRequest{Date: distrotypes.DateFromDay(firstDay - 1)})
+	require.Error(t, err, "no algorithm before the first date")
+	al, err := dq.Allocations(ctx, &distrotypes.QueryAllocationsRequest{Date: v4_3FirstDate})
 	require.NoError(t, err)
-	require.Equal(t, uint32(1), tf.TreeFormatVersion)
-	require.True(t, tf.Supported)
-	rts, err := dq.RewardTypes(ctx, &distrotypes.QueryRewardTypesRequest{Algorithm: 2})
+	require.Equal(t, DistroAlgorithm, al.Algorithm)
+	tf, err := dq.TreeFormats(ctx, &distrotypes.QueryTreeFormatsRequest{})
 	require.NoError(t, err)
-	require.Len(t, rts.RewardTypes, 5, "algorithm 2 defines TSC's five reward types")
+	require.Equal(t, []distrotypes.TreeFormatView{{Number: 1, EffectiveDate: v4_3FirstDate}}, tf.TreeFormats, "version 1 from the first date")
 	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(ctx))
 
 	// The version map: distro is what the new module reports, 3 (its version
@@ -408,7 +414,8 @@ func voteThroughAgentsAndTally(t *testing.T, env *gaslessEnv, voters []string, v
 		require.NoError(t, err, "vote of %s", op)
 	}
 	env.nextBlock(time.Minute)
-	if env.ctx.BlockTime().Before(d.NextTallyTime) {
+	require.NotNil(t, d.NextTallyTime)
+	if env.ctx.BlockTime().Before(*d.NextTallyTime) {
 		env.nextBlock(d.NextTallyTime.Sub(env.ctx.BlockTime()) + time.Second)
 	}
 	env.nextBlock(5 * time.Second)
@@ -489,9 +496,12 @@ func (r distroRulesWithout) DistributionTypeAllocationForDay(distributionType st
 	return r.LimitRules.DistributionTypeAllocationForDay(distributionType, day)
 }
 
-// Where the stored distro account lacks a permission, or is not a module
+// Where the stored distro account's permissions are not exactly Minter (the
+// earlier build's Minter and Burner among them), or it is not a module
 // account at all, v4.3 rewrites it as the distro module account with Minter
-// and Burner, keeping its account number, sequence and balance.
+// only, keeping its account number, sequence and balance; an account that
+// already has exactly Minter is left as it is. Burner belongs to
+// distro_bonds, which the module's genesis sets up.
 func TestV4_3RewritesTheDistroModuleAccount(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -499,6 +509,12 @@ func TestV4_3RewritesTheDistroModuleAccount(t *testing.T) {
 	}{
 		{"minter only", func(base *authtypes.BaseAccount) sdk.AccountI {
 			return authtypes.NewModuleAccount(base, distrotypes.ModuleName, authtypes.Minter)
+		}},
+		{"minter and burner", func(base *authtypes.BaseAccount) sdk.AccountI {
+			return authtypes.NewModuleAccount(base, distrotypes.ModuleName, authtypes.Minter, authtypes.Burner)
+		}},
+		{"burner only", func(base *authtypes.BaseAccount) sdk.AccountI {
+			return authtypes.NewModuleAccount(base, distrotypes.ModuleName, authtypes.Burner)
 		}},
 		{"no permissions", func(base *authtypes.BaseAccount) sdk.AccountI {
 			return authtypes.NewModuleAccount(base, distrotypes.ModuleName)
@@ -524,8 +540,7 @@ func TestV4_3RewritesTheDistroModuleAccount(t *testing.T) {
 			macc, ok := acc.(sdk.ModuleAccountI)
 			require.True(t, ok, "%T", acc)
 			require.Equal(t, distrotypes.ModuleName, macc.GetName())
-			require.True(t, macc.HasPermission(authtypes.Minter))
-			require.True(t, macc.HasPermission(authtypes.Burner))
+			require.Equal(t, []string{authtypes.Minter}, macc.GetPermissions())
 			require.Equal(t, old.GetAccountNumber(), macc.GetAccountNumber())
 			require.Equal(t, uint64(7), macc.GetSequence())
 			require.Equal(t, balance, chainApp.BankKeeper.GetAllBalances(ctx, maddr))
@@ -542,7 +557,7 @@ func TestV4_3SetupIsOnTheUpgradeDay(t *testing.T) {
 }
 
 // With no account stored at the distro module address, v4.3 leaves the
-// distro module account stored with Minter and Burner, whether or not there
+// distro module account stored with Minter only, whether or not there
 // is a remainder to mint (the remainder mint or ReplaceEarlierModule creates
 // it); claims work afterwards.
 func TestV4_3WithNoDistroModuleAccount(t *testing.T) {
@@ -553,8 +568,7 @@ func TestV4_3WithNoDistroModuleAccount(t *testing.T) {
 		require.True(t, ok, "the distro module account is stored")
 		require.Equal(t, distrotypes.ModuleName, macc.GetName())
 		require.Equal(t, maddr, macc.GetAddress())
-		require.True(t, macc.HasPermission(authtypes.Minter))
-		require.True(t, macc.HasPermission(authtypes.Burner))
+		require.Equal(t, []string{authtypes.Minter}, macc.GetPermissions())
 	}
 	removeDistroAccount := func(t *testing.T, chainApp *ChainApp, ctx sdk.Context) {
 		t.Helper()
@@ -611,4 +625,58 @@ func TestV4_3ReadsRemovedParamsWithMaxSupply(t *testing.T) {
 	vm, err := chainApp.UpgradeKeeper.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), vm[distrotypes.ModuleName])
+}
+
+// v4.2 has no distro_bonds account. v4.3 sets it up, with Burner only,
+// through the distro module's genesis in ReplaceEarlierModule: when nothing
+// is stored at its address, and when an ordinary account holding coins is
+// stored there (anyone can send coins to the address before the upgrade),
+// which becomes the bond account with its account number, sequence and
+// balance and does not stop the upgrade.
+func TestV4_3SetsUpTheBondAccount(t *testing.T) {
+	baddr := authtypes.NewModuleAddress(distrotypes.BondAccountName)
+	for _, funded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ordinary account with coins %v", funded), func(t *testing.T) {
+			env, ctx, _ := setupV4_3(t)
+			chainApp := env.app
+			if acc := chainApp.AccountKeeper.GetAccount(ctx, baddr); acc != nil {
+				require.True(t, chainApp.BankKeeper.GetAllBalances(ctx, baddr).IsZero())
+				chainApp.AccountKeeper.RemoveAccount(ctx, acc)
+			}
+			require.Nil(t, chainApp.AccountKeeper.GetAccount(ctx, baddr))
+			coins := sdk.NewCoins(sdk.NewCoin(BaseDenom, math.NewInt(12_345)))
+			var number, sequence uint64
+			if funded {
+				// The bank keeper's own SendCoins, as a plain send to the
+				// address does: it stores an ordinary account there.
+				require.NoError(t, chainApp.BankKeeper.MintCoins(ctx, distrotypes.ModuleName, coins))
+				require.NoError(t, chainApp.BankKeeper.SendCoins(ctx, authtypes.NewModuleAddress(distrotypes.ModuleName), baddr, coins))
+				acc := chainApp.AccountKeeper.GetAccount(ctx, baddr)
+				require.NotNil(t, acc)
+				_, isModule := acc.(sdk.ModuleAccountI)
+				require.False(t, isModule, "setup: %T", acc)
+				require.NoError(t, acc.SetSequence(3))
+				chainApp.AccountKeeper.SetAccount(ctx, acc)
+				number, sequence = acc.GetAccountNumber(), 3
+			}
+
+			applyV4_3(t, chainApp, ctx)
+
+			macc, ok := chainApp.AccountKeeper.GetAccount(ctx, baddr).(sdk.ModuleAccountI)
+			require.True(t, ok, "the bond account is stored as a module account")
+			require.Equal(t, distrotypes.BondAccountName, macc.GetName())
+			require.Equal(t, []string{authtypes.Burner}, macc.GetPermissions())
+			if funded {
+				require.Equal(t, number, macc.GetAccountNumber())
+				require.Equal(t, sequence, macc.GetSequence())
+				require.Equal(t, coins, chainApp.BankKeeper.GetAllBalances(ctx, baddr))
+			} else {
+				require.True(t, chainApp.BankKeeper.GetAllBalances(ctx, baddr).IsZero())
+			}
+			dacc, ok := chainApp.AccountKeeper.GetAccount(ctx, authtypes.NewModuleAddress(distrotypes.ModuleName)).(sdk.ModuleAccountI)
+			require.True(t, ok)
+			require.Equal(t, []string{authtypes.Minter}, dacc.GetPermissions())
+			require.NoError(t, chainApp.DistroKeeper.CheckInvariants(ctx))
+		})
+	}
 }

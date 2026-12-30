@@ -130,7 +130,7 @@ func TestV4_3FirstDateSeveralDaysLater(t *testing.T) {
 	require.Len(t, evs, 1)
 	require.Equal(t, "2026-12-04", eventAttr(evs[0], "through_date"))
 	for _, dt := range chainApp.DistroKeeper.TypeDefinitions().List() {
-		require.Equal(t, dayOf(t, "2026-12-05"), dt.StartDay, dt.Id)
+		require.Equal(t, dayOf(t, "2026-12-05"), dt.FirstDay, dt.Id)
 	}
 	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(ctx))
 }
@@ -197,7 +197,7 @@ func TestV4_3RefusesBadReceivingAddress(t *testing.T) {
 }
 
 // The networks' values: mainnet refuses while its first date is unset, and
-// with one set its owner is its table entry and it has no trusted member; a
+// with one set its owner is its table entry and it has no trusted operator; a
 // network with no owner in the table refuses; mainnet's removed module must
 // have started on 2025-03-29. A table network whose removed module started
 // later (testnet's did, 2025-07-22; this one is the test's own) has a lower
@@ -222,7 +222,7 @@ func TestV4_3NetworkValues(t *testing.T) {
 		require.Equal(t, "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl", params.Owner)
 		gs, err := env.app.DistroKeeper.ExportGenesis(ctx)
 		require.NoError(t, err)
-		require.Empty(t, gs.TrustedMembers, "no trusted member on mainnet either: they are added by message on upgrade day")
+		require.Empty(t, gs.TrustedOperators, "no trusted operator on mainnet either: they are added by message on upgrade day")
 	})
 	t.Run("owner not set", func(t *testing.T) {
 		env, ctx, _ := setupV4_3(t)
@@ -284,7 +284,7 @@ func TestV4_3NetworkValues(t *testing.T) {
 		gs, err := chainApp.DistroKeeper.ExportGenesis(ctx)
 		require.NoError(t, err)
 		require.Empty(t, gs.Grants)
-		require.Empty(t, gs.TrustedMembers)
+		require.Empty(t, gs.TrustedOperators)
 		require.Equal(t, DistroParams().Voting, params.Voting, "the voter groups are DistroParams'")
 	})
 	// With the supply between the two, the upgrade would mint past the old
@@ -327,7 +327,7 @@ func TestV4_3PublicTestnetIsOutsideTheTable(t *testing.T) {
 		first := dayOf(t, v4_3FirstDate)
 		require.Equal(t, first, env.app.distroFirstDay, "the build's first date")
 		for _, dt := range env.app.DistroKeeper.TypeDefinitions().List() {
-			require.Equal(t, first, dt.StartDay, dt.Id)
+			require.Equal(t, first, dt.FirstDay, dt.Id)
 		}
 		n, ok := env.app.DistroKeeper.TypeDefinitions().AlgorithmFor(first)
 		require.True(t, ok)
@@ -381,10 +381,9 @@ func TestV4_3FirstDateOnUpgradeDay(t *testing.T) {
 	require.Len(t, evs, 1)
 	require.Equal(t, "2026-11-30", eventAttr(evs[0], "through_date"))
 	for _, dt := range chainApp.DistroKeeper.TypeDefinitions().List() {
-		require.Equal(t, upgradeDay, dt.StartDay, dt.Id)
-		s, err := chainApp.DistroKeeper.DistributionTypeStates.Get(ctx, dt.Id)
+		require.Equal(t, upgradeDay, dt.FirstDay, dt.Id)
+		s, err := chainApp.DistroKeeper.DistributionTypes.Get(ctx, dt.Id)
 		require.NoError(t, err)
-		require.Equal(t, upgradeDay, s.StartDay, dt.Id)
 		require.Equal(t, upgradeDay-1, s.LastFinalizedDay, dt.Id)
 	}
 	hasSnapshot := func(c sdk.Context) bool {
@@ -451,6 +450,6 @@ func TestV4_3FirstDateOnUpgradeDayAfterAnOldMint(t *testing.T) {
 	require.Empty(t, remainderMintEvents(ctx))
 	requireDistroStoresNoEmission(t, chainApp, ctx)
 	for _, dt := range chainApp.DistroKeeper.TypeDefinitions().List() {
-		require.Equal(t, dayOf(t, v4_3UpgradeDate), dt.StartDay, dt.Id)
+		require.Equal(t, dayOf(t, v4_3UpgradeDate), dt.FirstDay, dt.Id)
 	}
 }

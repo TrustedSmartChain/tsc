@@ -481,13 +481,13 @@ NR=$(Q tscdistro releases | jq -c '.releases // []')
 [ "$NR" = "[]" ] || die "Nano reward releases after the upgrade: $NR"
 ok "no Nano reward release"
 CONFIG_GROUPS=$(Q distro config | jq -c '.config.voting.groups')
-GOT_GROUPS=$(echo "$CONFIG_GROUPS" | jq -c '{license:[(.license.enabled // false),.license.threshold],validator:[(.validator.enabled // false),.validator.threshold],stakeholder:[(.stakeholder.enabled // false),.stakeholder.threshold],trusted:[(.trusted.enabled // false),.trusted.threshold]}')
-[ "$GOT_GROUPS" = '{"license":[false,"0.000000000000000000"],"validator":[true,"0.510000000000000000"],"stakeholder":[false,"0.000000000000000000"],"trusted":[true,"0.510000000000000000"]}' ] || die "distro voter groups: $GOT_GROUPS"
-TM=$(Q distro trusted-members | jq -r '.members // [] | join(",")')
-[ -z "$TM" ] || die "the upgrade seeded distro trusted members: $TM"
+GOT_GROUPS=$(echo "$CONFIG_GROUPS" | jq -c '{license:[(.license.enabled // false),.license.threshold],validator:[(.validator.enabled // false),.validator.threshold],stakeholder:[(.stakeholder.enabled // false),.stakeholder.threshold],trusted_operator:[(.trusted_operator.enabled // false),.trusted_operator.threshold]}')
+[ "$GOT_GROUPS" = '{"license":[false,"0.000000000000000000"],"validator":[true,"0.510000000000000000"],"stakeholder":[false,"0.000000000000000000"],"trusted_operator":[true,"0.510000000000000000"]}' ] || die "distro voter groups: $GOT_GROUPS"
+TM=$(Q distro trusted-operators | jq -r '.operators // [] | join(",")')
+[ -z "$TM" ] || die "the upgrade seeded distro trusted operators: $TM"
 Q distro params | jq -e '.params.challenges.bond.denom == "aTSC" and .params.challenges.bond.amount == "100000000000000000000"' > /dev/null \
   || die "the distro challenge bond is not 100 TSC"
-ok "distro voter groups $GOT_GROUPS; no trusted member (added by message after the upgrade); bond 100 TSC"
+ok "distro voter groups $GOT_GROUPS; no trusted operator (added by message after the upgrade); bond 100 TSC"
 # The x/network Params query returns the figures the old node software reads
 # (FeeExemptLegacyGas and FeeExemptLegacyMsgs), though the store holds them no
 # longer.
@@ -526,7 +526,7 @@ if [ "$MIDNIGHT" = "true" ]; then
   done
   SNAP=$(Q distro snapshot "$FIRST_DATE" | jq -c .)
   echo "$SNAP" | jq -e ".snapshot.height == \"$(( MH - 1 ))\" or .snapshot.height == $(( MH - 1 ))" > /dev/null || die "snapshot of $FIRST_DATE: $SNAP"
-  DISTS=$(Q distro distributions | jq -c '[.distributions[] | {t: .distribution_type, d: .day, s: .status}]')
+  DISTS=$(Q distro distributions | jq -c '[.distributions[] | {t: .distribution_type, d: .date, s: .status}]')
   measure "  snapshot $SNAP; distributions $DISTS"
   echo "$DISTS" | jq -e 'length == 2' > /dev/null || die "distributions after midnight: $DISTS"
   ok "the first date's snapshot is height $(( MH - 1 )) and both types' distributions exist"

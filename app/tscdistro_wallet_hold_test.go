@@ -173,8 +173,8 @@ func TestV4_3WalletHoldClaims(t *testing.T) {
 	env, ctx, _ := setupV4_3At(t, upgradeDate, time.Time{})
 	chainApp := env.app
 	applyV4_3(t, chainApp, ctx)
-	member := v4_3Addr("wallet hold trusted member")
-	addTrustedMembersByGrant(t, chainApp, ctx, v4_3Addr("wallet hold operator"), member)
+	member := v4_3Addr("wallet hold trusted operator")
+	addTrustedOperatorsByGrant(t, chainApp, ctx, v4_3Addr("wallet hold operator"), member)
 	env.nextBlock(5 * time.Second)
 
 	held, free := sdk.AccAddress([]byte("wallet hold claimant")), sdk.AccAddress([]byte("wallet free claimant"))
@@ -226,7 +226,7 @@ func TestV4_3WalletHoldClaims(t *testing.T) {
 		}
 		root, aunts := sparseRewardsTree(t, 2, leaves)
 		for i := range 2 {
-			it := distrotypes.ClaimItem{DistributionType: ds.typ, Day: ds.date, Index: uint64(i),
+			it := distrotypes.ClaimItem{DistributionType: ds.typ, Date: ds.date, Index: uint64(i),
 				Recipient: recipients[i].String(), RewardType: ds.types[i], Amount: ds.amounts[i]}
 			for _, w := range aunts[uint64(i)] {
 				it.Proof = append(it.Proof, w.Bytes())
@@ -278,8 +278,10 @@ func TestV4_3WalletHoldClaims(t *testing.T) {
 		for _, ds := range dists {
 			if ds.date == date {
 				vote(ds)
-				if nt := get(ds).NextTallyTime; nt.After(last) {
-					last = nt
+				nt := get(ds).NextTallyTime
+				require.NotNil(t, nt, "%s %s", ds.typ, ds.date)
+				if nt.After(last) {
+					last = *nt
 				}
 			}
 		}
@@ -292,8 +294,10 @@ func TestV4_3WalletHoldClaims(t *testing.T) {
 	}
 	var last time.Time
 	for _, ds := range dists {
-		if e := get(ds).ChallengePeriodEndTime; e.After(last) {
-			last = e
+		e := get(ds).ChallengePeriodEndTime
+		require.NotNil(t, e, "%s %s", ds.typ, ds.date)
+		if e.After(last) {
+			last = *e
 		}
 	}
 	runTo(last.Add(time.Minute))
@@ -341,7 +345,7 @@ func TestV4_3WalletHoldClaims(t *testing.T) {
 	var heldItems, freeItems []distrotypes.ClaimItem
 	for _, ds := range dists {
 		heldItems = append(heldItems, ds.items[0])
-		if ds.items[1].DistributionType != paidEarly.DistributionType || ds.items[1].Day != paidEarly.Day {
+		if ds.items[1].DistributionType != paidEarly.DistributionType || ds.items[1].Date != paidEarly.Date {
 			freeItems = append(freeItems, ds.items[1])
 		}
 	}
@@ -349,7 +353,7 @@ func TestV4_3WalletHoldClaims(t *testing.T) {
 	for _, it := range heldItems {
 		cctx, _ := env.ctx.CacheContext()
 		_, err := claim(cctx, nil, it)
-		require.ErrorIs(t, err, distrotypes.ErrClaimIneligible, "%s %s", it.DistributionType, it.Day)
+		require.ErrorIs(t, err, distrotypes.ErrClaimIneligible, "%s %s", it.DistributionType, it.Date)
 		require.ErrorContains(t, err, walletHold)
 		// The Nano reasons do not skip it.
 		_, err = claim(cctx, []string{tscdistrotypes.ReasonTooEarly, tscdistrotypes.ReasonNotReleased}, it)
@@ -377,9 +381,12 @@ func TestV4_3WalletHoldClaims(t *testing.T) {
 			freeWant = freeWant.Add(all[i].Amount)
 		}
 	}
-	require.Equal(t, freeWant.String(), res.AmountPaid.Amount.String())
+	require.Equal(t, freeWant.String(), res.PaidTotal.Amount.String())
 	require.Equal(t, freeBefore.Add(freeWant).String(), env.balance(free).String())
 	require.Equal(t, heldBefore.String(), env.balance(held).String(), "nothing paid to the held wallet")
+	// The module closes a distribution at the end of the block in which its
+	// last reward is paid (its EndBlock), never in the claim itself.
+	require.NoError(t, chainApp.DistroKeeper.EndBlock(env.ctx))
 	for _, ds := range dists {
 		require.Equal(t, distrotypes.StatusFinalized, get(ds).Status, "a date with a held reward does not close")
 	}
@@ -396,6 +403,10 @@ func TestV4_3WalletHoldClaims(t *testing.T) {
 		heldWant = heldWant.Add(heldItems[i].Amount)
 	}
 	require.Equal(t, heldBefore.Add(heldWant).String(), env.balance(held).String())
+	for _, ds := range dists {
+		require.Equal(t, distrotypes.StatusFinalized, get(ds).Status, "closed at the end of the block, not by the claim: %s %s", ds.typ, ds.date)
+	}
+	require.NoError(t, chainApp.DistroKeeper.EndBlock(env.ctx))
 	for _, ds := range dists {
 		require.Equal(t, distrotypes.StatusClosed, get(ds).Status, "%s %s", ds.typ, ds.date)
 	}

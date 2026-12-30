@@ -217,10 +217,10 @@ func TestDistroTallySummaryCheckRefusesRoot(t *testing.T) {
 	snap, err := chainApp.DistroKeeper.Snapshots.Get(env.ctx, day)
 	require.NoError(t, err)
 
-	// Every validator and the one trusted member vote for one root, whose
+	// Every validator and the one trusted operator vote for one root, whose
 	// staking.validator is one aTSC over its limit.
-	member := v4_3Addr("summary check trusted member")
-	require.NoError(t, chainApp.DistroKeeper.TrustedMembers.Set(env.ctx, member))
+	member := v4_3Addr("summary check trusted operator")
+	require.NoError(t, chainApp.DistroKeeper.TrustedOperators.Set(env.ctx, member))
 	vals, err := chainApp.StakingKeeper.GetBondedValidatorsByPower(env.ctx)
 	require.NoError(t, err)
 	voters := []string{member}
@@ -253,14 +253,16 @@ func TestDistroTallySummaryCheckRefusesRoot(t *testing.T) {
 	// TSC's check is on for the tally.
 	*on = true
 	var events []abci.Event
-	if env.ctx.BlockTime().Before(d.NextTallyTime) {
+	require.NotNil(t, d.NextTallyTime)
+	if env.ctx.BlockTime().Before(*d.NextTallyTime) {
 		events = append(events, nextBlockEvents(env, d.NextTallyTime.Sub(env.ctx.BlockTime())+time.Second)...)
 	}
 	events = append(events, nextBlockEvents(env, 5*time.Second)...)
 	events = append(events, nextBlockEvents(env, 5*time.Second)...)
-	rec, err := chainApp.DistroKeeper.TallyRecords.Get(env.ctx, collections.Join3(DistroTypeStaking, day, uint32(1)))
+	rec, err := chainApp.DistroKeeper.Tallies.Get(env.ctx, collections.Join3(DistroTypeStaking, day, uint32(1)))
 	require.NoError(t, err, "the tally ran")
 	require.False(t, rec.Approved, "a root TSC's summary check refuses is not approved")
+	require.Equal(t, []string{distrotypes.TallySummaryCheck}, rec.BlockedReasons, "the tally records why")
 	d, err = chainApp.DistroKeeper.Distributions.Get(env.ctx, key)
 	require.NoError(t, err)
 	require.Equal(t, distrotypes.StatusVoting, d.Status)
@@ -274,8 +276,9 @@ func TestDistroTallySummaryCheckRefusesRoot(t *testing.T) {
 		for _, a := range e.Attributes {
 			attrs[a.Key] = a.Value
 		}
-		if attrs[distrotypes.AttributeKeyDistributionType] == DistroTypeStaking && attrs[distrotypes.AttributeKeyDay] == v4_3FirstDate {
+		if attrs[distrotypes.AttributeKeyDistributionType] == DistroTypeStaking && attrs[distrotypes.AttributeKeyDate] == v4_3FirstDate {
 			limitChecks = append(limitChecks, attrs[distrotypes.AttributeKeyLimitCheck])
+			require.Equal(t, distrotypes.TallySummaryCheck, attrs[distrotypes.AttributeKeyBlockedReasons], "the tally_run event says why the root does not qualify")
 		}
 	}
 	require.Equal(t, []string{distrotypes.LimitCheckSummaryCheck}, limitChecks, "the tally_run event says why the root does not qualify")

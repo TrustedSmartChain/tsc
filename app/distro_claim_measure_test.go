@@ -84,7 +84,7 @@ func measureFullClaim(t *testing.T, rewardCount uint64, wantAunts int) (uint64, 
 			Day: uint64(day), Index: idx, Recipient: w, RewardTypeID: merkle.TypeIDWord(DistroRewardNodeTrust),
 			Amount: amount.BigInt(),
 		}
-		items[i] = distrotypes.ClaimItem{DistributionType: DistroTypeNetwork, Day: measureVoteDate, Index: idx,
+		items[i] = distrotypes.ClaimItem{DistributionType: DistroTypeNetwork, Date: measureVoteDate, Index: idx,
 			Recipient: recipient.String(), RewardType: DistroRewardNodeTrust, Amount: amount}
 	}
 	root, aunts := sparseRewardsTree(t, rewardCount, leaves)
@@ -108,9 +108,9 @@ func measureFullClaim(t *testing.T, rewardCount uint64, wantAunts int) (uint64, 
 	require.NoError(t, err)
 
 	// The launch groups approve it: every validator and the one trusted
-	// member vote for its root.
-	member := v4_3Addr("claim measure trusted member")
-	require.NoError(t, chainApp.DistroKeeper.TrustedMembers.Set(env.ctx, member))
+	// operator vote for its root.
+	member := v4_3Addr("claim measure trusted operator")
+	require.NoError(t, chainApp.DistroKeeper.TrustedOperators.Set(env.ctx, member))
 	vals, err := chainApp.StakingKeeper.GetBondedValidatorsByPower(env.ctx)
 	require.NoError(t, err)
 	voters := []string{member}

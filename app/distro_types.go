@@ -96,9 +96,10 @@ func DistroChallengeBond() sdk.Coin {
 // (larger batches for the claim service), 1 finalization per type per
 // block (one date of each type per block, even in a backlog) and the voter
 // groups (DistroVoterGroups), and the maximum supply, 21,000,000 TSC
-// (DistroMaxSupply). Claim chunks are kept (the module's default, D-188).
-// max_prune_per_block is still to decide in the design (the module's Q-54)
-// and keeps the module's default, 500.
+// (DistroMaxSupply). Nothing is pruned: votes, vote counters and claim
+// chunks are all kept (the module's defaults). pruning.max_records_per_block
+// is still to decide in the design (the module's Q-54) and keeps the
+// module's default, 500.
 //
 // There is no supply setting besides the maximum: the module checks every
 // paying claim's aTSC supply against the schedule's total through the day
@@ -126,11 +127,15 @@ func DistroConfig() distrotypes.Config {
 			Resume:    distrotypes.ExtensionRange{Min: 6 * time.Hour, Max: 7 * distrotypes.Day},
 		},
 		Limits: distrotypes.LimitsConfig{
+			MaxChallengeSummaryBytes: 512,
 			MaxEvidenceSummaryBytes:  1024,
-			MaxEvidenceAdditions:     10,
-			MaxReasonBytes:           512,
-			MaxImplementationIdBytes: 32,
-			MaxUriBytes:              256,
+			// Every evidence entry of a challenge, the one given at filing
+			// included.
+			MaxEvidenceEntries: 10,
+			// A ruling's resolution summary.
+			MaxResolutionSummaryBytes: 512,
+			MaxImplementationIdBytes:  32,
+			MaxUriBytes:               256,
 			// Up to 2^32 (about 4.3 billion) leaves per distribution.
 			MaxProofDepth: 32,
 			// Larger claim batches, for the claim service.
@@ -143,12 +148,18 @@ func DistroConfig() distrotypes.Config {
 		Performance: distrotypes.PerformanceConfig{
 			// One date of each type per block, even in a backlog.
 			MaxFinalizationsPerBlock: 1,
-			// To decide in the design (the module's Q-54); the module's
-			// default.
-			MaxPrunePerBlock: 500,
-			// Claim chunks are kept after a date closes (the module's
-			// default, D-188).
-			PruneClaimChunks: false,
+		},
+		// Nothing is pruned (the module's defaults): votes, vote counters
+		// and claim chunks are kept after a date is finalized or closed.
+		// The interval and the most records a block prunes are the module's
+		// defaults; max_records_per_block is to decide in the design (the
+		// module's Q-54).
+		Pruning: distrotypes.PruningConfig{
+			Votes:              false,
+			VoteCounters:       false,
+			ClaimChunks:        false,
+			Interval:           10,
+			MaxRecordsPerBlock: 500,
 		},
 		// The maximum supply, the same on every chain.
 		Supply: distrotypes.SupplyConfig{MaxSupply: DistroMaxSupply},
@@ -165,18 +176,18 @@ func DistroConfig() distrotypes.Config {
 // module's D-202). At launch the validators and the trusted operators vote
 // (TSC design decision D-10): a date is approved only when both groups'
 // thresholds are met. The thresholds are TSC design decisions D-11 (51% of
-// validator power) and D-25 (51% of the trusted members). The license and
+// validator power) and D-25 (51% of the trusted operators). The license and
 // stakeholder groups are disabled, so their thresholds are 0 (the module's
 // D-156), and a disabled license group has nothing else set: no weights and
 // a cap of 0 (D-202). D-6 and D-7 hold the weights (a Trust license 1, a
 // Nano license 0.05) and the cap (200 per holder) for when an upgrade
 // enables the license group.
 //
-// No trusted member is set in code or by the upgrade, on any chain. The
-// members are added by MsgAddTrustedMembers after the upgrade; their
+// No trusted operator is set in code or by the upgrade, on any chain. The
+// operators are added by MsgAddTrustedOperators after the upgrade; their
 // addresses are deliberately kept out of this repository (the owner's
-// decision, 2026-12-09). Until they are added, the trusted group, enabled
-// with no members, approves no root.
+// decision, 2026-12-09). Until they are added, the trusted operator group,
+// enabled with no operators, approves no root.
 func DistroVoterGroups() distrotypes.VoterGroups {
 	return distrotypes.VoterGroups{
 		// Disabled at launch (D-10), with no weights and no cap (D-202).
@@ -191,9 +202,9 @@ func DistroVoterGroups() distrotypes.VoterGroups {
 		Validator: &distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
 		// Disabled at launch (D-10).
 		Stakeholder: &distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
-		// 51% of the current trusted members (D-25): with five members,
+		// 51% of the current trusted operators (D-25): with five operators,
 		// three must vote for the root.
-		Trusted: &distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
+		TrustedOperator: &distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
 	}
 }
 
@@ -252,12 +263,17 @@ func DistroAlgorithms(firstDay uint32) []distrotypes.Algorithm {
 	}}
 }
 
-// DistroTreeFormats is TSC's SDK Tree Format version for each date (the
-// module's D-173): version 1 for every date, the only version the module
-// supports today. Which version a date uses is in TSC's code and changes
-// only with a software upgrade; an upgrade that schedules a new version
-// should start it far enough ahead for operators to update their apps.
-var DistroTreeFormats = distrotypes.OneTreeFormat(1)
+// DistroTreeFormats is TSC's list of SDK Tree Format versions (the module's
+// D-173): version 1 from firstDay, the chain's first date (distroFirstDay),
+// and the only version the module supports today. The list starts on the
+// first date the module handles, as the keeper requires. Which version a
+// date uses is in TSC's code and changes only with a software upgrade, which
+// adds an entry with a later effective date and never removes one; an
+// upgrade that schedules a new version should start it far enough ahead for
+// operators to update their apps.
+func DistroTreeFormats(firstDay uint32) distrotypes.TreeFormats {
+	return distrotypes.TreeFormats{{Number: 1, EffectiveDay: firstDay}}
+}
 
 // distroConsensusVersionOffset is added to the distro module's own
 // consensus version (1) in the version it reports, so TSC's distro reports
@@ -321,8 +337,11 @@ func DistroParams() distrotypes.Params {
 		},
 		Voting: distrotypes.VotingParams{
 			Agents: distrotypes.VotingAgentParams{
-				MaxPerOperator:   5,
-				MaxChangesPerDay: 10,
+				MaxPerOperator: 5,
+				// Counts only zero-fee changes; TSC charges the normal fee
+				// for voting agent messages, so it has no effect while it
+				// does (the TSC design's Technical reference, section 2).
+				MaxChangesPerDay: 5,
 				MaxVotesPerRound: 5,
 			},
 			// The voter groups are coded config, not params
@@ -389,28 +408,23 @@ func (m distroModuleBasic) ValidateGenesis(cdc codec.JSONCodec, txConfig client.
 		return err
 	}
 	// Every grant's form (canonical grantee, no duplicate), then TSC's own
-	// actions' scopes; the module checks the other grants.
+	// actions, which take no scope, as no action of the module does; the
+	// module checks the other grants.
 	if err := accesstypes.ValidateGrants(gs.Grants); err != nil {
 		return fmt.Errorf("distro genesis validation: %w", err)
 	}
-	network := make(map[string]distrotypes.NetworkAction)
+	network := make(map[string]bool)
 	for _, a := range DistroNetworkActions() {
-		network[a.Name] = a
+		network[a.Name] = true
 	}
 	own := make([]accesstypes.Grant, 0, len(gs.Grants))
 	for _, g := range gs.Grants {
-		a, ok := network[g.Action]
-		if !ok {
+		if !network[g.Action] {
 			own = append(own, g)
 			continue
 		}
-		if !a.Scoped && g.Scope != "" {
-			return fmt.Errorf("distro genesis validation: action %q is module-wide: scope must be empty, got %q", g.Action, g.Scope)
-		}
-		if a.Scoped {
-			if err := distrotypes.ValidateDistributionTypeID(g.Scope); err != nil {
-				return fmt.Errorf("distro genesis validation: action %q must name a distribution type, got %q", g.Action, g.Scope)
-			}
+		if g.Scope != "" {
+			return fmt.Errorf("distro genesis validation: grant of %q to %s has the scope %q: the module's actions take no scope", g.Action, g.Grantee, g.Scope)
 		}
 	}
 	gs.Grants = own
@@ -421,15 +435,16 @@ func (m distroModuleBasic) ValidateGenesis(cdc codec.JSONCodec, txConfig client.
 }
 
 // DistroNetworkActions is TSC's own distro actions, which the app passes the
-// distro keeper (the module's D-182), all unscoped:
+// distro keeper (the module's D-182). Like every action of the module they
+// take no scope:
 // tsc.rewards.nano.release, which a MsgReleaseNanoRewards signer must hold
 // (D-18), and tsc.rewards.wallet.hold and tsc.rewards.wallet.release, which
 // a MsgHoldWallets or a MsgReleaseWallets signer must hold (D-26). The
 // distro owner grants them like the module's own actions.
 func DistroNetworkActions() []distrotypes.NetworkAction {
 	return []distrotypes.NetworkAction{
-		{Name: tscdistrotypes.ActionRelease, Scoped: false},
-		{Name: tscdistrotypes.ActionWalletHold, Scoped: false},
-		{Name: tscdistrotypes.ActionWalletRelease, Scoped: false},
+		{Name: tscdistrotypes.ActionRelease},
+		{Name: tscdistrotypes.ActionWalletHold},
+		{Name: tscdistrotypes.ActionWalletRelease},
 	}
 }

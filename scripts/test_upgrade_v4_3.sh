@@ -20,7 +20,7 @@
 #      tscdistro store as it loads the last v4.2 commit, applies the
 #      upgrade and keeps producing blocks;
 #   6. the result is checked against what the handler must leave (see the
-#      "Verifying" steps), the launch-day trusted members are added by grant
+#      "Verifying" steps), the launch-day trusted operators are added by grant
 #      and message, and a Nano reward release is made by grant and
 #      MsgReleaseNanoRewards (x/tscdistro) and read back, also at past
 #      heights, and a wallet is held and released by grant and
@@ -255,9 +255,14 @@ check_metrics() {
   }
   value() { echo "${1##* }"; }
 
-  l=$(one begin_blocker_count module=distro)
-  awk -v v="$(value "$l")" 'BEGIN { exit !(v + 0 > 0) }' || die "begin_blocker_count{module=\"distro\"} is not above 0: $l"
-  ok "$l"
+  # The distro module's begin- and end-block steps both run (its end-block
+  # step closes fully paid dates; the app runs it after the Governance
+  # Module).
+  for b in begin_blocker_count end_blocker_count; do
+    l=$(one $b module=distro)
+    awk -v v="$(value "$l")" 'BEGIN { exit !(v + 0 > 0) }' || die "$b{module=\"distro\"} is not above 0: $l"
+    ok "$l"
+  done
   for n in distro_days_behind distro_first_open_status; do
     l=$(lines $n)
     printf '%s\n' "$l" | grep -q 'distribution_type="' || die "no $n with a distribution_type in $M"
@@ -265,7 +270,7 @@ check_metrics() {
   done
   # (one runs in a subshell: its die ends the script through set -e only
   # when its output is assigned, as here.)
-  for m in AuthorizeVotingAgent AddTrustedMembers GrantAccess; do
+  for m in AuthorizeVotingAgent AddTrustedOperators GrantAccess; do
     l=$(one distro_msg msg=$m result=ok)
     ok "$l"
   done
@@ -286,10 +291,11 @@ check_metrics() {
   [ "$(value "$l")" = "3" ] || die "feeexempt_admitted at finalize is $(value "$l"), expected 3: $l"
   ok "$l"
   for n in distro_record_mismatch distro_finalization_blocked distro_limit_unavailable \
+           distro_closing_blocked distro_claim_chunks_kept \
            distro_startup_limit_rules_failed distro_startup_license_type_missing; do
     [ -z "$(lines $n)" ] || die "$n in $M: $(lines $n)"
   done
-  ok "no distro_record_mismatch, distro_finalization_blocked, distro_limit_unavailable, distro_startup_limit_rules_failed or distro_startup_license_type_missing series"
+  ok "no distro_record_mismatch, distro_finalization_blocked, distro_limit_unavailable, distro_closing_blocked, distro_claim_chunks_kept, distro_startup_limit_rules_failed or distro_startup_license_type_missing series"
   P=$(grep -E '^[a-z_]+_msg\{' "$M" | grep -F 'result="panic"' || true)
   [ -z "$P" ] || die "a message handler panicked: $P"
   ok "no *_msg line with result=\"panic\""

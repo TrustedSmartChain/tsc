@@ -306,9 +306,10 @@ func TestDistroVoteMeasure(t *testing.T) {
 			first := env.measureDeliver(sizes, agent, unordered, env.maxVote(agent.addr, name+" first"))
 			changed := env.measureDeliver(sizes, agent, unordered, env.maxVote(agent.addr, name+" changed"))
 
-			// The same root from a second agent after the first agent's node
-			// is deactivated: the duplicate rule reads the standing vote's
-			// voting agent and node to find it no longer counts.
+			// A new root from a second agent of the same operator after the
+			// first agent's node is deactivated: it replaces the operator's
+			// vote. (The same root again is a duplicate whatever became of
+			// the agent that sent it: the module's T-65, D-221.)
 			second := kt.gen()
 			env.activateAgent(operator, second.addr, longNodeType)
 			node, err := env.app.NetworkKeeper.Nodes.Get(env.ctx, agent.addr.String())
@@ -316,15 +317,15 @@ func TestDistroVoteMeasure(t *testing.T) {
 			node.Status = networktypes.NodeDeactivated
 			require.NoError(t, env.app.NetworkKeeper.Nodes.Set(env.ctx, agent.addr.String(), node))
 			env.nextBlock(time.Second)
-			replaced := env.measureDeliver(sizes, second, unordered, env.maxVote(second.addr, name+" changed"))
+			replaced := env.measureDeliver(sizes, second, unordered, env.maxVote(second.addr, name+" second"))
 			lastAgent[kt.name] = second
 
 			for _, c := range []measureCost{first, changed, replaced} {
 				worst.atLeast(c.less(base[unordered]))
 			}
 			txs = append(txs, measured{name + " first vote", first}, measured{name + " changed vote", changed},
-				measured{name + " replacing an invalid vote", replaced})
-			t.Logf("%s largest vote: first %d gas %d B; changed %d gas %d B; replacing an invalid vote %d gas %d B",
+				measured{name + " from a second agent", replaced})
+			t.Logf("%s largest vote: first %d gas %d B; changed %d gas %d B; from a second agent %d gas %d B",
 				name, first.gas, first.bytes, changed.gas, changed.bytes, replaced.gas, replaced.bytes)
 		}
 	}

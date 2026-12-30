@@ -60,9 +60,6 @@
           "Params": "DistroParams",
           "Actions": "DistroActions",
           "Grants": "DistroGrants",
-          "GrantsByGrantee": "DistroGrantsByGrantee",
-          "GrantsByScope": "DistroGrantsByScope",
-          "Can": "DistroCan",
           "Vote": "DistroVoteRecord"
         }
       }

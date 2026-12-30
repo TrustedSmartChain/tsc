@@ -441,7 +441,9 @@ for h in $(seq "$EXPORT_HEIGHT" $(( EXPORT_HEIGHT + 4 ))); do
   done
 done
 ok "a fresh four-node network from the export produced heights $EXPORT_HEIGHT to $(( EXPORT_HEIGHT + 4 )) with the same app hashes"
-EXP_TYPES=$("$NEW_BIN" q distro distribution-types --node "tcp://127.0.0.1:$(port 5 57)" -o json | jq -c '[.distribution_types[] | {id, last_finalized_day}]')
+EXP_TYPES=$("$NEW_BIN" q distro distribution-types --node "tcp://127.0.0.1:$(port 5 57)" -o json | jq -c '[.distribution_types[] | {id, last_finalized_date}]')
+WANT_EXP_TYPES=$(jq -nc --arg d "$(day_to_date $(( FIRST_DAY - 1 )))" '[{id: "network", last_finalized_date: $d}, {id: "staking", last_finalized_date: $d}]')
+[ "$EXP_TYPES" = "$WANT_EXP_TYPES" ] || die "the exported network's distribution types: $EXP_TYPES, expected $WANT_EXP_TYPES"
 ok "the exported network's distribution types: $EXP_TYPES"
 for j in 5 6 7 8; do stop "$j"; done
 

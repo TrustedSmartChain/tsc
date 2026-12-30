@@ -16,8 +16,12 @@ option go_package = "github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types";
 message NanoRewardRelease {
   // operator is the operator whose rewards are released.
   string operator = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
-  // hold_start_date is the released start date, as a Unix day number.
-  uint32 hold_start_date = 2;
+  // hold_start_date is the released start date, YYYY-MM-DD, as in the
+  // license's start_date and the reward's hold_start_date. Only a valid date
+  // in exactly that form is stored. It was a Unix day number at field 2,
+  // which is reserved.
+  string hold_start_date = 6;
+  reserved 2;
   // released_height is the block the release was made in.
   int64 released_height = 3;
   // released_time is that block's time.

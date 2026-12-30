@@ -106,7 +106,7 @@ func TestAppExport(t *testing.T) {
 	// in that section and go back in on import, into that store.
 	operator := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
 	release := tscdistrotypes.NanoRewardRelease{
-		Operator: operator, HoldStartDate: 20600, ReleasedHeight: 3,
+		Operator: operator, HoldStartDate: "2026-05-27", ReleasedHeight: 3,
 		ReleasedTime: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC), ReleasedBy: acc.GetAddress().String(),
 	}
 	genesisState[tscdistrotypes.ModuleName] = gapp.AppCodec().MustMarshalJSON(&tscdistrotypes.GenesisState{

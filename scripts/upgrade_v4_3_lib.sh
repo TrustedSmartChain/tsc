@@ -145,8 +145,8 @@ dates_and_binaries() {
   # writes no algorithm or type state (TSC's only algorithm, 2, takes effect
   # on the first date and is in code), and -trimpath drops the link flags
   # from the build settings. The checks after the upgrade read it from the
-  # algorithms' effective date and the types' last finalized date, and fail
-  # on a binary built for another date.
+  # algorithms' and tree formats' effective dates and the types' last
+  # finalized date, and fail on a binary built for another date.
   ok "new binary $NEW_BIN: version $("$NEW_BIN" version 2>&1 | head -1), built for distro first date $FIRST_DATE (checked after the upgrade)"
 
   # The wrongly dated binary: its first date is the day before the upgrade
@@ -405,27 +405,28 @@ verify_upgrade() {
   [ "$(echo "$TYPES" | jq -r '[.distribution_types[].id] | sort | join(",")')" = "network,staking" ] || die "distribution types: $(echo "$TYPES" | jq -c '[.distribution_types[].id]')"
   # A type's first date is the effective date of the first algorithm that
   # lists it: the earliest effective day of the algorithms listing each type.
-  STARTS=$(Q distro algorithms | jq -c '[(.entries // [])[].algorithm | .effective_day as $d | .distribution_types[] | {id, d: $d}] | group_by(.id) | map("\(.[0].id)=\(map(.d) | min)")')
-  [ "$STARTS" = "[\"network=$FIRST_DAY\",\"staking=$FIRST_DAY\"]" ] || die "the types' first days from the algorithms: $STARTS, expected both $FIRST_DAY"
-  ok "distribution types network and staking, both from $FIRST_DATE (day $FIRST_DAY, from the algorithms)"
-  SNAPS=$(Q distro snapshots | jq -c '[(.snapshots // [])[] | "\(.day)=\(.height)"]')
-  DISTS=$(Q distro distributions | jq -c '[(.distributions // [])[] | "\(.distribution_type)|\(.day)|\(.status)"] | sort')
+  # The dates are YYYY-MM-DD text, which sorts as the dates do.
+  STARTS=$(Q distro algorithms | jq -c '[(.algorithms // [])[] | .effective_date as $d | .distribution_types[] | {id, d: $d}] | group_by(.id) | map("\(.[0].id)=\(map(.d) | min)")')
+  [ "$STARTS" = "[\"network=$FIRST_DATE\",\"staking=$FIRST_DATE\"]" ] || die "the types' first dates from the algorithms: $STARTS, expected both $FIRST_DATE"
+  ok "distribution types network and staking, both from $FIRST_DATE (from the algorithms)"
+  SNAPS=$(Q distro snapshots | jq -c '[(.snapshots // [])[] | "\(.date)=\(.height)"]')
+  DISTS=$(Q distro distributions | jq -c '[(.distributions // [])[] | "\(.distribution_type)|\(.date)|\(.status)"] | sort')
   if [ -n "$BACKFILL_HEIGHTS" ]; then
     # A first date before the upgrade day: the snapshots built in, one per
     # date from the first date through the day before the upgrade day, and
     # each type's distribution of each of those dates open for voting since
     # the upgrade block (nothing has voted, so none is approved).
-    WANT_SNAPS=$(seq $FIRST_DAY $(( UPGRADE_DAY - 1 )) | jq -Rc '[inputs] as $r | ([.] + $r) | map("\(.)=1")')
+    WANT_SNAPS=$(for d in $(seq $FIRST_DAY $(( UPGRADE_DAY - 1 ))); do day_to_date "$d"; done | jq -Rc '[inputs] as $r | ([.] + $r) | map("\(.)=1")')
     [ "$SNAPS" = "$WANT_SNAPS" ] || die "snapshots: $SNAPS, expected $WANT_SNAPS"
-    ok "snapshots (day=height): $SNAPS"
-    WANT_DISTS=$(for typ in network staking; do for d in $(seq $FIRST_DAY $(( UPGRADE_DAY - 1 ))); do echo "$typ|$d|DISTRIBUTION_STATUS_VOTING"; done; done | jq -Rc '[inputs] as $r | ([.] + $r) | sort')
+    ok "snapshots (date=height): $SNAPS"
+    WANT_DISTS=$(for typ in network staking; do for d in $(seq $FIRST_DAY $(( UPGRADE_DAY - 1 ))); do echo "$typ|$(day_to_date "$d")|DISTRIBUTION_STATUS_VOTING"; done; done | jq -Rc '[inputs] as $r | ([.] + $r) | sort')
     [ "$DISTS" = "$WANT_DISTS" ] || die "distributions: $DISTS, expected $WANT_DISTS"
-    ok "distributions (type|day|status): $DISTS"
+    ok "distributions (type|date|status): $DISTS"
     ok "first tally times: $(Q distro distributions | jq -c '[(.distributions // [])[] | .next_tally_time] | unique')"
     # The claimed-rewards query answers for the first date: voting, so no
     # reward count and nothing claimed.
     CR=$(Q distro claimed-rewards network "$FIRST_DATE" 2>&1) || die "claimed-rewards network $FIRST_DATE: $CR"
-    echo "$CR" | jq -e '.status == "DISTRIBUTION_STATUS_VOTING" and (.reward_count | tostring) == "0" and (.leaves_claimed | tostring) == "0" and .claimed_indexes == []' > /dev/null \
+    echo "$CR" | jq -e '.status == "DISTRIBUTION_STATUS_VOTING" and (.reward_count | tostring) == "0" and (.claimed_reward_count | tostring) == "0" and ((.claimed_indexes // []) == [])' > /dev/null \
       || die "claimed-rewards network $FIRST_DATE: $CR"
     ok "claimed-rewards network $FIRST_DATE: $(echo "$CR" | jq -c .)"
   else
@@ -443,50 +444,51 @@ verify_upgrade() {
   # finalized), and the limit rules give the first date's allocation per
   # distribution type: the first cycle's 80% and 20% of 7,186.85831622 TSC
   # (TSC's emission package, through the chain's limit rules).
-  for lf in $(echo "$TYPES" | jq -r '.distribution_types[].last_finalized_day'); do
-    [ "$lf" = "$(( FIRST_DAY - 1 ))" ] || die "a type's last_finalized_day is $lf, expected $(( FIRST_DAY - 1 ))"
+  EVE=$(day_to_date $(( FIRST_DAY - 1 )))
+  for lf in $(echo "$TYPES" | jq -r '.distribution_types[].last_finalized_date'); do
+    [ "$lf" = "$EVE" ] || die "a type's last_finalized_date is $lf, expected $EVE"
   done
-  ok "both types at last_finalized_day $(( FIRST_DAY - 1 )), the day before the first date"
+  ok "both types at last_finalized_date $EVE, the day before the first date"
   ok "distro timing params: $(Q distro params | jq -c '{approval: .params.approval, finalization: .params.finalization}')"
+  # The allocations query: algorithm 2 on the first date, the day's
+  # allocation (7,186.85831622 TSC) and each type's part (80% and 20%,
+  # truncated); no allocation on the day before (no algorithm then).
+  AL=$(Q distro allocations "$FIRST_DATE" 2>&1) || die "allocations $FIRST_DATE: $AL"
+  echo "$AL" | jq -e --arg d "$FIRST_DATE" '.date == $d and (.algorithm | tostring) == "2" and .limit == "7186858316220000000000"' > /dev/null \
+    || die "allocations $FIRST_DATE: $AL, expected algorithm 2 and a limit of 7186858316220000000000 (the day's allocation)"
   for tl in network:5749486652970000000000 staking:1437371663240000000000; do
     typ=${tl%%:*}; want=${tl#*:}
-    L=$(Q distro limits "$typ" "$FIRST_DATE" 2>&1) || die "limits $typ $FIRST_DATE: $L"
-    got=$(echo "$L" | jq -r '.distribution_type_allocation // empty')
-    [ "$got" = "$want" ] || die "limits $typ $FIRST_DATE: $L, expected distribution_type_allocation $want"
-    ok "limits $typ $FIRST_DATE: distribution_type_allocation $got"
+    got=$(echo "$AL" | jq -r --arg t "$typ" '.allocations[] | select(.distribution_type == $t) | .limit')
+    [ "$got" = "$want" ] || die "allocations $FIRST_DATE: $typ limit $got, expected $want"
+    ok "allocations $FIRST_DATE: $typ limit $got"
   done
+  out=$(Q distro allocations "$EVE" 2>&1) && die "an allocation before the first date: $out"
+  ok "allocations $FIRST_DATE: algorithm 2, limit $(echo "$AL" | jq -r .limit); none on $EVE"
   # TSC's algorithms are in the node's code: algorithm 2 alone, effective
-  # from the first date, and no algorithm before the first date.
-  AV=$(Q distro algorithms | jq -c '[(.entries // [])[] | {n: (.algorithm.number | tostring), d: (.algorithm.effective_day | tostring)}]')
-  [ "$AV" = "[{\"n\":\"2\",\"d\":\"$FIRST_DAY\"}]" ] || die "algorithms: $AV, expected algorithm 2 from day $FIRST_DAY"
-  ok "algorithms (number, effective day): $AV"
-  AA=$(Q distro active-algorithm "$FIRST_DATE" | jq -r '.entry.algorithm.number | tostring')
-  [ "$AA" = "2" ] || die "the algorithm of $FIRST_DATE is $AA, expected 2"
-  out=$(Q distro active-algorithm "$(day_to_date $(( FIRST_DAY - 1 )))" 2>&1) && die "an algorithm before the first date: $out"
-  ok "algorithm 2 on $FIRST_DATE, none on $(day_to_date $(( FIRST_DAY - 1 )))"
+  # from the first date.
+  AV=$(Q distro algorithms | jq -c '[(.algorithms // [])[] | {n: (.number | tostring), d: .effective_date}]')
+  [ "$AV" = "[{\"n\":\"2\",\"d\":\"$FIRST_DATE\"}]" ] || die "algorithms: $AV, expected algorithm 2 from $FIRST_DATE"
+  ok "algorithms (number, effective date): $AV"
   # Algorithm 2's reward types, as the node's code defines them.
-  RT=$(Q distro reward-types 2 2>&1) || die "reward-types 2: $RT"
-  RTIDS=$(echo "$RT" | jq -r '[.reward_types[].id] | sort | join(",")')
+  RT=$(Q distro algorithm 2 2>&1) || die "algorithm 2: $RT"
+  RTIDS=$(echo "$RT" | jq -r '[.algorithm.distribution_types[].reward_types[].id] | sort | join(",")')
   [ "$RTIDS" = "network.node.nano,network.node.trust,staking.delegator,staking.extended.delegator,staking.validator" ] \
     || die "algorithm 2's reward types: $RTIDS"
   ok "algorithm 2's reward types: $RTIDS"
-  # The tree format version is in the node's code: 1, supported, on the
+  # The tree formats are in the node's code: version 1 alone, from the
   # first date.
-  TF=$(Q distro tree-format-version "$FIRST_DATE" 2>&1) || die "tree-format-version $FIRST_DATE: $TF"
-  echo "$TF" | jq -e '(.tree_format_version | tostring) == "1" and (.supported // false) == true' > /dev/null \
-    || die "tree format version of $FIRST_DATE: $TF"
-  ok "tree format version 1, supported, on $FIRST_DATE"
-  # In use by the distributions that are not closed: tree format 1 and
-  # algorithm 2, both supported, when there are any; none otherwise.
-  TFU=$(Q distro tree-format-versions-in-use | jq -c '[(.versions // [])[] | "\(.tree_format_version)=\(.supported // false)"]')
-  AVU=$(Q distro algorithms-in-use | jq -c '[(.algorithms // [])[] | "\(.algorithm)=\(.defined // false)"]')
-  if [ "$DISTS" = "[]" ]; then
-    [ "$TFU" = "[]" ] && [ "$AVU" = "[]" ] || die "in use with no distribution: tree formats $TFU, algorithms $AVU"
-  else
-    [ "$TFU" = '["1=true"]' ] || die "tree format versions in use: $TFU"
-    [ "$AVU" = '["2=true"]' ] || die "algorithms in use: $AVU"
-  fi
-  ok "in use: tree format versions $TFU, algorithms $AVU"
+  TF=$(Q distro tree-formats | jq -c '[(.tree_formats // [])[] | "\(.number)=\(.effective_date)"]')
+  [ "$TF" = "[\"1=$FIRST_DATE\"]" ] || die "tree formats: $TF, expected version 1 from $FIRST_DATE"
+  ok "tree formats (version=effective date): $TF"
+  # The module's two accounts: distro with Minter only (it mints what
+  # claims pay), and distro_bonds with Burner only (it holds challenge
+  # bonds), which the upgrade sets up.
+  for ap in distro:minter distro_bonds:burner; do
+    MA=$(Q auth module-account "${ap%%:*}" 2>&1) || die "module account ${ap%%:*}: $MA"
+    got=$(echo "$MA" | jq -c '[.. | objects | select(has("permissions")) | .permissions[]]')
+    [ "$got" = "[\"${ap#*:}\"]" ] || die "module account ${ap%%:*} has permissions $got, expected [\"${ap#*:}\"]: $MA"
+  done
+  ok "module accounts: distro [minter], distro_bonds [burner]"
 
   # The upgrade leaves the licenses as they are: every nano license keeps
   # its start date and status, the revoked one stays revoked, and no Nano
@@ -526,14 +528,14 @@ verify_upgrade() {
   fi
   ok "distro timing params: $TP"
   # The launch voter groups (validators and trusted operators), TSC's coded
-  # config (DistroVoterGroups): validator and trusted enabled, each at 51%
+  # config (DistroVoterGroups): validator and trusted operator enabled, each at 51%
   # (D-25), license and stakeholder disabled; the disabled license group
   # has no weights and no cap (the module refuses them while it is off).
   # The params carry no voter group.
   CONFIG=$(Q distro config)
   VOTER_GROUPS=$(echo "$CONFIG" | jq -c '.config.voting.groups')
-  WANT_GROUPS='{"license":[false,"0.000000000000000000"],"validator":[true,"0.510000000000000000"],"stakeholder":[false,"0.000000000000000000"],"trusted":[true,"0.510000000000000000"]}'
-  GOT_GROUPS=$(echo "$VOTER_GROUPS" | jq -c '{license:[(.license.enabled // false),.license.threshold],validator:[(.validator.enabled // false),.validator.threshold],stakeholder:[(.stakeholder.enabled // false),.stakeholder.threshold],trusted:[(.trusted.enabled // false),.trusted.threshold]}')
+  WANT_GROUPS='{"license":[false,"0.000000000000000000"],"validator":[true,"0.510000000000000000"],"stakeholder":[false,"0.000000000000000000"],"trusted_operator":[true,"0.510000000000000000"]}'
+  GOT_GROUPS=$(echo "$VOTER_GROUPS" | jq -c '{license:[(.license.enabled // false),.license.threshold],validator:[(.validator.enabled // false),.validator.threshold],stakeholder:[(.stakeholder.enabled // false),.stakeholder.threshold],trusted_operator:[(.trusted_operator.enabled // false),.trusted_operator.threshold]}')
   [ "$GOT_GROUPS" = "$WANT_GROUPS" ] || die "distro voter groups: $GOT_GROUPS, expected $WANT_GROUPS"
   ok "distro voter groups (enabled, threshold): $GOT_GROUPS"
   LW=$(echo "$VOTER_GROUPS" | jq -c '([(.license.weights // [])[] | "\(.license_type)=\(.weight)"] | sort) + [(.license.max_weight_per_holder // "0.000000000000000000")]')
@@ -542,20 +544,20 @@ verify_upgrade() {
   Q distro params | jq -e '.params.voting | has("groups") | not' > /dev/null || die "the distro params carry voter groups: $(Q distro params | jq -c .params.voting)"
   # TSC's network actions, tsc.rewards.nano.release,
   # tsc.rewards.wallet.hold and tsc.rewards.wallet.release, are in the
-  # action vocabulary, granted module-wide.
+  # action vocabulary, and take no scope (no action of the module does).
   ACTS=$(Q distro actions)
   for a in tsc.rewards.nano.release tsc.rewards.wallet.hold tsc.rewards.wallet.release; do
-    echo "$ACTS" | jq -e --arg a "$a" '(.actions | index($a)) and (.unscoped | index($a))' > /dev/null \
-      || die "$a is not an unscoped distro action: $(echo "$ACTS" | jq -c .)"
+    echo "$ACTS" | jq -e --arg a "$a" '[.actions[] | select(.id == $a and (.scope_type // null) == null)] | length == 1' > /dev/null \
+      || die "$a is not a distro action without a scope: $(echo "$ACTS" | jq -c .)"
   done
-  ok "distro actions: $(echo "$ACTS" | jq -c .actions)"
-  # No trusted member: the upgrade seeds none, on any chain. The members are
-  # added by MsgAddTrustedMembers on upgrade day, and the real addresses are
-  # kept out of the repository.
-  TM=$(Q distro trusted-members | jq -r '.members // [] | join(",")')
-  [ -z "$TM" ] || die "the upgrade seeded distro trusted members: $TM"
-  ok "no distro trusted member after the upgrade"
-  marker="The distro trusted voter group is enabled with no members"
+  ok "distro actions: $(echo "$ACTS" | jq -c '[.actions[].id]')"
+  # No trusted operator: the upgrade seeds none, on any chain. The operators
+  # are added by MsgAddTrustedOperators on upgrade day, and the real
+  # addresses are kept out of the repository.
+  TM=$(Q distro trusted-operators | jq -r '.operators // [] | join(",")')
+  [ -z "$TM" ] || die "the upgrade seeded distro trusted operators: $TM"
+  ok "no distro trusted operator after the upgrade"
+  marker="The distro trusted operator voter group is enabled with no operators"
   grep -qF "$marker" "$VERIFY_LOG" || die "no \"$marker\" in $VERIFY_LOG"
   ok "log: $(grep -m1 -F "$marker" "$VERIFY_LOG" | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-300)"
   DG=$(Q distro grants | jq -c '.grants // []')
@@ -609,7 +611,7 @@ verify_upgrade() {
   echo "$AGENT" | grep -q "$OPERATOR" || die "voting agent record: $AGENT"
   ok "voting agent: $AGENT"
 
-  launch_day_trusted_members
+  launch_day_trusted_operators
   nano_reward_release
   wallet_hold_and_release
 
@@ -630,38 +632,40 @@ refused() {
   ok "$label: refused (${r%%|*}: $(echo "${r#*|}" | cut -c1-200))"
 }
 
-# launch_day_trusted_members runs the launch-day procedure for the trusted
-# voter group on the upgraded chain, as on mainnet: the owner, without a
-# grant of its own, cannot add; the owner grants trusted.operators.add and
-# the grantee (the operator key) adds the members by MsgAddTrustedMembers,
-# paying a fee (a zero-fee add is refused); trusted.operators.add does not
-# allow a removal; the owner grants trusted.operators.remove and the grantee
-# removes one; a revoked trusted.operators.add stops working at once. The members are this rehearsal's
-# throwaway local keys (owner and operator), never real addresses.
-launch_day_trusted_members() {
-  members=$(printf '%s\n' "$OWNER" "$OPERATOR" | sort | paste -sd, -)
-  trusted() { Q distro trusted-members | jq -r '.members // [] | sort | join(",")'; }
+# launch_day_trusted_operators runs the launch-day procedure for the
+# trusted operator voter group on the upgraded chain, as on mainnet: the
+# owner, without a grant of its own, cannot add; the owner grants
+# trusted.operators.add and the grantee (the operator key) adds the
+# operators by MsgAddTrustedOperators, paying a fee (a zero-fee add is
+# refused); trusted.operators.add does not allow a removal; the owner grants
+# trusted.operators.remove and the grantee removes one; a revoked
+# trusted.operators.add stops working at once. The operators are this
+# rehearsal's throwaway local keys (owner and operator), never real
+# addresses.
+launch_day_trusted_operators() {
+  operators=$(printf '%s\n' "$OWNER" "$OPERATOR" | sort | paste -sd, -)
+  trusted() { Q distro trusted-operators | jq -r '.operators // [] | sort | join(",")'; }
 
-  refused "the owner adds trusted members without trusted.operators.add" distro add-trusted-members "$OWNER" "$OPERATOR" --from owner $FEES
-  tx "$NEW_BIN" "the owner grants the operator trusted.operators.add" distro grant-access "$OPERATOR" trusted.operators.add - --from owner $FEES
-  refused "a zero-fee add" distro add-trusted-members "$OWNER" "$OPERATOR" --from operator --gas 300000
-  tx "$NEW_BIN" "the operator adds the trusted members by message" distro add-trusted-members "$OWNER" "$OPERATOR" --from operator $FEES
-  [ "$(trusted)" = "$members" ] || die "distro trusted members after the add: $(trusted), expected $members"
-  ok "distro trusted members: $(trusted)"
-  refused "the operator removes with trusted.operators.add only" distro remove-trusted-members "$OWNER" --from operator $FEES
-  tx "$NEW_BIN" "the owner grants the operator trusted.operators.remove" distro grant-access "$OPERATOR" trusted.operators.remove - --from owner $FEES
-  tx "$NEW_BIN" "the operator removes the owner key from the trusted members" distro remove-trusted-members "$OWNER" --from operator $FEES
-  [ "$(trusted)" = "$OPERATOR" ] || die "distro trusted members after the removal: $(trusted), expected $OPERATOR"
-  ok "distro trusted members: $(trusted)"
+  refused "the owner adds trusted operators without trusted.operators.add" distro add-trusted-operators "$OWNER" "$OPERATOR" --from owner $FEES
+  tx "$NEW_BIN" "the owner grants the operator trusted.operators.add" distro grant-access "$OPERATOR" trusted.operators.add --from owner $FEES
+  refused "a zero-fee add" distro add-trusted-operators "$OWNER" "$OPERATOR" --from operator --gas 300000
+  tx "$NEW_BIN" "the operator adds the trusted operators by message" distro add-trusted-operators "$OWNER" "$OPERATOR" --from operator $FEES
+  [ "$(trusted)" = "$operators" ] || die "distro trusted operators after the add: $(trusted), expected $operators"
+  ok "distro trusted operators: $(trusted)"
+  refused "the operator removes with trusted.operators.add only" distro remove-trusted-operators "$OWNER" --from operator $FEES
+  tx "$NEW_BIN" "the owner grants the operator trusted.operators.remove" distro grant-access "$OPERATOR" trusted.operators.remove --from owner $FEES
+  tx "$NEW_BIN" "the operator removes the owner key from the trusted operators" distro remove-trusted-operators "$OWNER" --from operator $FEES
+  [ "$(trusted)" = "$OPERATOR" ] || die "distro trusted operators after the removal: $(trusted), expected $OPERATOR"
+  ok "distro trusted operators: $(trusted)"
   tx "$NEW_BIN" "the owner revokes the operator's trusted.operators.add" distro revoke-access "$OPERATOR" trusted.operators.add --from owner $FEES
-  refused "an add after the revocation" distro add-trusted-members "$OWNER" --from operator $FEES
-  [ "$(trusted)" = "$OPERATOR" ] || die "distro trusted members changed: $(trusted)"
-  ok "distro trusted members unchanged after the refused add: $(trusted)"
+  refused "an add after the revocation" distro add-trusted-operators "$OWNER" --from operator $FEES
+  [ "$(trusted)" = "$OPERATOR" ] || die "distro trusted operators changed: $(trusted)"
+  ok "distro trusted operators unchanged after the refused add: $(trusted)"
 }
 
 # nano_reward_release releases Nano rewards on the upgraded chain, as TSC
 # does once a hold has ended: the owner, without a grant of its own, cannot
-# release; the owner grants tsc.rewards.nano.release (module-wide) and the
+# release; the owner grants tsc.rewards.nano.release and the
 # grantee (the operator key) sends MsgReleaseNanoRewards, paying a fee. A
 # pair whose date is less than 90 days back is refused, and so is a pair
 # with no active tsc.node.nano license on that date; a failing pair
@@ -672,13 +676,13 @@ nano_reward_release() {
   releases() { Q tscdistro releases "$@" | jq -c '[(.releases // [])[] | "\(.operator)|\(.hold_start_date)"]'; }
 
   refused "the owner releases without tsc.rewards.nano.release" tscdistro release "$(pair "$HOLDER1" "$D0")" --from owner $FEES
-  tx "$NEW_BIN" "the owner grants the operator tsc.rewards.nano.release" distro grant-access "$OPERATOR" tsc.rewards.nano.release - --from owner $FEES
+  tx "$NEW_BIN" "the owner grants the operator tsc.rewards.nano.release" distro grant-access "$OPERATOR" tsc.rewards.nano.release --from owner $FEES
   refused "a release of a date 30 days back" tscdistro release "$(pair "$HOLDER1" "$D0")" "$(pair "$HOLDER1" "$D1")" --from operator $FEES
   refused "a release with no license on that date" tscdistro release "$(pair "$HOLDER2" "$D0")" --from operator $FEES
   [ "$(releases)" = "[]" ] || die "a refused release stored: $(releases)"
   tx "$NEW_BIN" "the operator releases holder1's rewards of $D0" tscdistro release "$(pair "$HOLDER1" "$D0")" --from operator $FEES
-  # A record holds the date as its day number (days since 1970-01-01).
-  WANT="[\"$HOLDER1|$(( UPGRADE_DAY - 100 ))\"]"
+  # A record holds the date as the message gave it, YYYY-MM-DD.
+  WANT="[\"$HOLDER1|$D0\"]"
   [ "$(releases)" = "$WANT" ] || die "releases: $(releases), expected $WANT"
   [ "$(releases "$HOLDER1")" = "$WANT" ] || die "holder1's releases: $(releases "$HOLDER1"), expected $WANT"
   [ "$(releases "$HOLDER2")" = "[]" ] || die "holder2's releases: $(releases "$HOLDER2")"
@@ -708,7 +712,7 @@ wallet_hold_and_release() {
   holds() { Q tscdistro wallet-holds "$@" | jq -c '[(.holds // [])[] | "\(.wallet)|\(.held_by)"]'; }
 
   refused "a hold without tsc.rewards.wallet.hold" tscdistro hold-wallets "$HOLDER2" --from operator $FEES
-  tx "$NEW_BIN" "the owner grants the operator tsc.rewards.wallet.hold" distro grant-access "$OPERATOR" tsc.rewards.wallet.hold - --from owner $FEES
+  tx "$NEW_BIN" "the owner grants the operator tsc.rewards.wallet.hold" distro grant-access "$OPERATOR" tsc.rewards.wallet.hold --from owner $FEES
   tx "$NEW_BIN" "the operator holds holder2's wallet" tscdistro hold-wallets "$HOLDER2" --from operator $FEES
   WANT="[\"$HOLDER2|$OPERATOR\"]"
   [ "$(holds)" = "$WANT" ] || die "wallet holds: $(holds), expected $WANT"
@@ -718,7 +722,7 @@ wallet_hold_and_release() {
   ok "wallet hold: $HOLD"
   refused "a hold of a wallet already on hold" tscdistro hold-wallets "$HOLDER2" --from operator $FEES
   refused "a release without tsc.rewards.wallet.release" tscdistro release-wallets "$HOLDER2" --from operator $FEES
-  tx "$NEW_BIN" "the owner grants the operator tsc.rewards.wallet.release" distro grant-access "$OPERATOR" tsc.rewards.wallet.release - --from owner $FEES
+  tx "$NEW_BIN" "the owner grants the operator tsc.rewards.wallet.release" distro grant-access "$OPERATOR" tsc.rewards.wallet.release --from owner $FEES
   tx "$NEW_BIN" "the operator releases holder2's wallet" tscdistro release-wallets "$HOLDER2" --from operator $FEES
   [ "$(holds)" = "[]" ] || die "wallet holds after the release: $(holds)"
   [ "$(holds --height "$HH")" = "$WANT" ] || die "wallet holds at height $HH: $(holds --height "$HH"), expected $WANT"

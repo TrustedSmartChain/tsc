@@ -161,23 +161,23 @@ func TestV4_3OldNodeTransactions(t *testing.T) {
 	require.True(t, env.balance(env.node).IsZero(), "the zero-fee txs paid nothing")
 	require.True(t, env.balance(env.key).IsZero(), "the zero-fee activation paid nothing")
 
-	// A vote keeps its own limit: 80,000 + 318,000 = 398,000, and with a
-	// status update beside it 466,000. Declared at 700,000 both are
+	// A vote keeps its own limit: 80,000 + 320,000 = 400,000, and with a
+	// status update beside it 468,000. Declared at 700,000 both are
 	// rejected, before admission.
 	vote := votetest.New(env.node2.String(), DistroTypeNetwork, v4_3FirstDate, 1, DistroAlgorithm, 1, "old node",
 		votetest.Total(DistroRewardNodeTrust, 700), votetest.Total(DistroRewardNodeNano, 300))
 	vote.Summary.RewardDenom = DistroRewardDenom
 	votetest.Seal(vote, gaslessTestChainID, 3)
 	node2 := measureNode{priv: env.node2Priv, addr: env.node2}
-	require.Equal(t, uint64(398_000), env.gasLimit(vote))
+	require.Equal(t, uint64(400_000), env.gasLimit(vote))
 	res = env.nextBlock(5*time.Second, env.signNodeTx(node2, gas, true, vote))
 	requireRejectedGas(res, "a vote at 700,000")
-	require.Contains(t, res[0].Log, "zero-fee tx declares 700000 gas, its limit is 398000")
+	require.Contains(t, res[0].Log, "zero-fee tx declares 700000 gas, its limit is 400000")
 	status2 := env.statusMsg(env.node2)
-	require.Equal(t, uint64(466_000), env.gasLimit(vote, status2))
+	require.Equal(t, uint64(468_000), env.gasLimit(vote, status2))
 	res = env.nextBlock(5*time.Second, env.signNodeTx(node2, gas, true, status2, vote))
 	requireRejectedGas(res, "a vote beside a status update at 700,000")
-	require.Contains(t, res[0].Log, "zero-fee tx declares 700000 gas, its limit is 466000")
+	require.Contains(t, res[0].Log, "zero-fee tx declares 700000 gas, its limit is 468000")
 	require.Zero(t, env.statusCounter(env.node2), "nothing of the refused tx ran")
 }
 

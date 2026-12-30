@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -112,7 +113,7 @@ func writtenDistroSchedule(t *testing.T) []networktest.ScheduleAmount {
 func TestDistroNetworkCheck(t *testing.T) {
 	schedule := writtenDistroSchedule(t)
 	check := func(firstDay uint32, written []distrotypes.Algorithm, gs *distrotypes.GenesisState) error {
-		return networktest.CheckNetwork(distroDefinitions(firstDay), written, DistroLimitRules, DistroSummaryCheck, schedule, gs)
+		return networktest.CheckNetwork(distroDefinitions(firstDay), written, DistroLimitRules, DistroSummaryCheck, DistroTreeFormats(firstDay), schedule, gs)
 	}
 	mainnetDay, err := distroFirstDay("tsc_87878-1", func() (time.Time, bool) { return time.Time{}, false }, time.Now())
 	require.NoError(t, err)
@@ -169,13 +170,15 @@ func TestDistroNetworkCheck(t *testing.T) {
 			} else {
 				off[i].ForDay = off[i].ForDay.AddRaw(1)
 			}
-			err := networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, DistroSummaryCheck, off, nil)
+			err := networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, DistroSummaryCheck, DistroTreeFormats(mainnetDay), off, nil)
 			require.ErrorContains(t, err, "is written out", "%s through=%v", distrotypes.DateFromDay(schedule[i].Day), through)
 		}
 	}
 	// And on no summary check, or no limit rules.
-	require.ErrorContains(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, nil, schedule, nil), "summary check")
-	require.ErrorContains(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), nil, DistroSummaryCheck, schedule, nil), "limit rules")
+	require.ErrorContains(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, nil, DistroTreeFormats(mainnetDay), schedule, nil), "summary check")
+	require.ErrorContains(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), nil, DistroSummaryCheck, DistroTreeFormats(mainnetDay), schedule, nil), "limit rules")
+	// And on tree formats that start after the types' first date.
+	require.Error(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, DistroSummaryCheck, DistroTreeFormats(mainnetDay+1), schedule, nil), "tree formats")
 
 	// The comparison fails on any change to the algorithm in code: its
 	// number, its effective date, a type, a reward type, an attribute field.
@@ -237,7 +240,7 @@ func TestDistroTypeIDsAreEmissions(t *testing.T) {
 	require.NoError(t, err)
 	for _, dt := range defs.List() {
 		var summary distrotypes.DistributionSummary
-		for _, rt := range DistroAlgorithms(dt.StartDay)[0].DistributionTypes {
+		for _, rt := range DistroAlgorithms(dt.FirstDay)[0].DistributionTypes {
 			if rt.Id != dt.Id {
 				continue
 			}
@@ -246,7 +249,7 @@ func TestDistroTypeIDsAreEmissions(t *testing.T) {
 			}
 		}
 		require.NotEmpty(t, summary.RewardTypeTotals, dt.Id)
-		reasons, err := DistroSummaryCheck.CheckSummary(dt.Id, dt.StartDay, summary)
+		reasons, err := DistroSummaryCheck.CheckSummary(dt.Id, dt.FirstDay, summary)
 		require.NoError(t, err, dt.Id)
 		require.Empty(t, reasons, dt.Id)
 	}
@@ -272,7 +275,7 @@ func TestDistroNetworkDefinition(t *testing.T) {
 	require.NoError(t, err)
 	var ids []string
 	for _, dt := range defs.List() {
-		require.Equal(t, day, dt.StartDay, dt.Id)
+		require.Equal(t, day, dt.FirstDay, dt.Id)
 		require.Zero(t, dt.EndDay, dt.Id)
 		ids = append(ids, dt.Id)
 	}
@@ -284,14 +287,15 @@ func TestDistroNetworkDefinition(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, DistroAlgorithm, n)
 
-	// TSC's own actions, unscoped (sections 6 and 10), which the distro
+	// TSC's own actions (sections 6 and 10), which, like every action of
+	// the module, take no scope, and which the distro
 	// module accepts as network actions: its naming rule takes them, and
 	// "wallet" is no longer a category the module keeps for itself (its
 	// D-204), though these start with "tsc".
 	require.Equal(t, []distrotypes.NetworkAction{
-		{Name: "tsc.rewards.nano.release", Scoped: false},
-		{Name: "tsc.rewards.wallet.hold", Scoped: false},
-		{Name: "tsc.rewards.wallet.release", Scoped: false},
+		{Name: "tsc.rewards.nano.release"},
+		{Name: "tsc.rewards.wallet.hold"},
+		{Name: "tsc.rewards.wallet.release"},
 	}, DistroNetworkActions())
 	require.NoError(t, distrotypes.ValidateNetworkActions(DistroNetworkActions()))
 	for _, a := range DistroNetworkActions() {
@@ -304,7 +308,7 @@ func TestDistroNetworkDefinition(t *testing.T) {
 	require.Equal(t, 48*time.Hour, p.Finalization.ChallengePeriod)
 	require.Equal(t, 72*time.Hour, p.Finalization.MinChallengeWindow)
 	require.Equal(t, uint32(5), p.Voting.Agents.MaxVotesPerRound)
-	require.Equal(t, uint32(10), p.Voting.Agents.MaxChangesPerDay)
+	require.Equal(t, uint32(5), p.Voting.Agents.MaxChangesPerDay, "TSC's launch value (task T-109)")
 
 	// The genesis is the module's default with TSC's parameters and nothing
 	// else: no algorithm (they are in code), no supply cap (the maximum
@@ -313,15 +317,24 @@ func TestDistroNetworkDefinition(t *testing.T) {
 	want := distrotypes.DefaultGenesis()
 	want.Params = DistroParams()
 	require.Equal(t, want, DistroGenesis())
-	// Tree format version 1 for every date, in code (the module's D-173).
-	for _, date := range []string{"1970-01-01", "2026-07-04", "2027-01-01", "2101-03-29"} {
-		require.Equal(t, uint32(1), DistroTreeFormats.TreeFormatVersionForDate(dayOf(t, date)), date)
+	// Tree format version 1 from the first date, in code (the module's
+	// D-173): one entry, which the keeper accepts.
+	formats := DistroTreeFormats(day)
+	require.Equal(t, distrotypes.TreeFormats{{Number: 1, EffectiveDay: day}}, formats)
+	require.NoError(t, formats.Validate())
+	for _, date := range []string{"2027-01-01", "2027-01-02", "2101-03-29"} {
+		require.Equal(t, uint32(1), formats.VersionForDay(dayOf(t, date)), date)
 	}
-	require.NoError(t, DistroTreeFormats.Validate())
+	require.Zero(t, formats.VersionForDay(day-1), "no version before the first date")
 
-	// The module account: Minter and Burner, and blocked from receiving.
-	require.ElementsMatch(t, []string{authtypes.Minter, authtypes.Burner}, GetMaccPerms()[distrotypes.ModuleName])
+	// The module's two accounts (section 6): distro with Minter only, and
+	// distro_bonds, which holds the challenge bonds, with Burner. Both are
+	// blocked from receiving through the bank module.
+	require.Equal(t, []string{authtypes.Minter}, GetMaccPerms()[distrotypes.ModuleName])
+	require.Equal(t, []string{authtypes.Burner}, GetMaccPerms()[distrotypes.BondAccountName])
+	require.Equal(t, "distro_bonds", distrotypes.BondAccountName)
 	require.True(t, BlockedAddresses()[authtypes.NewModuleAddress(distrotypes.ModuleName).String()])
+	require.True(t, BlockedAddresses()[authtypes.NewModuleAddress(distrotypes.BondAccountName).String()])
 }
 
 // TSC's limit rules (the TSC design's Technical reference, section 5) give
@@ -353,7 +366,7 @@ func TestDistroLimitRulesUnknownType(t *testing.T) {
 }
 
 // The daily limits for TSC, against the design's figures: the types'
-// allocations through the module's Limits query, and the limits within
+// allocations through the module's Allocations query, and the limits within
 // Staking that the summary check applies (emission.StakingLimitsForDay). Every
 // amount is truncated to the date's precision (8), so in aTSC every figure
 // ends in ten zeros:
@@ -380,13 +393,17 @@ func TestDistroDailyLimits(t *testing.T) {
 		{"2029-03-28", "5749.48665297", "1437.37166324", "718.68583162", "28.74743326"},
 		{"2029-03-29", "2874.74332648", "718.68583162", "359.34291581", "14.37371663"},
 	} {
-		net, err := q.Limits(ctx, &distrotypes.QueryLimitsRequest{DistributionType: DistroTypeNetwork, Day: tc.date})
+		al, err := q.Allocations(ctx, &distrotypes.QueryAllocationsRequest{Date: tc.date})
 		require.NoError(t, err, tc.date)
-		require.Equal(t, aTSCOf(tc.network).String(), net.DistributionTypeAllocation.String(), tc.date)
-
-		st, err := q.Limits(ctx, &distrotypes.QueryLimitsRequest{DistributionType: DistroTypeStaking, Day: tc.date})
-		require.NoError(t, err, tc.date)
-		require.Equal(t, aTSCOf(tc.staking).String(), st.DistributionTypeAllocation.String(), tc.date)
+		require.Equal(t, tc.date, al.Date)
+		require.Equal(t, DistroAlgorithm, al.Algorithm, tc.date)
+		require.Equal(t, []distrotypes.DistributionTypeAllocation{
+			{DistributionType: DistroTypeNetwork, Limit: aTSCOf(tc.network)},
+			{DistributionType: DistroTypeStaking, Limit: aTSCOf(tc.staking)},
+		}, al.Allocations, tc.date)
+		all, err := DistroLimitRules.AllocationForDay(dayOf(t, tc.date))
+		require.NoError(t, err)
+		require.Equal(t, all.String(), al.Limit.String(), tc.date)
 
 		within := emission.StakingLimitsForDay(dayOf(t, tc.date))
 		require.Equal(t, aTSCOf(tc.halves).String(), within.Standard.String(), "%s standard", tc.date)
@@ -631,7 +648,7 @@ func TestDistroFirstDayAtStartUp(t *testing.T) {
 	a := build()
 	require.Equal(t, dayOf(t, "2027-01-10"), a.distroFirstDay)
 	for _, dt := range a.DistroKeeper.TypeDefinitions().List() {
-		require.Equal(t, dayOf(t, "2027-01-10"), dt.StartDay, dt.Id)
+		require.Equal(t, dayOf(t, "2027-01-10"), dt.FirstDay, dt.Id)
 	}
 }
 
@@ -721,7 +738,7 @@ func TestDistroDefaultGenesisValidates(t *testing.T) {
 	require.NoError(t, json.Unmarshal(gen[distrotypes.ModuleName], &keys))
 	require.NotContains(t, keys, "emission_settings")
 	require.Equal(t, DistroParams(), gs.Params)
-	require.Empty(t, gs.TypeStates)
+	require.Empty(t, gs.DistributionTypes)
 	require.NoError(t, chainApp.BasicModuleManager.ValidateGenesis(chainApp.AppCodec(), chainApp.TxConfig(), gen))
 }
 
@@ -768,7 +785,7 @@ func TestLegacyDistroMessagesDecode(t *testing.T) {
 
 // distroExport is the distro genesis exported from a chain whose types
 // started on 2026-12-02, run until that date's distributions are VOTING: it
-// carries type states and distributions on that date.
+// carries type records and distributions on that date.
 func distroExport(t *testing.T) json.RawMessage {
 	t.Helper()
 	useDistroLocalFirstDate(t, v4_3FirstDate)
@@ -776,10 +793,13 @@ func distroExport(t *testing.T) json.RawMessage {
 	env.runToDayAfter(v4_3FirstDate, time.Second)
 	gs, err := env.app.DistroKeeper.ExportGenesis(env.ctx)
 	require.NoError(t, err)
-	require.NotEmpty(t, gs.TypeStates)
+	require.NotEmpty(t, gs.DistributionTypes)
 	require.NotEmpty(t, gs.Distributions)
-	for _, s := range gs.TypeStates {
-		require.Equal(t, dayOf(t, v4_3FirstDate), s.StartDay, s.DistributionType)
+	for _, s := range gs.DistributionTypes {
+		require.Equal(t, dayOf(t, v4_3FirstDate)-1, s.LastFinalizedDay, s.Id)
+	}
+	for _, d := range gs.Distributions {
+		require.Equal(t, dayOf(t, v4_3FirstDate), d.Day, d.DistributionType)
 	}
 	return env.app.AppCodec().MustMarshalJSON(gs)
 }
@@ -788,7 +808,7 @@ func distroExport(t *testing.T) json.RawMessage {
 // the CLI builds (cmd/tscd/root.go), which has no genesis file and no chain
 // ID, so its types start on today's fallback date. It validates the distro
 // genesis on its own and leaves the check against the types to InitChain:
-// an export whose type states are on another date passes.
+// an export whose distributions are on another date passes.
 func TestDistroValidateGenesisWithoutChain(t *testing.T) {
 	export := distroExport(t)
 	useDistroLocalFirstDate(t, "")
@@ -806,8 +826,9 @@ func TestDistroValidateGenesisWithoutChain(t *testing.T) {
 		throwaway.AppCodec(), throwaway.TxConfig(), throwaway.AppCodec().MustMarshalJSON(&gs)))
 
 	// A grant of TSC's own action, tsc.rewards.nano.release, as an export
-	// of a chain that released Nano rewards carries: accepted module-wide;
-	// refused with a scope, and so is an action no one defines.
+	// of a chain that released Nano rewards carries: accepted with no scope;
+	// refused with one, as the module's own actions are, and so is an
+	// action no one defines.
 	validateGrants := func(grants ...accesstypes.Grant) error {
 		var gs distrotypes.GenesisState
 		throwaway.AppCodec().MustUnmarshalJSON(export, &gs)
@@ -820,7 +841,8 @@ func TestDistroValidateGenesisWithoutChain(t *testing.T) {
 	require.NoError(t, validateGrants(
 		accesstypes.Grant{Grantee: grantee, Action: tscdistrotypes.ActionRelease},
 		accesstypes.Grant{Grantee: grantee, Action: distrotypes.ActionTrustedAdd}))
-	require.ErrorContains(t, validateGrants(accesstypes.Grant{Grantee: grantee, Action: tscdistrotypes.ActionRelease, Scope: DistroTypeNetwork}), "module-wide")
+	require.ErrorContains(t, validateGrants(accesstypes.Grant{Grantee: grantee, Action: tscdistrotypes.ActionRelease, Scope: DistroTypeNetwork}), "take no scope")
+	require.ErrorContains(t, validateGrants(accesstypes.Grant{Grantee: grantee, Action: distrotypes.ActionTrustedAdd, Scope: DistroTypeNetwork}), "take no scope")
 	require.ErrorContains(t, validateGrants(accesstypes.Grant{Grantee: grantee, Action: "tsc.rewards.unknown"}), "vocabulary")
 	require.Error(t, validateGrants(
 		accesstypes.Grant{Grantee: grantee, Action: tscdistrotypes.ActionRelease},
@@ -845,5 +867,37 @@ func TestDistroValidateGenesisWithChain(t *testing.T) {
 	}
 	require.NoError(t, validate(build(v4_3FirstDate)))
 	require.ErrorContains(t, validate(build("2026-12-20")),
-		`type state for "network" has start_day 2026-12-02; the type starts on 2026-12-20 in code`)
+		`distribution type record for "network" has last_finalized_day 2026-12-01, before the day before its first date 2026-12-20`)
+}
+
+// The node reads the distro module's [distro.queries] options from app.toml
+// when it starts, and refuses to start on a value the module refuses (a
+// max-page-size below its minimum, or one that is not a number).
+func TestDistroQueryOptionsAtStartUp(t *testing.T) {
+	newApp := func(opts simtestutil.AppOptionsMap) *ChainApp {
+		opts[flags.FlagHome] = t.TempDir()
+		opts[flags.FlagChainID] = "chain-test"
+		return NewChainApp(log.NewNopLogger(), dbm.NewMemDB(), nil, false, opts)
+	}
+	require.NotNil(t, newApp(simtestutil.AppOptionsMap{}))
+	require.NotNil(t, newApp(simtestutil.AppOptionsMap{distrotypes.QueryOptionMaxPageSize: distrotypes.MinMaxPageSize, distrotypes.QueryOptionAudit: true}))
+	for _, bad := range []any{distrotypes.MinMaxPageSize - 1, "many"} {
+		func() {
+			defer func() {
+				r := recover()
+				require.NotNil(t, r, "max-page-size %v: the node started", bad)
+				require.Contains(t, fmt.Sprint(r), "distro: the node cannot start")
+				require.Contains(t, fmt.Sprint(r), distrotypes.QueryOptionMaxPageSize)
+			}()
+			newApp(simtestutil.AppOptionsMap{distrotypes.QueryOptionMaxPageSize: bad})
+		}()
+	}
+	func() {
+		defer func() {
+			r := recover()
+			require.NotNil(t, r, "audit \"maybe\": the node started")
+			require.Contains(t, fmt.Sprint(r), distrotypes.QueryOptionAudit)
+		}()
+		newApp(simtestutil.AppOptionsMap{distrotypes.QueryOptionAudit: "maybe"})
+	}()
 }

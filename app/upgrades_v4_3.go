@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 
 	"cosmossdk.io/collections"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
@@ -97,11 +98,14 @@ const (
 //  3. resolves the distro module owner (distroOwner): the network's entry,
 //     which must be set (a network with no owner refuses), or
 //     x/license's owner on a chain not in the table;
-//  4. makes the stored distro module account a module account with the
-//     Minter and Burner permissions, keeping its account number, sequence
-//     and balance, where it is not one already (mainnet's is)
-//     (ensureDistroModuleAccount); where no account is stored, step 5's
-//     mint or step 6's genesis creates the module account with them;
+//  4. makes the stored distro module account a module account named distro
+//     with only the Minter permission, keeping its account number, sequence
+//     and balance, where it is not exactly that already: mainnet's has
+//     Minter and Burner from the removed module, and the Burner permission
+//     is taken away, as the new module burns nothing from it (challenge
+//     bonds are held in distro_bonds) (ensureDistroModuleAccount); where no
+//     account is stored, step 5's mint or step 6's genesis creates the
+//     module account with Minter;
 //  5. mints the rest of TSC's schedule through the day before the first
 //     date (mintRemovedDistroRemainder): the schedule's total through that
 //     day, AllocationThroughDay of DistroLimitRules, the total the
@@ -129,18 +133,25 @@ const (
 //     is in code (DistroTreeFormats). The voter groups, their thresholds,
 //     the license weights and the per-holder cap are not params but TSC's
 //     coded config (DistroVoterGroups).
-//     No access grant and no trusted member is set, on any chain: grants are
-//     given by message after the upgrade, TSC's own actions
+//     No access grant and no trusted operator is set, on any chain: grants
+//     are given by message after the upgrade, TSC's own actions
 //     tsc.rewards.nano.release, tsc.rewards.wallet.hold and
-//     tsc.rewards.wallet.release among them, and the trusted members are added
-//     by MsgAddTrustedMembers on upgrade day. Their addresses are kept out
-//     of this repository on purpose (the owner's decision, 2026-12-09).
-//     Until they are added, the trusted group, enabled with no members,
-//     approves no root; the handler logs so. The handler then reads
-//     the params back and refuses the upgrade unless they are exactly those,
-//     overrides and the bond included (checkDistroParamsStored), and
-//     refuses unless the
-//     stored trusted members are none (checkDistroTrustedMembersStored);
+//     tsc.rewards.wallet.release among them, and the trusted operators are
+//     added by MsgAddTrustedOperators on upgrade day. Their addresses are
+//     kept out of this repository on purpose (the owner's decision,
+//     2026-12-09). Until they are added, the trusted operator group, enabled
+//     with no operators, approves no root; the handler logs so. The
+//     module's genesis also sets up the challenge bond account, distro_bonds,
+//     with the Burner permission: it stores the account where none is
+//     stored, and turns an ordinary account someone created by sending coins
+//     to its address into it, keeping the coins. ReplaceEarlierModule ends
+//     with the module's audit (UpgradeAudit), and keeps nothing if it finds
+//     a problem. The handler then reads the params back and refuses the
+//     upgrade unless they are exactly those, overrides and the bond included
+//     (checkDistroParamsStored), and refuses unless the stored trusted
+//     operators are none (checkDistroTrustedOperatorsStored). Nothing after
+//     ReplaceEarlierModule changes the distro module's state, so the audit
+//     need not run again;
 //  7. sets the distro entry of the version map to the version the app's
 //     distro module reports, 3 (distroConsensusVersionOffset; the removed
 //     module was at 2, so the stored version goes up), so RunMigrations
@@ -227,7 +238,7 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 	if err := app.checkDistroParamsStored(ctx, owner, local.params); err != nil {
 		return nil, err
 	}
-	if err := app.checkDistroTrustedMembersStored(ctx); err != nil {
+	if err := app.checkDistroTrustedOperatorsStored(ctx); err != nil {
 		return nil, err
 	}
 	distroVersion := app.ModuleManager.GetVersionMap()[distrotypes.ModuleName]
@@ -245,9 +256,9 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 		ctx.Logger().Info("Set the distro params with this build's timing overrides", "overrides", local.params.String())
 	}
 	groups := app.DistroKeeper.GetConfig().Voting.Groups
-	ctx.Logger().Info("The distro trusted voter group is enabled with no members: no root can be approved "+
-		"until the trusted members are added by MsgAddTrustedMembers",
-		"trusted_threshold", groups.Trusted.Threshold.String(),
+	ctx.Logger().Info("The distro trusted operator voter group is enabled with no operators: no root can be approved "+
+		"until the trusted operators are added by MsgAddTrustedOperators",
+		"trusted_operator_threshold", groups.TrustedOperator.Threshold.String(),
 		"validator_threshold", groups.Validator.Threshold.String())
 
 	// The new module's state is in place at the version the app's module
@@ -277,7 +288,7 @@ func (app *ChainApp) upgradeV4_3(ctx sdk.Context, fromVM module.VersionMap) (mod
 // other key too.
 func (app *ChainApp) checkTSCDistroStoreEmpty(ctx sdk.Context) error {
 	releases, holds := 0, 0
-	if err := app.TSCDistroKeeper.Releases.Walk(ctx, nil, func(_ collections.Pair[sdk.AccAddress, uint32], _ tscdistrotypes.NanoRewardRelease) (bool, error) {
+	if err := app.TSCDistroKeeper.Releases.Walk(ctx, nil, func(_ collections.Pair[sdk.AccAddress, string], _ tscdistrotypes.NanoRewardRelease) (bool, error) {
 		releases++
 		return false, nil
 	}); err != nil {
@@ -463,35 +474,38 @@ func (app *ChainApp) distroOwner(ctx sdk.Context) (string, error) {
 }
 
 // ensureDistroModuleAccount makes the account stored at the distro module
-// address a module account named distro with the permissions the new module
-// needs (distrotypes.ModuleAccountPermissions(true): Minter, which claims
-// need, and Burner, for a BURN slash destination). An account that already
-// is one is left as it is. Otherwise the stored account is rewritten as that
-// module account with the same account number and sequence; the balance is
-// the bank module's and does not move. With no account stored, nothing is
-// done here: the remainder mint and the module's genesis (ReplaceEarlierModule)
-// each create the module account with these permissions (GetMaccPerms), so
-// it is stored before the upgrade ends either way.
+// address a module account named distro with exactly the permissions the
+// new module gives it (distrotypes.ModuleAccountPermissions: Minter, which
+// claims need, and nothing else). The removed module's account has Minter
+// and Burner; the new module burns nothing from distro, as challenge bonds
+// are held, returned and slashed in their own account, distro_bonds (the
+// TSC design's Technical reference, section 6), so Burner is taken away. An
+// account that already is exactly that module account is left as it is.
+// Otherwise the stored account is rewritten as that module account with the
+// same address, account number and sequence; the balance is the bank
+// module's and does not move. With no account stored, nothing is done here:
+// the remainder mint and the module's genesis (ReplaceEarlierModule) each
+// create the module account with these permissions (GetMaccPerms), so it is
+// stored before the upgrade ends either way.
 func (app *ChainApp) ensureDistroModuleAccount(ctx sdk.Context) error {
 	addr := authtypes.NewModuleAddress(distrotypes.ModuleName)
-	perms := distrotypes.ModuleAccountPermissions(true)
+	perms := distrotypes.ModuleAccountPermissions(true)[distrotypes.ModuleName]
 	acc := app.AccountKeeper.GetAccount(ctx, addr)
 	if acc == nil {
 		return nil
 	}
-	if macc, ok := acc.(sdk.ModuleAccountI); ok && macc.GetName() == distrotypes.ModuleName {
-		has := true
-		for _, p := range perms {
-			has = has && macc.HasPermission(p)
-		}
-		if has {
-			return nil
-		}
+	if macc, ok := acc.(sdk.ModuleAccountI); ok && macc.GetName() == distrotypes.ModuleName &&
+		slices.Equal(macc.GetPermissions(), perms) {
+		return nil
+	}
+	var had []string
+	if macc, ok := acc.(sdk.ModuleAccountI); ok {
+		had = macc.GetPermissions()
 	}
 	base := authtypes.NewBaseAccount(addr, nil, acc.GetAccountNumber(), acc.GetSequence())
 	app.AccountKeeper.SetAccount(ctx, authtypes.NewModuleAccount(base, distrotypes.ModuleName, perms...))
 	ctx.Logger().Info("Rewrote the distro module account with the distro module's permissions",
-		"address", addr.String(), "account_number", acc.GetAccountNumber(), "permissions", perms)
+		"address", addr.String(), "account_number", acc.GetAccountNumber(), "permissions", perms, "previous_permissions", had)
 	return nil
 }
 
@@ -499,9 +513,9 @@ func (app *ChainApp) ensureDistroModuleAccount(ctx sdk.Context) error {
 // module from: DistroGenesis, with no algorithm and no supply setting, with
 // owner (distroOwner) as the module owner, local's timing overrides and
 // snapshots (none on a network in distroNetworks), and, as DistroGenesis
-// has them, no trusted member and no access grant. The upgrade grants no distro action: the owner gives grants by
+// has them, no trusted operator and no access grant. The upgrade grants no distro action: the owner gives grants by
 // MsgGrantAccess after it (the owner's decision of 2026-12-09). The trusted
-// members are added by MsgAddTrustedMembers on upgrade day; their
+// operators are added by MsgAddTrustedOperators on upgrade day; their
 // addresses are deliberately kept out of this repository (the owner's
 // decision, 2026-12-09). The params, the voter groups and the challenge
 // bond among them, are DistroParams.
@@ -513,20 +527,20 @@ func distroUpgradeGenesis(owner string, local distroUpgradeLocal) *distrotypes.G
 	return gs
 }
 
-// checkDistroTrustedMembersStored reads the trusted voter group's members
-// the v4.3 upgrade stored and refuses the upgrade unless there are none: no
-// trusted address is compiled in, and the members are added by message
+// checkDistroTrustedOperatorsStored reads the trusted operators the v4.3
+// upgrade stored and refuses the upgrade unless there are none: no trusted
+// operator address is compiled in, and the operators are added by message
 // after the upgrade.
-func (app *ChainApp) checkDistroTrustedMembersStored(ctx sdk.Context) error {
+func (app *ChainApp) checkDistroTrustedOperatorsStored(ctx sdk.Context) error {
 	var got []string
-	if err := app.DistroKeeper.TrustedMembers.Walk(ctx, nil, func(m string) (bool, error) {
+	if err := app.DistroKeeper.TrustedOperators.Walk(ctx, nil, func(m string) (bool, error) {
 		got = append(got, m)
 		return false, nil
 	}); err != nil {
-		return fmt.Errorf("read the stored distro trusted members: %w", err)
+		return fmt.Errorf("read the stored distro trusted operators: %w", err)
 	}
 	if len(got) != 0 {
-		return fmt.Errorf("the stored distro trusted members are %v, want none: they are added by message after the upgrade", got)
+		return fmt.Errorf("the stored distro trusted operators are %v, want none: they are added by message after the upgrade", got)
 	}
 	return nil
 }

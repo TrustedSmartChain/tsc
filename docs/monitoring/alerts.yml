@@ -104,6 +104,24 @@ groups:
         annotations:
           summary: "distro type {{ $labels.distribution_type }}: a {{ $labels.record }} record does not match its key"
 
+      - alert: TSCDistroClosingBlocked
+        # A fully paid date failed a closing check at the end of the block of
+        # its last claim; it stays FINALIZED and is not tried again.
+        expr: (increase(distro_closing_blocked[15m]) > 0) or (distro_closing_blocked unless distro_closing_blocked offset 15m)
+        labels:
+          severity: critical
+        annotations:
+          summary: "distro type {{ $labels.distribution_type }}: a fully paid date failed a closing check ({{ $labels.reason }})"
+
+      - alert: TSCDistroClaimChunksKept
+        # A closed date's claim chunks failed the check before pruning and
+        # were kept. Only with pruning.claim_chunks on, which TSC leaves off.
+        expr: (increase(distro_claim_chunks_kept[15m]) > 0) or (distro_claim_chunks_kept unless distro_claim_chunks_kept offset 15m)
+        labels:
+          severity: critical
+        annotations:
+          summary: "distro type {{ $labels.distribution_type }}: a closed date's claim chunks were kept"
+
       - alert: TSCDistroStartupLimitRulesFailed
         expr: (increase(distro_startup_limit_rules_failed[15m]) > 0) or (distro_startup_limit_rules_failed unless distro_startup_limit_rules_failed offset 15m)
         labels:

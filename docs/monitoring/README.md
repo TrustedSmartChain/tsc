@@ -73,7 +73,7 @@ Read this before you write your own rules. The app's metrics come from the Cosmo
 
 **TSCDistroFirstOpenFinalizationBlocked** (critical): the type's first open date is due but fails its checks at finalization, and the type cannot move on until that is resolved. Look at: the `finalization_blocked` event and `distro_finalization_blocked{reason=...}`, which say why (for example `approved_root_mismatch`, `allocation_exceeded`, `summary_check`, `scheduled_emission_exceeded`).
 
-The next six rules fire on any count. Each one is a failure the chain logs or reports and carries on from, so nothing else shows it.
+The next eight rules fire on any count. Each one is a failure the chain logs or reports and carries on from, so nothing else shows it.
 
 **TSCDistroLimitUnavailable** (critical): the network's limit rules or summary check failed (an error or a panic) at tally or finalization (`stage`, `source`, `reason` labels). The date cannot be approved or finalized while this goes on. Look at: the node's error log lines with `module=x/distro` from that time; this points at the network's code in `tscd`, so tell the developers.
 
@@ -81,13 +81,17 @@ The next six rules fire on any count. Each one is a failure the chain logs or re
 
 **TSCDistroFinalizationBlocked** (critical): a due date failed its checks at finalization (`reason` label, as for TSCDistroFirstOpenFinalizationBlocked). Counted once when the date is first blocked.
 
-**TSCDistroRecordMismatch** (critical): a stored record (`vote`, `voted_root`, `round` or `distribution`) does not match its key. This is never expected and points at a bug or damaged state. Look at: the node's logs, and whether other nodes show the same; tell the developers.
+**TSCDistroRecordMismatch** (critical): a stored record (`vote`, `candidate_root`, `round`, `distribution` or `distribution_type`) does not match its key, or disagrees with a date's status. This is never expected and points at a bug or damaged state. Look at: the node's logs, and whether other nodes show the same; tell the developers.
+
+**TSCDistroClosingBlocked** (critical): a date whose last reward was paid failed a closing check at the end of that block (`reason` label: `not_finalized`, `claims_record_missing`, `approved_root_mismatch`, `claimed_count_mismatch`, `claim_chunks_mismatch` or `claimed_total_mismatch`). It stays `FINALIZED` and is not tried again; every reward was paid. This is never expected. Look at: the `closing_blocked` event and the date's claim records; tell the developers, as only an upgrade handler can close it (`CloseDistribution`).
+
+**TSCDistroClaimChunksKept** (critical): a closed date's claim chunks failed the check before they were pruned, and were kept. It can fire only with `pruning.claim_chunks` on, which TSC leaves off. Look at: the `claim_chunks_kept` event; tell the developers.
 
 **TSCDistroStartupLimitRulesFailed** (critical): when the node started, the check of a type's limit rules failed. Look at: the node's start-up log lines with `module=x/distro`, and whether the binary is the right release for the chain.
 
 **TSCDistroStartupLicenseTypeMissing** (critical): when the node started, a license type that a voter group uses was missing, or could not be read. Look at: the license types on chain (`x/license` queries) and the node's start-up logs.
 
-**TSCDistroTallyFailed** (critical): a tally ended with a result other than `approved` or `no_root` (`groups_invalid`, `over_allocation`, `summary_check` or `limit_unavailable`). `no_root` (no root met every voter group yet) is normal while votes are coming in. Look at: the result label, the date's votes, and the alerts above.
+**TSCDistroTallyFailed** (critical): a tally ended with a result other than `approved` or `no_root` (the first of the tally's blocked reasons: `voter_groups_invalid`, `candidate_root_mismatch`, `snapshot_mismatch`, `tree_format_mismatch`, `algorithm_mismatch`, `over_allocation`, `summary_check` or `limits_unavailable`). `no_root` (no root met every voter group yet) is normal while votes are coming in. Look at: the result label, the date's votes, and the alerts above.
 
 **TSCDistroTypePaused** (info): a distribution type has been paused for more than 6 hours. A pause is set on purpose by whoever holds the pause action; this alert is a reminder that it is still in place.
 

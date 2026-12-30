@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -199,7 +200,12 @@ var (
 	Bech32PrefixConsPub = Bech32Prefix + sdk.PrefixValidator + sdk.PrefixConsensus + sdk.PrefixPublic
 )
 
-// module account permissions
+// module account permissions. The distro module's two accounts are added
+// from its own list in init: distro with Minter (rewards are minted on
+// claim) and distro_bonds, which holds the challenge bonds, with Burner, so
+// a parameter change can switch slashed bonds to burning without an upgrade
+// (the TSC design's Technical reference, section 6). Both are blocked from
+// ordinary transfers, as every account here is (BlockedAddresses).
 var maccPerms = map[string][]string{
 	authtypes.FeeCollectorName:     nil,
 	distrtypes.ModuleName:          nil,
@@ -212,9 +218,10 @@ var maccPerms = map[string][]string{
 	evmtypes.ModuleName:            {authtypes.Minter, authtypes.Burner},
 	feemarkettypes.ModuleName:      nil,
 	erc20types.ModuleName:          {authtypes.Minter, authtypes.Burner},
-	// The distro module mints rewards (Minter) and may burn slashed
-	// challenge bonds (Burner): the module's own list.
-	distrotypes.ModuleName: distrotypes.ModuleAccountPermissions(true),
+}
+
+func init() {
+	maps.Copy(maccPerms, distrotypes.ModuleAccountPermissions(true))
 }
 
 // wasmStoreKey is x/wasm's store key, spelled out because the module is no
@@ -738,14 +745,28 @@ func NewChainApp(
 		// tsc.claim.wallet_hold. It lists all three so a claim can skip
 		// them.
 		app.TSCDistroKeeper,
-		// TSC's own actions, unscoped: tsc.rewards.nano.release (D-18),
+		// TSC's own actions, which take no scope (the module refuses one):
+		// tsc.rewards.nano.release (D-18),
 		// tsc.rewards.wallet.hold and tsc.rewards.wallet.release (D-26).
 		DistroNetworkActions(),
-		// Each date's SDK Tree Format version (the module's D-173): version
-		// 1 for every date.
-		DistroTreeFormats,
+		// The SDK Tree Format versions (the module's D-173): version 1 from
+		// the chain's first date. NewKeeper validates the list.
+		DistroTreeFormats(app.distroFirstDay),
 	)
 	app.TSCDistroKeeper.SetActionKeeper(app.DistroKeeper)
+	// The node's own distro query options, the distro.queries section of
+	// its app.toml: the largest page of a paged query, and whether it
+	// answers Audit, TallyPreview and ChallengeSupport. Only the query
+	// service reads them, so nodes can differ. A value the module refuses,
+	// such as a max-page-size below 100, stops the node here, with the
+	// reason.
+	distroQueries, err := distrotypes.ReadQueryOptions(appOpts)
+	if err == nil {
+		err = app.DistroKeeper.SetQueryOptions(distroQueries)
+	}
+	if err != nil {
+		panic(fmt.Sprintf("distro: the node cannot start: %s", err))
+	}
 
 	// Fee exemption. Every module with fee-exempt msgs registers them with
 	// the keeper that admits them (feeexempt.go). The limits are code: the
@@ -1032,7 +1053,13 @@ func NewChainApp(
 
 	// NOTE: the feemarket module should go last in order of end blockers that are actually doing something,
 	// to get the full block gas used.
-	app.ModuleManager.SetOrderEndBlockers(
+	//
+	// The distro module closes, at the end of each block, the distributions
+	// whose last reward was claimed in it, so it comes after the Governance
+	// Module, whose passed proposals can include a claim; no module after it
+	// runs messages at the end of a block. The app does not start if the
+	// order breaks that rule (ValidateEndBlockerOrder).
+	endBlockerOrder := []string{
 		banktypes.ModuleName,
 		govtypes.ModuleName,
 		stakingtypes.ModuleName,
@@ -1053,7 +1080,11 @@ func NewChainApp(
 		licensetypes.ModuleName,
 		networktypes.ModuleName,
 		attestationtypes.ModuleName,
-	)
+	}
+	if err := distrotypes.ValidateEndBlockerOrder(endBlockerOrder); err != nil {
+		panic(err)
+	}
+	app.ModuleManager.SetOrderEndBlockers(endBlockerOrder...)
 
 	// NOTE: The genutils module must occur after staking so that pools are
 	// properly initialized with tokens from genesis accounts.

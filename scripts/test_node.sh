@@ -226,17 +226,19 @@ from_scratch () {
   # chain ID not in app/distro_first_dates.go (any local chain, including
   # this script's default tsc_8878788-1; the table holds only mainnet,
   # tsc_87878-1) has algorithm 2 take effect, and its types start, on
-  # the day of its genesis time. The owner and the trusted voter group are set
-  # here: the trusted group is enabled at 51% (with the validators at 51%,
-  # the launch groups), and with no members no date could be approved. KEY3,
-  # a throwaway local test key, is the one member. Real trusted addresses never go in this repository: on mainnet
-  # and testnet the members are added by MsgAddTrustedMembers after the
-  # upgrade. The owner can grant trusted.operators.add and
-  # trusted.operators.remove to change the members by message. The voter
+  # the day of its genesis time. The owner and the trusted operator voter
+  # group are set here: the trusted operator group is enabled at 51% (with
+  # the validators at 51%, the launch groups), and with no trusted operator
+  # no date could be approved. KEY3, a throwaway local test key, is the one
+  # trusted operator. Real trusted operator addresses never go in this
+  # repository: on mainnet and testnet they are added by
+  # MsgAddTrustedOperators after the upgrade. The owner can grant
+  # trusted.operators.add and trusted.operators.remove to change them by
+  # message. The voter
   # groups, their thresholds, the license weights and the per-holder cap
   # are not genesis: they are TSC's coded config (app/distro_types.go).
   update_test_genesis `printf '.app_state["distro"]["params"]["owner"]="%s"' $KEY3_ADDR`
-  update_test_genesis `printf '.app_state["distro"]["trusted_members"]=["%s"]' $KEY3_ADDR`
+  update_test_genesis `printf '.app_state["distro"]["trusted_operators"]=["%s"]' $KEY3_ADDR`
   # The catalog. All four seeds below move together and are guarded as a unit:
   # x/license validates grant scopes at genesis against the license type
   # registry, so seeding a grant scoped to "tsc.node.trust" while license_types

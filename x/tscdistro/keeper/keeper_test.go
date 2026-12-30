@@ -58,14 +58,14 @@ func (f *fakeLicenses) add(holder sdk.AccAddress, licenseType, start string, sta
 }
 
 // fakeActions is the distro keeper's action check: who holds which of
-// TSC's three unscoped actions.
+// TSC's three actions.
 type fakeActions struct{ granted map[string]map[string]bool }
 
-func (f *fakeActions) RequireAction(_ context.Context, address, action, scope string) error {
-	if scope == "" && f.granted[address][action] {
+func (f *fakeActions) RequireAction(_ context.Context, address, action string) error {
+	if f.granted[address][action] {
 		return nil
 	}
-	return distrotypes.ErrUnauthorized.Wrapf("%s does not hold %q for scope %q", address, action, scope)
+	return distrotypes.ErrUnauthorized.Wrapf("%s does not hold %q", address, action)
 }
 
 func (f *fakeActions) grant(address sdk.AccAddress, action string) {
@@ -127,6 +127,12 @@ func day(t *testing.T, date string) uint32 {
 	d, err := distrotypes.DayFromDate(date)
 	require.NoError(t, err)
 	return d
+}
+
+// releaseRecord is a stored release of op's date, released by signer at
+// height 1 and fixtureTime.
+func releaseRecord(op sdk.AccAddress, date string, signer sdk.AccAddress) types.NanoRewardRelease {
+	return types.NanoRewardRelease{Operator: op.String(), HoldStartDate: date, ReleasedHeight: 1, ReleasedTime: fixtureTime, ReleasedBy: signer.String()}
 }
 
 // storeDump is every key and value of the module's store.
@@ -201,8 +207,8 @@ func TestReleaseItemValidation(t *testing.T) {
 	}
 }
 
-// Section 8.2, the signer: it must hold tsc.rewards.nano.release, unscoped,
-// in the distro module's access control.
+// Section 8.2, the signer: it must hold tsc.rewards.nano.release in the
+// distro module's access control.
 func TestReleaseNeedsTheAction(t *testing.T) {
 	f := newFixture(t)
 	op := addr("operator")
@@ -330,13 +336,15 @@ func TestReleaseEffects(t *testing.T) {
 		require.Equal(t, `"`+f.signer.String()+`"`, attrs["signer"])
 		require.Contains(t, []string{`"` + a.String() + `"`, `"` + b.String() + `"`}, attrs["operator"])
 	}
-	r, err := f.k.Releases.Get(f.ctx, collectionsKey(a, day(t, "2026-09-07")))
+	r, err := f.k.Releases.Get(f.ctx, collectionsKey(a, "2026-09-07"))
 	require.NoError(t, err)
-	require.Equal(t, types.NanoRewardRelease{Operator: a.String(), HoldStartDate: day(t, "2026-09-07"),
+	require.Equal(t, types.NanoRewardRelease{Operator: a.String(), HoldStartDate: "2026-09-07",
 		ReleasedHeight: 7, ReleasedTime: fixtureTime, ReleasedBy: f.signer.String()}, r)
 	require.Len(t, f.storeDump(), 2)
 	for k := range f.storeDump() {
 		require.Equal(t, byte(104), k[0], "stored at the module store's prefix 104")
+		require.True(t, strings.HasSuffix(k, "2026-09-07") || strings.HasSuffix(k, "2026-08-02"),
+			"the key ends with the date's text: %x", k)
 	}
 
 	// Already released: nothing changes and no further check, even with
@@ -359,14 +367,10 @@ func TestReleaseEffects(t *testing.T) {
 func TestCheckClaim(t *testing.T) {
 	f := newFixture(t)
 	op, other := addr("operator"), addr("someone else")
-	released := day(t, "2026-08-02")
-	require.NoError(t, f.k.Releases.Set(f.ctx, collectionsKey(op, released), types.NanoRewardRelease{
-		Operator: op.String(), HoldStartDate: released, ReleasedHeight: 1, ReleasedTime: fixtureTime, ReleasedBy: f.signer.String()}))
+	require.NoError(t, f.k.Releases.Set(f.ctx, collectionsKey(op, "2026-08-02"), releaseRecord(op, "2026-08-02", f.signer)))
 	// A release whose hold period is not over, as a longer hold period
 	// would leave one.
-	early := day(t, "2026-11-01")
-	require.NoError(t, f.k.Releases.Set(f.ctx, collectionsKey(op, early), types.NanoRewardRelease{
-		Operator: op.String(), HoldStartDate: early, ReleasedHeight: 1, ReleasedTime: fixtureTime, ReleasedBy: f.signer.String()}))
+	require.NoError(t, f.k.Releases.Set(f.ctx, collectionsKey(op, "2026-11-01"), releaseRecord(op, "2026-11-01", f.signer)))
 	reward := func(rewardType string, recipient sdk.AccAddress, attrs map[string]string) distrotypes.ClaimReward {
 		return distrotypes.ClaimReward{DistributionType: "network", Day: day(t, "2026-12-01"), Algorithm: 2,
 			RewardType: rewardType, Recipient: recipient, Amount: sdkmath.NewInt(5), Attributes: attrs}
@@ -449,7 +453,7 @@ func TestQueryReleases(t *testing.T) {
 	require.Len(t, one.Releases, 3)
 	for i, r := range one.Releases {
 		require.Equal(t, ops[1].String(), r.Operator)
-		require.Equal(t, []string{"2026-07-04", "2026-08-02", "2026-09-07"}[i], distrotypes.DateFromDay(r.HoldStartDate))
+		require.Equal(t, []string{"2026-07-04", "2026-08-02", "2026-09-07"}[i], r.HoldStartDate)
 	}
 
 	// Pages of two, with the next key, then the rest.
@@ -518,7 +522,13 @@ func TestGenesis(t *testing.T) {
 		{"operator", func(r *types.NanoRewardRelease) { r.Operator = "nope" }, types.ErrInvalidAddress},
 		{"operator in upper case", func(r *types.NanoRewardRelease) { r.Operator = strings.ToUpper(r.Operator) }, types.ErrInvalidAddress},
 		{"released_by", func(r *types.NanoRewardRelease) { r.ReleasedBy = "" }, types.ErrInvalidAddress},
-		{"date", func(r *types.NanoRewardRelease) { r.HoldStartDate = math.MaxUint32 }, types.ErrInvalidDate},
+		{"empty date", func(r *types.NanoRewardRelease) { r.HoldStartDate = "" }, types.ErrInvalidDate},
+		{"a day number", func(r *types.NanoRewardRelease) { r.HoldStartDate = "20703" }, types.ErrInvalidDate},
+		{"not canonical", func(r *types.NanoRewardRelease) { r.HoldStartDate = "2026-9-07" }, types.ErrInvalidDate},
+		{"not a day", func(r *types.NanoRewardRelease) { r.HoldStartDate = "2026-02-30" }, types.ErrInvalidDate},
+		{"a time", func(r *types.NanoRewardRelease) { r.HoldStartDate = "2026-09-07T00:00:00Z" }, types.ErrInvalidDate},
+		{"surrounding space", func(r *types.NanoRewardRelease) { r.HoldStartDate = " 2026-09-07" }, types.ErrInvalidDate},
+		{"before 1970", func(r *types.NanoRewardRelease) { r.HoldStartDate = "1969-12-31" }, types.ErrInvalidDate},
 		{"height", func(r *types.NanoRewardRelease) { r.ReleasedHeight = -1 }, types.ErrInvalidGenesis},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -534,12 +544,146 @@ func TestGenesis(t *testing.T) {
 	}
 	dup := &types.GenesisState{Releases: []types.NanoRewardRelease{r, r}}
 	require.ErrorContains(t, dup.Validate(), "released twice")
-	require.True(t, types.ValidDay(day(t, "9999-12-31")))
-	require.False(t, types.ValidDay(day(t, "9999-12-31")+1))
+	for _, d := range []string{"1970-01-01", "2026-09-07", "9999-12-31"} {
+		got, err := types.ParseDate(d)
+		require.NoError(t, err, d)
+		require.Equal(t, day(t, d), got)
+	}
+	for _, d := range []string{"", "10000-01-01", "2026-9-7", "2026-09-07 "} {
+		_, err := types.ParseDate(d)
+		require.ErrorIs(t, err, types.ErrInvalidDate, "%q", d)
+	}
 }
 
-func collectionsKey(addr sdk.AccAddress, day uint32) collections.Pair[sdk.AccAddress, uint32] {
-	return collections.Join(addr, day)
+// Task T-26: a release's hold_start_date is stored as YYYY-MM-DD text, in
+// the record and in its key (operator, then the date's text). A release of
+// several dates, made in any order, comes back in date order from the
+// store, the query and the export, and a genesis file with releases
+// exports and imports unchanged, the stored bytes included.
+func TestReleaseDatesStoredAsText(t *testing.T) {
+	f := newFixture(t)
+	op := addr("text dates")
+	// Released out of order, across a year, a month and a day boundary.
+	dates := []string{"2026-09-07", "2025-12-31", "2026-01-01", "2026-08-31", "2026-09-01", "2026-08-02"}
+	for _, d := range dates {
+		f.licenses.add(op, types.NanoLicenseType, d, licensetypes.StatusActive)
+	}
+	for _, d := range dates {
+		_, err := f.release(f.signer, item(op, d))
+		require.NoError(t, err, d)
+	}
+	sorted := []string{"2025-12-31", "2026-01-01", "2026-08-02", "2026-08-31", "2026-09-01", "2026-09-07"}
+
+	// The store: each key ends with the date's text, in date order.
+	var keys []string
+	require.NoError(t, f.k.Releases.Walk(f.ctx, nil, func(k collections.Pair[sdk.AccAddress, string], r types.NanoRewardRelease) (bool, error) {
+		require.Equal(t, k.K2(), r.HoldStartDate, "the key's date is the record's")
+		keys = append(keys, k.K2())
+		return false, nil
+	}))
+	require.Equal(t, sorted, keys)
+	raw := make([]string, 0, len(sorted))
+	it := f.ctx.KVStore(f.key).Iterator(nil, nil)
+	for ; it.Valid(); it.Next() {
+		raw = append(raw, string(it.Key()[len(it.Key())-len("YYYY-MM-DD"):]))
+	}
+	require.NoError(t, it.Close())
+	require.Equal(t, sorted, raw, "the raw keys end with the date's text and sort in date order")
+
+	// The query and the export give the same order.
+	res, err := keeper.NewQuerier(f.k).NanoRewardReleases(f.ctx, &types.QueryNanoRewardReleasesRequest{Operator: op.String()})
+	require.NoError(t, err)
+	var got []string
+	for _, r := range res.Releases {
+		got = append(got, r.HoldStartDate)
+	}
+	require.Equal(t, sorted, got)
+	gs, err := f.k.ExportGenesis(f.ctx)
+	require.NoError(t, err)
+	got = got[:0]
+	for _, r := range gs.Releases {
+		got = append(got, r.HoldStartDate)
+	}
+	require.Equal(t, sorted, got)
+
+	// Export, JSON and back, import: the same genesis and the same bytes.
+	cdc := moduletestutil.MakeTestEncodingConfig(module.AppModuleBasic{}).Codec
+	bz, err := cdc.MarshalJSON(gs)
+	require.NoError(t, err)
+	require.Contains(t, string(bz), `"hold_start_date":"2025-12-31"`, "the genesis file holds the date as text")
+	var imported types.GenesisState
+	require.NoError(t, cdc.UnmarshalJSON(bz, &imported))
+	g := newFixture(t)
+	require.NoError(t, g.k.InitGenesis(g.ctx, &imported))
+	require.Equal(t, f.storeDump(), g.storeDump())
+	again, err := g.k.ExportGenesis(g.ctx)
+	require.NoError(t, err)
+	bz2, err := cdc.MarshalJSON(again)
+	require.NoError(t, err)
+	require.Equal(t, string(bz), string(bz2))
+
+	// The claim check matches the stored text: released, and over.
+	got2, err := f.k.CheckClaim(f.ctx, distrotypes.ClaimReward{DistributionType: "network", Day: day(t, "2026-12-01"), Algorithm: 2,
+		RewardType: types.NanoRewardType, Recipient: op, Amount: sdkmath.NewInt(5),
+		Attributes: map[string]string{types.HoldStartDateField: "2025-12-31"}})
+	require.NoError(t, err)
+	require.Empty(t, got2)
+}
+
+// Task T-26: a record whose key holds another date than the record, or a
+// date in another form, is not exported as if it were sound.
+func TestExportRefusesAKeyOfAnotherDate(t *testing.T) {
+	f := newFixture(t)
+	op := addr("mismatch")
+	require.NoError(t, f.k.Releases.Set(f.ctx, collectionsKey(op, "2026-09-07"), releaseRecord(op, "2026-09-08", f.signer)))
+	_, err := f.k.ExportGenesis(f.ctx)
+	require.ErrorContains(t, err, "is for")
+}
+
+// Task T-26, the 90 days: the check still counts whole UTC days, so a
+// start date's 90th day after it is the first a release is allowed and the
+// claim check passes, and the day before it is not, across a month and a
+// year boundary.
+func TestHoldPeriodLastDayAndDayAfter(t *testing.T) {
+	for _, tc := range []struct{ start, lastHeld, firstFree string }{
+		{"2026-09-07", "2026-12-05", "2026-12-06"},
+		{"2026-10-03", "2026-12-31", "2027-01-01"},
+		{"2027-12-01", "2028-02-28", "2028-02-29"},
+	} {
+		t.Run(tc.start, func(t *testing.T) {
+			f := newFixture(t)
+			op := addr("ninety " + tc.start)
+			f.licenses.add(op, types.NanoLicenseType, tc.start, licensetypes.StatusActive)
+			reward := distrotypes.ClaimReward{DistributionType: "network", Day: day(t, tc.start), Algorithm: 2,
+				RewardType: types.NanoRewardType, Recipient: op, Amount: sdkmath.NewInt(5),
+				Attributes: map[string]string{types.HoldStartDateField: tc.start}}
+
+			// The last day still held: 89 days after the start.
+			last, err := time.Parse("2006-01-02", tc.lastHeld)
+			require.NoError(t, err)
+			f.ctx = f.ctx.WithBlockTime(last.Add(23*time.Hour + 59*time.Minute + 59*time.Second))
+			require.Equal(t, int64(day(t, tc.start))+types.HoldPeriodDays-1, distrotypes.DayOf(f.ctx.BlockTime()))
+			_, err = f.release(f.signer, item(op, tc.start))
+			require.ErrorIs(t, err, types.ErrNanoHoldPeriodNotOver)
+			reasons, err := f.k.CheckClaim(f.ctx, reward)
+			require.NoError(t, err)
+			require.Equal(t, []string{types.ReasonTooEarly, types.ReasonNotReleased}, reasons)
+
+			// The day after: 90 days after the start.
+			free, err := time.Parse("2006-01-02", tc.firstFree)
+			require.NoError(t, err)
+			f.ctx = f.ctx.WithBlockTime(free)
+			_, err = f.release(f.signer, item(op, tc.start))
+			require.NoError(t, err)
+			reasons, err = f.k.CheckClaim(f.ctx, reward)
+			require.NoError(t, err)
+			require.Empty(t, reasons)
+		})
+	}
+}
+
+func collectionsKey(addr sdk.AccAddress, date string) collections.Pair[sdk.AccAddress, string] {
+	return collections.Join(addr, date)
 }
 
 func pageReq(next []byte, limit uint64) *query.PageRequest {

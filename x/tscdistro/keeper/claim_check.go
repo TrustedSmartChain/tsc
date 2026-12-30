@@ -65,7 +65,7 @@ func (k Keeper) nanoHoldReasons(ctx context.Context, reward distrotypes.ClaimRew
 	if !ok {
 		return nil, nil
 	}
-	day, err := distrotypes.DayFromDate(text)
+	day, err := types.ParseDate(text)
 	if err != nil {
 		return nil, types.ErrInvalidDate.Wrapf("the %s of a %s reward to %s: %q is not a YYYY-MM-DD date", types.HoldStartDateField, types.NanoRewardType, reward.Recipient, text)
 	}
@@ -73,7 +73,7 @@ func (k Keeper) nanoHoldReasons(ctx context.Context, reward distrotypes.ClaimRew
 	if !types.HoldOver(day, distrotypes.DayOf(sdk.UnwrapSDKContext(ctx).BlockTime())) {
 		reasons = append(reasons, types.ReasonTooEarly)
 	}
-	released, err := k.IsReleased(ctx, reward.Recipient, day)
+	released, err := k.IsReleased(ctx, reward.Recipient, text)
 	if err != nil {
 		return nil, err
 	}

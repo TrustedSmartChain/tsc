@@ -9,8 +9,6 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
-
 	"github.com/TrustedSmartChain/tsc/v4/x/tscdistro/types"
 )
 
@@ -34,7 +32,7 @@ func (k Keeper) InitGenesis(ctx context.Context, gs *types.GenesisState) error {
 			return err
 		}
 		if has {
-			return types.ErrInvalidGenesis.Wrapf("releases[%d]: %s is already released for %s", i, distrotypes.DateFromDay(r.HoldStartDate), r.Operator)
+			return types.ErrInvalidGenesis.Wrapf("releases[%d]: %s is already released for %s", i, r.HoldStartDate, r.Operator)
 		}
 		if err := k.Releases.Set(ctx, key, r); err != nil {
 			return err
@@ -63,13 +61,13 @@ func (k Keeper) InitGenesis(ctx context.Context, gs *types.GenesisState) error {
 // order. It fails if a stored record does not match its key.
 func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) {
 	gs := types.DefaultGenesis()
-	err := k.Releases.Walk(ctx, nil, func(key collections.Pair[sdk.AccAddress, uint32], r types.NanoRewardRelease) (bool, error) {
+	err := k.Releases.Walk(ctx, nil, func(key collections.Pair[sdk.AccAddress, string], r types.NanoRewardRelease) (bool, error) {
 		addr, _, err := k.canonical("operator", r.Operator)
 		if err != nil {
 			return true, err
 		}
 		if !bytes.Equal(addr, key.K1()) || r.HoldStartDate != key.K2() {
-			return true, fmt.Errorf("the Nano reward release stored under (%s, %d) is for (%s, %d)", key.K1(), key.K2(), r.Operator, r.HoldStartDate)
+			return true, fmt.Errorf("the Nano reward release stored under (%s, %s) is for (%s, %s)", key.K1(), key.K2(), r.Operator, r.HoldStartDate)
 		}
 		gs.Releases = append(gs.Releases, r)
 		return false, nil

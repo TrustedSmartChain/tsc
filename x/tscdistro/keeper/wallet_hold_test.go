@@ -204,7 +204,7 @@ func TestWalletHoldMessagesHaveNoReason(t *testing.T) {
 }
 
 // Section 10, the actions: a hold needs tsc.rewards.wallet.hold and a
-// release tsc.rewards.wallet.release, each unscoped; neither allows the
+// release tsc.rewards.wallet.release, neither with a scope; neither allows the
 // other, and tsc.rewards.nano.release allows neither.
 func TestWalletHoldActionsAreSeparate(t *testing.T) {
 	f, holder, releaser := holdFixture(t)

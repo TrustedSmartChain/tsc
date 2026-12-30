@@ -13,8 +13,9 @@ type LicenseKeeper interface {
 }
 
 // ActionKeeper is the distro keeper's check of an access action: an error
-// (the distro module's ErrUnauthorized) unless address holds action for
-// scope. The owner grants TSC's own actions as the module's own.
+// (the distro module's ErrUnauthorized) unless address holds action. No
+// action of the module takes a scope. The owner grants TSC's own actions as
+// the module's own.
 type ActionKeeper interface {
-	RequireAction(ctx context.Context, address, action, scope string) error
+	RequireAction(ctx context.Context, address, action string) error
 }

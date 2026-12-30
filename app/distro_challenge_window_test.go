@@ -27,8 +27,9 @@ func TestV4_3ChallengeWindow(t *testing.T) {
 		require.True(t, approvedAt.Sub(end) >= 4*time.Hour && approvedAt.Sub(end) < 4*time.Hour+2*time.Minute,
 			"approved at %s, end %s", approvedAt, end)
 		d = challengeWindowGet(t, env, d)
-		require.Equal(t, end.Add(72*time.Hour), d.ChallengePeriodEndTime, "the window from the end decides")
-		require.True(t, approvedAt.Add(48*time.Hour).Before(d.ChallengePeriodEndTime))
+		require.NotNil(t, d.ChallengePeriodEndTime)
+		require.Equal(t, end.Add(72*time.Hour), *d.ChallengePeriodEndTime, "the window from the end decides")
+		require.True(t, approvedAt.Add(48*time.Hour).Before(*d.ChallengePeriodEndTime))
 
 		// A minute before: still approved, however many blocks run.
 		env.nextBlock(end.Add(72*time.Hour - time.Minute).Sub(env.ctx.BlockTime()))
@@ -47,7 +48,8 @@ func TestV4_3ChallengeWindow(t *testing.T) {
 		approvedAt := approveChallengeWindowDate(t, env, d)
 		require.True(t, approvedAt.Sub(end) >= 29*time.Hour && approvedAt.Sub(end) <= 31*time.Hour, "approved at %s, end %s", approvedAt, end)
 		d = challengeWindowGet(t, env, d)
-		require.Equal(t, approvedAt.Add(48*time.Hour), d.ChallengePeriodEndTime, "48 hours from the approval decides")
+		require.NotNil(t, d.ChallengePeriodEndTime)
+		require.Equal(t, approvedAt.Add(48*time.Hour), *d.ChallengePeriodEndTime, "48 hours from the approval decides")
 		require.True(t, d.ChallengePeriodEndTime.After(end.Add(72*time.Hour)))
 
 		env.nextBlock(approvedAt.Add(48*time.Hour - time.Minute).Sub(env.ctx.BlockTime()))
@@ -60,7 +62,7 @@ func TestV4_3ChallengeWindow(t *testing.T) {
 }
 
 // challengeWindowDate upgrades a fresh chain with the first date on the
-// upgrade day, adds one trusted member, runs blocks to the day after the
+// upgrade day, adds one trusted operator, runs blocks to the day after the
 // first date (its distributions open) and then wait past the date's end, and returns the
 // first date's network distribution and the end of that date.
 func challengeWindowDate(t *testing.T, wait time.Duration) (*gaslessEnv, distrotypes.Distribution, time.Time) {
@@ -68,7 +70,7 @@ func challengeWindowDate(t *testing.T, wait time.Duration) (*gaslessEnv, distrot
 	upgradeDate := gaslessTestBlockTime.Format("2006-01-02")
 	env, ctx, _ := setupV4_3At(t, upgradeDate, time.Time{})
 	applyV4_3(t, env.app, ctx)
-	addTrustedMembersByGrant(t, env.app, ctx, v4_3Addr("window operator"), v4_3Addr("window trusted member"))
+	addTrustedOperatorsByGrant(t, env.app, ctx, v4_3Addr("window operator"), v4_3Addr("window trusted operator"))
 	env.nextBlock(5 * time.Second)
 	firstDay := dayOf(t, upgradeDate)
 	end := time.Unix(int64(firstDay+1)*distrotypes.SecondsPerDay, 0).UTC()
@@ -89,7 +91,7 @@ func challengeWindowDate(t *testing.T, wait time.Duration) (*gaslessEnv, distrot
 	return env, d, end
 }
 
-// approveChallengeWindowDate has the validator and the trusted member vote
+// approveChallengeWindowDate has the validator and the trusted operator vote
 // for one root of d through agents, runs blocks to its next tally and
 // returns the time of the block that approved it.
 func approveChallengeWindowDate(t *testing.T, env *gaslessEnv, d distrotypes.Distribution) time.Time {
@@ -101,7 +103,7 @@ func approveChallengeWindowDate(t *testing.T, env *gaslessEnv, d distrotypes.Dis
 	require.Len(t, vals, 1)
 	bz, err := sdk.ValAddressFromBech32(vals[0].GetOperator())
 	require.NoError(t, err)
-	voters := []string{sdk.AccAddress(bz).String(), v4_3Addr("window trusted member")}
+	voters := []string{sdk.AccAddress(bz).String(), v4_3Addr("window trusted operator")}
 	vote := votetest.New("", DistroTypeNetwork, distrotypes.DateFromDay(d.Day), d.Round, DistroAlgorithm, snap.Height, "window",
 		votetest.Total(DistroRewardNodeTrust, 700), votetest.Total(DistroRewardNodeNano, 300))
 	vote.Summary.RewardDenom = DistroRewardDenom
@@ -109,7 +111,7 @@ func approveChallengeWindowDate(t *testing.T, env *gaslessEnv, d distrotypes.Dis
 	got := challengeWindowGet(t, env, d)
 	require.Equal(t, distrotypes.StatusApproved, got.Status)
 	// The approving tally's record holds its block's time.
-	rec, err := env.app.DistroKeeper.TallyRecords.Get(env.ctx, collections.Join3(DistroTypeNetwork, d.Day, got.Round))
+	rec, err := env.app.DistroKeeper.Tallies.Get(env.ctx, collections.Join3(DistroTypeNetwork, d.Day, got.Round))
 	require.NoError(t, err)
 	require.True(t, rec.Approved)
 	return rec.Time

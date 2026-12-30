@@ -36,10 +36,12 @@ type Keeper struct {
 
 	Schema collections.Schema
 	// Releases is NanoRewardReleases: (operator address bytes,
-	// hold_start_date) -> NanoRewardRelease. Keyed by the address bytes, so
-	// one operator can have one record for a date, however its address was
-	// spelled. Never changed or deleted.
-	Releases collections.Map[collections.Pair[sdk.AccAddress, uint32], types.NanoRewardRelease]
+	// hold_start_date as YYYY-MM-DD text) -> NanoRewardRelease. Keyed by the
+	// address bytes, so one operator can have one record for a date, however
+	// its address was spelled; only a date in exactly the YYYY-MM-DD form is
+	// stored (types.ParseDate), so a date has one key, and the text sorts in
+	// date order. Never changed or deleted.
+	Releases collections.Map[collections.Pair[sdk.AccAddress, string], types.NanoRewardRelease]
 	// WalletHolds is the wallets on hold: wallet address bytes ->
 	// WalletHold. Keyed by the address bytes, the form a claim's recipient
 	// has. Releasing a hold deletes it.
@@ -63,7 +65,7 @@ func NewKeeper(cdc codec.BinaryCodec, storeService storetypes.KVStoreService, ad
 		licenseKeeper: licenseKeeper,
 		actions:       &actionKeeperRef{},
 		Releases: collections.NewMap(sb, types.ReleasesPrefix, "nano_reward_releases",
-			collections.PairKeyCodec(sdk.AccAddressKey, collections.Uint32Key), codec.CollValue[types.NanoRewardRelease](cdc)),
+			collections.PairKeyCodec(sdk.AccAddressKey, collections.StringKey), codec.CollValue[types.NanoRewardRelease](cdc)),
 		WalletHolds: collections.NewMap(sb, types.WalletHoldsPrefix, "wallet_holds",
 			sdk.AccAddressKey, codec.CollValue[types.WalletHold](cdc)),
 	}
@@ -88,14 +90,14 @@ func (k Keeper) SetActionKeeper(ak types.ActionKeeper) {
 	k.actions.k = ak
 }
 
-// requireAction returns an error unless signer holds the unscoped action
-// (one of TSC's own: tsc.rewards.nano.release, tsc.rewards.wallet.hold or
+// requireAction returns an error unless signer holds the action (one of
+// TSC's own: tsc.rewards.nano.release, tsc.rewards.wallet.hold or
 // tsc.rewards.wallet.release) in the distro module's access control.
 func (k Keeper) requireAction(ctx context.Context, signer, action string) error {
 	if k.actions.k == nil {
 		return errors.New("tscdistro: the distro keeper is not set (SetActionKeeper)")
 	}
-	return k.actions.k.RequireAction(ctx, signer, action, "")
+	return k.actions.k.RequireAction(ctx, signer, action)
 }
 
 // canonical decodes s with the address codec and returns its bytes and its
@@ -117,9 +119,10 @@ func (k Keeper) IsWalletHeld(ctx context.Context, wallet sdk.AccAddress) (bool, 
 	return k.WalletHolds.Has(ctx, wallet)
 }
 
-// IsReleased reports whether hold start date day is released for operator.
-func (k Keeper) IsReleased(ctx context.Context, operator sdk.AccAddress, day uint32) (bool, error) {
-	return k.Releases.Has(ctx, collections.Join(operator, day))
+// IsReleased reports whether hold start date date (YYYY-MM-DD) is released
+// for operator.
+func (k Keeper) IsReleased(ctx context.Context, operator sdk.AccAddress, date string) (bool, error) {
+	return k.Releases.Has(ctx, collections.Join(operator, date))
 }
 
 // hasActiveNanoLicense reports whether operator (canonical text) holds at

@@ -47,7 +47,7 @@ func TestDistroParamsPin(t *testing.T) {
 			},
 		},
 		Voting: distrotypes.VotingParams{
-			Agents: distrotypes.VotingAgentParams{MaxPerOperator: 5, MaxChangesPerDay: 10, MaxVotesPerRound: 5},
+			Agents: distrotypes.VotingAgentParams{MaxPerOperator: 5, MaxChangesPerDay: 5, MaxVotesPerRound: 5},
 		},
 	}
 	got := DistroParams()
@@ -78,17 +78,20 @@ func TestDistroConfigPin(t *testing.T) {
 			Resume:    distrotypes.ExtensionRange{Min: 6 * time.Hour, Max: 168 * time.Hour},
 		},
 		Limits: distrotypes.LimitsConfig{
-			MaxEvidenceSummaryBytes:  1024,
-			MaxEvidenceAdditions:     10,
-			MaxReasonBytes:           512,
-			MaxImplementationIdBytes: 32,
-			MaxUriBytes:              256,
-			MaxProofDepth:            32,
-			MaxClaimsPerMsg:          100,
-			AllowLongRewardTypeIds:   false,
+			MaxChallengeSummaryBytes:  512,
+			MaxEvidenceSummaryBytes:   1024,
+			MaxEvidenceEntries:        10,
+			MaxResolutionSummaryBytes: 512,
+			MaxImplementationIdBytes:  32,
+			MaxUriBytes:               256,
+			MaxProofDepth:             32,
+			MaxClaimsPerMsg:           100,
+			AllowLongRewardTypeIds:    false,
 		},
-		// Claim chunks kept (the module's default, D-188).
-		Performance: distrotypes.PerformanceConfig{MaxFinalizationsPerBlock: 1, MaxPrunePerBlock: 500, PruneClaimChunks: false},
+		Performance: distrotypes.PerformanceConfig{MaxFinalizationsPerBlock: 1},
+		// Nothing pruned (the module's defaults); the interval and the most
+		// records a block prunes are the module's defaults.
+		Pruning: distrotypes.PruningConfig{Votes: false, VoteCounters: false, ClaimChunks: false, Interval: 10, MaxRecordsPerBlock: 500},
 		// The maximum supply, 21,000,000 TSC, on every chain (the module's
 		// D-189), and no other supply setting (D-164).
 		Supply: distrotypes.SupplyConfig{MaxSupply: maxSupply},
@@ -102,9 +105,9 @@ func TestDistroConfigPin(t *testing.T) {
 				Weights:            nil,
 				MaxWeightPerHolder: math.LegacyZeroDec(),
 			},
-			Validator:   &distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
-			Stakeholder: &distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
-			Trusted:     &distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
+			Validator:       &distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
+			Stakeholder:     &distrotypes.VoterGroup{Enabled: false, Threshold: math.LegacyZeroDec()},
+			TrustedOperator: &distrotypes.VoterGroup{Enabled: true, Threshold: math.LegacyMustNewDecFromStr("0.51")},
 		}},
 		// Claims and voting-agent messages pay the normal fee.
 		FeeExemptions: distrotypes.FeeExemptionsConfig{SelfClaims: false, VotingAgentMessages: false},
@@ -187,7 +190,9 @@ var (
 	distroConfigZeroOnPurpose = map[string]string{
 		"Approval.Lockstep":                        "lockstep is deferred in the module and must be false",
 		"Limits.AllowLongRewardTypeIds":            "reward type ids longer than 32 bytes are refused (the module's FB-4 and its default); every TSC id fits",
-		"Performance.PruneClaimChunks":             "claim chunks are kept (the module's default, D-188; the TSC design's Technical reference, section 3)",
+		"Pruning.Votes":                            "votes are kept (the module's default; the TSC design's Technical reference, section 3)",
+		"Pruning.VoteCounters":                     "vote counters are kept (the module's default; the TSC design's Technical reference, section 3)",
+		"Pruning.ClaimChunks":                      "claim chunks are kept (the module's default, D-188; the TSC design's Technical reference, section 3)",
 		"Voting.Groups.License.Enabled":            "disabled at launch (TSC design decision D-10)",
 		"Voting.Groups.License.Threshold":          "a disabled group's threshold is 0 (the module's D-156)",
 		"Voting.Groups.License.Weights":            "a disabled license group has no weights (the module's D-202); D-6 holds them for when an upgrade enables it",

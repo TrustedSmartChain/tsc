@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	accesstypes "github.com/nodelabs-sdk/nodelabs/access/types"
-	distrotypes "github.com/nodelabs-sdk/nodelabs/x/distro/types"
 )
 
 // DefaultGenesis has no release and no wallet hold. The v4.3 upgrade starts
@@ -41,7 +40,7 @@ func (gs GenesisState) Validate() error {
 func (gs GenesisState) validateReleases() error {
 	type key struct {
 		operator string
-		day      uint32
+		date     string
 	}
 	seen := make(map[key]struct{}, len(gs.Releases))
 	for i, r := range gs.Releases {
@@ -50,7 +49,7 @@ func (gs GenesisState) validateReleases() error {
 		}
 		k := key{r.Operator, r.HoldStartDate}
 		if _, dup := seen[k]; dup {
-			return ErrInvalidGenesis.Wrapf("releases[%d]: %s is released twice for %s", i, distrotypes.DateFromDay(r.HoldStartDate), r.Operator)
+			return ErrInvalidGenesis.Wrapf("releases[%d]: %s is released twice for %s", i, r.HoldStartDate, r.Operator)
 		}
 		seen[k] = struct{}{}
 	}
@@ -68,8 +67,8 @@ func (r NanoRewardRelease) Validate() error {
 	if err := accesstypes.ValidateCanonicalAddress("released_by", r.ReleasedBy); err != nil {
 		return ErrInvalidAddress.Wrap(err.Error())
 	}
-	if !ValidDay(r.HoldStartDate) {
-		return ErrInvalidDate.Wrapf("hold_start_date %d is not the day of a date from 1970-01-01 to 9999-12-31", r.HoldStartDate)
+	if _, err := ParseDate(r.HoldStartDate); err != nil {
+		return ErrInvalidDate.Wrapf("hold_start_date %q is not a YYYY-MM-DD date", r.HoldStartDate)
 	}
 	if r.ReleasedHeight < 0 {
 		return ErrInvalidGenesis.Wrapf("released_height %d is negative", r.ReleasedHeight)

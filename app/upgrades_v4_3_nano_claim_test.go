@@ -25,7 +25,7 @@ import (
 // v4.3 upgrade on 2026-12-01 with the first date on the upgrade day and the
 // supply check (always on, nothing configures it), and a Nano license
 // of the holder that started 2026-09-07, whose hold period is over on
-// 2026-12-06 (start + 90). The validator and a trusted member approve a
+// 2026-12-06 (start + 90). The validator and a trusted operator approve a
 // 2026-12-01 network distribution through agents whose tree pays:
 //
 //	leaf 0: the holder a Nano reward held under hold_start_date 2026-09-07;
@@ -76,8 +76,8 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	require.Equal(t, through.String(), chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String(),
 		"the upgrade leaves the supply at the schedule's total through the day before the first date")
 
-	member := v4_3Addr("nano claim trusted member")
-	addTrustedMembersByGrant(t, chainApp, ctx, v4_3Addr("nano claim operator"), member)
+	member := v4_3Addr("nano claim trusted operator")
+	addTrustedOperatorsByGrant(t, chainApp, ctx, v4_3Addr("nano claim operator"), member)
 	env.nextBlock(5 * time.Second)
 
 	// The tree.
@@ -104,7 +104,7 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	require.Equal(t, merkle.ZeroWord, leaves[1].AttributesHash, "no value: the attributes hash is zero")
 	root, aunts := sparseRewardsTree(t, 3, leaves)
 	item := func(i int) distrotypes.ClaimItem {
-		it := distrotypes.ClaimItem{DistributionType: DistroTypeNetwork, Day: upgradeDate, Index: uint64(i),
+		it := distrotypes.ClaimItem{DistributionType: DistroTypeNetwork, Date: upgradeDate, Index: uint64(i),
 			Recipient: recipients[i].String(), RewardType: rtypes[i], Amount: amounts[i], Attributes: attrs[i]}
 		for _, w := range aunts[uint64(i)] {
 			it.Proof = append(it.Proof, w.Bytes())
@@ -144,7 +144,8 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	params, err := chainApp.DistroKeeper.GetParams(env.ctx)
 	require.NoError(t, err)
 	require.Equal(t, 72*time.Hour, params.Finalization.MinChallengeWindow)
-	require.Equal(t, mustTime(t, upgradeDate).Add(24*time.Hour+72*time.Hour), d.ChallengePeriodEndTime,
+	require.NotNil(t, d.ChallengePeriodEndTime)
+	require.Equal(t, mustTime(t, upgradeDate).Add(24*time.Hour+72*time.Hour), *d.ChallengePeriodEndTime,
 		"approved within a day of the date's end: the 72-hour window from the end decides")
 	env.nextBlock(d.ChallengePeriodEndTime.Sub(env.ctx.BlockTime()) + time.Minute)
 	for i := 0; i < 3; i++ {
@@ -226,7 +227,7 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, distrotypes.ClaimResult_CLAIM_RESULT_INELIGIBLE, res.Results[0].Result)
 		require.Equal(t, []string{walletHold}, res.Results[0].Reasons)
-		require.True(t, res.AmountPaid.Amount.IsZero())
+		require.True(t, res.PaidTotal.Amount.IsZero())
 	}
 
 	// A held Nano reward of a held wallet gives every reason, the Nano ones
@@ -252,7 +253,7 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 		res, err := ms.Claim(hctx, claim([]string{walletHold, notReleased, tooEarly}, 0))
 		require.NoError(t, err)
 		require.Equal(t, []string{tooEarly, notReleased, walletHold}, res.Results[0].Reasons)
-		require.True(t, res.AmountPaid.Amount.IsZero())
+		require.True(t, res.PaidTotal.Amount.IsZero())
 	}
 
 	// Naming both of TSC's reasons, the reward with no date and the Trust
@@ -264,7 +265,7 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	require.Equal(t, []string{tooEarly, notReleased}, res.Results[0].Reasons)
 	require.Equal(t, distrotypes.ClaimResult_CLAIM_RESULT_PAID, res.Results[1].Result)
 	require.Equal(t, distrotypes.ClaimResult_CLAIM_RESULT_PAID, res.Results[2].Result)
-	require.Equal(t, free.Add(trust).String(), res.AmountPaid.Amount.String())
+	require.Equal(t, free.Add(trust).String(), res.PaidTotal.Amount.String())
 	require.Equal(t, free.String(), env.balance(holder).String())
 	require.Equal(t, trust.String(), env.balance(other).String())
 
@@ -310,14 +311,14 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, released, "one event for the one pair released")
-	ok, err := chainApp.TSCDistroKeeper.IsReleased(env.ctx, holder, start)
+	ok, err := chainApp.TSCDistroKeeper.IsReleased(env.ctx, holder, startDate)
 	require.NoError(t, err)
 	require.True(t, ok)
 	q, err := tscdistrokeeper.NewQuerier(chainApp.TSCDistroKeeper).NanoRewardReleases(env.ctx, &tscdistrotypes.QueryNanoRewardReleasesRequest{Operator: holder.String()})
 	require.NoError(t, err)
 	require.Len(t, q.Releases, 1)
 	require.Equal(t, holder.String(), q.Releases[0].Operator)
-	require.Equal(t, start, q.Releases[0].HoldStartDate)
+	require.Equal(t, startDate, q.Releases[0].HoldStartDate, "stored and returned as the date's text")
 	require.Equal(t, releaser.String(), q.Releases[0].ReleasedBy)
 
 	// The supply check: base 0 plus the schedule's total through yesterday,
@@ -343,14 +344,19 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 		}
 	}
 
-	// Released: leaf 0 pays, and the date closes.
+	// Released: leaf 0 pays, and the date closes at the end of the block
+	// (the module's EndBlock), not in the claim.
 	res, err = ms.Claim(env.ctx, claim(nil, 0))
 	require.NoError(t, err)
 	require.Len(t, res.Results, 1)
 	require.Equal(t, distrotypes.ClaimResult_CLAIM_RESULT_PAID, res.Results[0].Result)
-	require.Equal(t, held.String(), res.AmountPaid.Amount.String())
+	require.Equal(t, held.String(), res.PaidTotal.Amount.String())
 	require.Equal(t, held.Add(free).String(), env.balance(holder).String())
 	require.Equal(t, supply.Add(held).String(), chainApp.BankKeeper.GetSupply(env.ctx, BaseDenom).Amount.String())
+	d, err = chainApp.DistroKeeper.Distributions.Get(env.ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, distrotypes.StatusFinalized, d.Status)
+	require.NoError(t, chainApp.DistroKeeper.EndBlock(env.ctx))
 	d, err = chainApp.DistroKeeper.Distributions.Get(env.ctx, key)
 	require.NoError(t, err)
 	require.Equal(t, distrotypes.StatusClosed, d.Status)
@@ -363,7 +369,7 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 	require.NoError(t, err, "claim.already_paid skips it")
 	require.Equal(t, []string{distrotypes.ReasonAlreadyPaid}, res.Results[0].Reasons)
 	require.Equal(t, distrotypes.ClaimResult_CLAIM_RESULT_ALREADY_PAID, res.Results[0].Result)
-	require.True(t, res.AmountPaid.Amount.IsZero())
+	require.True(t, res.PaidTotal.Amount.IsZero())
 	require.Equal(t, held.Add(free).String(), env.balance(holder).String())
 	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(env.ctx))
 	require.NoError(t, chainApp.LicenseKeeper.CheckInvariants(env.ctx))

@@ -64,8 +64,9 @@ func TestV4_3RefusesParamsOtherThanTSCs(t *testing.T) {
 // upgrade grants none), a challenge is filed on the first network date once
 // it opens, paying the 100 TSC bond, and a rejection that slashes all of it
 // raises the community pool by exactly 100 TSC, leaves nothing of it in the
-// distro module account and changes no supply. An uphold returns exactly
-// 100 TSC to the challenger.
+// bond account (distro_bonds, which holds it until the ruling) and changes
+// no supply. An uphold returns exactly 100 TSC to the challenger. No bond
+// moves through the distro module account.
 //
 // The messages go through the distro module's message server on the app's
 // own keepers rather than in signed transactions: a transaction's fee, and
@@ -107,7 +108,7 @@ func TestV4_3ChallengeBondToCommunityPool(t *testing.T) {
 	ms := distrokeeper.NewMsgServerImpl(chainApp.DistroKeeper)
 	var scopes []accesstypes.ActionScopes
 	for _, a := range []string{distrotypes.ActionChallengeReview, distrotypes.ActionChallengeReject, distrotypes.ActionChallengeUphold} {
-		scopes = append(scopes, accesstypes.ActionScopes{Action: a, Scopes: []string{DistroTypeNetwork}})
+		scopes = append(scopes, accesstypes.ActionScopes{Action: a})
 	}
 	_, err = ms.GrantAccess(env.ctx, &distrotypes.MsgGrantAccess{Owner: owner.String(), Grantee: reviewer.String(), Grants: scopes})
 	require.NoError(t, err)
@@ -116,7 +117,8 @@ func TestV4_3ChallengeBondToCommunityPool(t *testing.T) {
 	env.runToDayAfter(v4_3FirstDate, time.Second)
 	firstDay := dayOf(t, v4_3FirstDate)
 
-	maddr := authtypes.NewModuleAddress(distrotypes.ModuleName)
+	maddr := authtypes.NewModuleAddress(distrotypes.BondAccountName)
+	distroAddr := authtypes.NewModuleAddress(distrotypes.ModuleName)
 	balance := func(a sdk.AccAddress) math.Int { return chainApp.BankKeeper.GetBalance(env.ctx, a, BaseDenom).Amount }
 	pool := func() math.LegacyDec {
 		fp, err := chainApp.DistrKeeper.FeePool.Get(env.ctx)
@@ -124,17 +126,29 @@ func TestV4_3ChallengeBondToCommunityPool(t *testing.T) {
 		return fp.CommunityPool.AmountOf(BaseDenom)
 	}
 	supply := func() math.Int { return chainApp.BankKeeper.GetSupply(env.ctx, BaseDenom).Amount }
+	date := distrotypes.DateFromDay(firstDay)
+	distroBefore := balance(distroAddr)
 	file := func() uint64 {
 		t.Helper()
 		before, held := balance(challenger), balance(maddr)
+		// A filing must state the bond it pays, the current one exactly.
+		_, err := ms.FileChallenge(env.ctx, &distrotypes.MsgFileChallenge{
+			Challenger: challenger.String(), DistributionType: DistroTypeNetwork, Date: date,
+			Bond: sdk.NewCoin(BaseDenom, bond.Amount.SubRaw(1)), Summary: "node X is paid twice",
+		})
+		require.ErrorIs(t, err, distrotypes.ErrChallengeBondMismatch, "a bond other than the current one")
+		require.Equal(t, before, balance(challenger), "a refused filing takes nothing")
 		res, err := ms.FileChallenge(env.ctx, &distrotypes.MsgFileChallenge{
-			Challenger: challenger.String(), DistributionType: DistroTypeNetwork, Day: distrotypes.DateFromDay(firstDay),
-			Summary: "node X is paid twice",
+			Challenger: challenger.String(), DistributionType: DistroTypeNetwork, Date: date,
+			Bond: bond, Summary: "node X is paid twice",
+			Evidence: &distrotypes.EvidenceInput{Summary: "the tree pays node X at two indexes"},
 		})
 		require.NoError(t, err, "the bond is set, so a challenge can be filed")
 		require.Equal(t, before.Sub(bond.Amount), balance(challenger), "filing takes the bond")
-		require.Equal(t, held.Add(bond.Amount), balance(maddr), "the module account holds the bond")
-		_, err = ms.ReviewChallenge(env.ctx, &distrotypes.MsgReviewChallenge{Signer: reviewer.String(), ChallengeId: res.ChallengeId})
+		require.Equal(t, held.Add(bond.Amount), balance(maddr), "the bond account holds the bond")
+		require.Equal(t, distroBefore, balance(distroAddr), "no bond moves through the distro module account")
+		_, err = ms.ReviewChallenge(env.ctx, &distrotypes.MsgReviewChallenge{Signer: reviewer.String(), ChallengeId: res.ChallengeId,
+			DistributionType: DistroTypeNetwork, Date: date})
 		require.NoError(t, err)
 		return res.ChallengeId
 	}
@@ -144,10 +158,11 @@ func TestV4_3ChallengeBondToCommunityPool(t *testing.T) {
 	heldBefore, supplyBefore, poolBefore, challengerBefore := balance(maddr), supply(), pool(), balance(challenger)
 	id := file()
 	_, err = ms.RejectChallenge(env.ctx, &distrotypes.MsgRejectChallenge{Signer: reviewer.String(), ChallengeId: id,
-		SlashFraction: math.LegacyOneDec(), Reason: "the tree is correct"})
+		DistributionType: DistroTypeNetwork, Date: date, SlashFraction: math.LegacyOneDec(), ResolutionSummary: "the tree is correct"})
 	require.NoError(t, err)
 	require.Equal(t, math.LegacyNewDecFromInt(bond.Amount), pool().Sub(poolBefore), "the community pool rises by exactly 100 TSC")
-	require.Equal(t, heldBefore, balance(maddr), "the module account keeps nothing of the bond")
+	require.Equal(t, heldBefore, balance(maddr), "the bond account keeps nothing of the bond")
+	require.Equal(t, distroBefore, balance(distroAddr), "no bond moves through the distro module account")
 	require.Equal(t, supplyBefore, supply(), "no supply is minted or burned")
 	require.Equal(t, challengerBefore.Sub(bond.Amount), balance(challenger))
 	ch, err := chainApp.DistroKeeper.Challenges.Get(env.ctx, id)
@@ -157,7 +172,8 @@ func TestV4_3ChallengeBondToCommunityPool(t *testing.T) {
 	// An uphold: the whole bond back to the challenger.
 	poolBefore, challengerBefore = pool(), balance(challenger)
 	id = file()
-	_, err = ms.UpholdChallenge(env.ctx, &distrotypes.MsgUpholdChallenge{Signer: reviewer.String(), ChallengeId: id, Reason: "double counted"})
+	_, err = ms.UpholdChallenge(env.ctx, &distrotypes.MsgUpholdChallenge{Signer: reviewer.String(), ChallengeId: id,
+		DistributionType: DistroTypeNetwork, Date: date, ResolutionSummary: "double counted"})
 	require.NoError(t, err)
 	require.Equal(t, challengerBefore, balance(challenger), "the challenger has exactly the 100 TSC back")
 	require.Equal(t, heldBefore, balance(maddr))

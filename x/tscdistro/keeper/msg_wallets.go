@@ -15,7 +15,7 @@ import (
 // date, distribution type and reward type until it is released. No
 // distribution changes: a date with an unpaid reward of a held wallet stays
 // finalized and does not close. Voting, licenses, stake and coins already
-// in the wallet are not affected. The actions are unscoped and separate.
+// in the wallet are not affected. The actions take no scope and are separate.
 // Neither message is fee-exempt: both pay the normal fee.
 
 // HoldWallets puts each wallet on hold, recording the signer, the block and

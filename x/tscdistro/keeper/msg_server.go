@@ -31,7 +31,7 @@ func NewMsgServerImpl(k Keeper) types.MsgServer {
 //   - 1 to MaxReleasesPerMsg pairs, else ErrTooManyNanoReleases; each
 //     operator a valid address (ErrInvalidAddress) and each date a
 //     YYYY-MM-DD date (ErrInvalidDate);
-//   - the signer holds tsc.rewards.nano.release, unscoped, in the distro
+//   - the signer holds tsc.rewards.nano.release (no scope) in the distro
 //     module's access control (the distro module's ErrUnauthorized);
 //   - a pair already released, or listed earlier in the same message,
 //     changes nothing, gets no further check and emits nothing;
@@ -64,11 +64,11 @@ func (m msgServer) ReleaseNanoRewards(ctx context.Context, msg *types.MsgRelease
 		if err != nil {
 			return nil, err
 		}
-		day, err := distrotypes.DayFromDate(item.HoldStartDate)
+		day, err := types.ParseDate(item.HoldStartDate)
 		if err != nil {
 			return nil, types.ErrInvalidDate.Wrapf("releases[%d]: hold_start_date %q is not a YYYY-MM-DD date", i, item.HoldStartDate)
 		}
-		pairs[i] = pair{operator: addr, operatorText: text, day: day, date: distrotypes.DateFromDay(day)}
+		pairs[i] = pair{operator: addr, operatorText: text, day: day, date: item.HoldStartDate}
 	}
 	if err := m.requireAction(ctx, signer, types.ActionRelease); err != nil {
 		return nil, err
@@ -78,17 +78,17 @@ func (m msgServer) ReleaseNanoRewards(ctx context.Context, msg *types.MsgRelease
 	today := distrotypes.DayOf(sdkCtx.BlockTime())
 	type key struct {
 		operator string
-		day      uint32
+		date     string
 	}
 	seen := make(map[key]struct{}, len(pairs))
 	var fresh []pair
 	for i, p := range pairs {
-		k := key{p.operatorText, p.day}
+		k := key{p.operatorText, p.date}
 		if _, dup := seen[k]; dup {
 			continue
 		}
 		seen[k] = struct{}{}
-		released, err := m.IsReleased(ctx, p.operator, p.day)
+		released, err := m.IsReleased(ctx, p.operator, p.date)
 		if err != nil {
 			return nil, err
 		}
@@ -110,9 +110,9 @@ func (m msgServer) ReleaseNanoRewards(ctx context.Context, msg *types.MsgRelease
 
 	out := &types.MsgReleaseNanoRewardsResponse{Released: []types.NanoRewardReleaseItem{}}
 	for _, p := range fresh {
-		if err := m.Releases.Set(ctx, collections.Join(p.operator, p.day), types.NanoRewardRelease{
+		if err := m.Releases.Set(ctx, collections.Join(p.operator, p.date), types.NanoRewardRelease{
 			Operator:       p.operatorText,
-			HoldStartDate:  p.day,
+			HoldStartDate:  p.date,
 			ReleasedHeight: sdkCtx.BlockHeight(),
 			ReleasedTime:   sdkCtx.BlockTime().UTC(),
 			ReleasedBy:     signer,
