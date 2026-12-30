@@ -238,14 +238,14 @@ func TestV4_3WalletHoldClaims(t *testing.T) {
 		require.Equal(t, distrotypes.StatusVoting, d.Status)
 		snap, err := chainApp.DistroKeeper.Snapshots.Get(env.ctx, day)
 		require.NoError(t, err)
-		var totals []distrotypes.RewardTypeAmount
+		var totals []distrotypes.RewardTypeTotal
 		if ds.typ == DistroTypeNetwork {
-			totals = append(totals, distrotypes.RewardTypeAmount{RewardType: DistroRewardNodeTrust, Amount: ds.amounts[0].Add(ds.amounts[1])})
+			totals = append(totals, distrotypes.RewardTypeTotal{RewardType: DistroRewardNodeTrust, Amount: ds.amounts[0].Add(ds.amounts[1])})
 		} else {
 			totals = append(totals,
-				distrotypes.RewardTypeAmount{RewardType: DistroRewardStakingValidator, Amount: ds.amounts[0]},
-				distrotypes.RewardTypeAmount{RewardType: DistroRewardStakingDelegator, Amount: ds.amounts[1]},
-				distrotypes.RewardTypeAmount{RewardType: DistroRewardStakingExtendedDelegator, Amount: math.ZeroInt()})
+				distrotypes.RewardTypeTotal{RewardType: DistroRewardStakingValidator, Amount: ds.amounts[0]},
+				distrotypes.RewardTypeTotal{RewardType: DistroRewardStakingDelegator, Amount: ds.amounts[1]},
+				distrotypes.RewardTypeTotal{RewardType: DistroRewardStakingExtendedDelegator, Amount: math.ZeroInt()})
 		}
 		for _, op := range voters {
 			m := votetest.New(agents[op], ds.typ, ds.date, d.Round, DistroAlgorithm, snap.Height, "wallet hold", totals...)

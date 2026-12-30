@@ -58,9 +58,9 @@ type CustomAppConfig struct {
 
 	// Distro is the distro module's node options, the distro.queries
 	// section: the largest page of its paged queries and whether the node
-	// answers its Audit, TallyPreview and ChallengeSupport queries. Each
-	// node chooses its own; they never affect the chain. The app reads
-	// them at start (distrotypes.ReadQueryOptions).
+	// answers its ModuleAudit, DistributionAudit, TallyPreview and
+	// ChallengeSupport queries. Each node chooses its own; they never affect
+	// the chain. The app reads them at start (distrotypes.ReadQueryOptions).
 	Distro distrotypes.AppConfig `mapstructure:"distro"`
 }
 

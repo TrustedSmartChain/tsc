@@ -23,6 +23,12 @@ func TestAppTomlHasTheDistroQueriesSection(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, parsed.Execute(&out, cfg))
 	require.Contains(t, out.String(), "\n[distro.queries]\n")
+	// The options under the names the module reads, and not the retired
+	// audit, which a node refuses to start with when it is true.
+	for _, key := range []string{"max-page-size", "module-audit", "distribution-audit", "tally-preview", "challenge-support"} {
+		require.Contains(t, out.String(), "\n"+key+" = ", key)
+	}
+	require.NotContains(t, out.String(), "\naudit = ")
 
 	v := viper.New()
 	v.SetConfigType("toml")

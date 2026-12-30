@@ -245,7 +245,7 @@ func TestDistroTypeIDsAreEmissions(t *testing.T) {
 				continue
 			}
 			for _, r := range rt.RewardTypes {
-				summary.RewardTypeTotals = append(summary.RewardTypeTotals, distrotypes.RewardTypeAmount{RewardType: r.Id, Amount: math.ZeroInt()})
+				summary.RewardTypeTotals = append(summary.RewardTypeTotals, distrotypes.RewardTypeTotal{RewardType: r.Id, Amount: math.ZeroInt()})
 			}
 		}
 		require.NotEmpty(t, summary.RewardTypeTotals, dt.Id)
@@ -255,7 +255,7 @@ func TestDistroTypeIDsAreEmissions(t *testing.T) {
 	}
 	// A reward type of the other type is an error.
 	_, err = DistroSummaryCheck.CheckSummary(DistroTypeStaking, dayOf(t, "2027-01-01"), distrotypes.DistributionSummary{
-		RewardTypeTotals: []distrotypes.RewardTypeAmount{{RewardType: DistroRewardNodeTrust, Amount: math.ZeroInt()}}})
+		RewardTypeTotals: []distrotypes.RewardTypeTotal{{RewardType: DistroRewardNodeTrust, Amount: math.ZeroInt()}}})
 	require.ErrorIs(t, err, emission.ErrUnknownRewardType)
 }
 
@@ -877,7 +877,10 @@ func TestDistroValidateGenesisWithChain(t *testing.T) {
 
 // The node reads the distro module's [distro.queries] options from app.toml
 // when it starts, and refuses to start on a value the module refuses (a
-// max-page-size below its minimum, or one that is not a number).
+// max-page-size below its minimum, or one that is not a number), and on the
+// retired distro.queries.audit set to true, naming the option that replaced
+// it; set to false, as an app.toml written before the rename has it, it is
+// ignored.
 func TestDistroQueryOptionsAtStartUp(t *testing.T) {
 	newApp := func(opts simtestutil.AppOptionsMap) *ChainApp {
 		opts[flags.FlagHome] = t.TempDir()
@@ -885,7 +888,9 @@ func TestDistroQueryOptionsAtStartUp(t *testing.T) {
 		return NewChainApp(log.NewNopLogger(), dbm.NewMemDB(), nil, false, opts)
 	}
 	require.NotNil(t, newApp(simtestutil.AppOptionsMap{}))
-	require.NotNil(t, newApp(simtestutil.AppOptionsMap{distrotypes.QueryOptionMaxPageSize: distrotypes.MinMaxPageSize, distrotypes.QueryOptionAudit: true}))
+	require.NotNil(t, newApp(simtestutil.AppOptionsMap{distrotypes.QueryOptionMaxPageSize: distrotypes.MinMaxPageSize,
+		distrotypes.QueryOptionModuleAudit: true, distrotypes.QueryOptionDistributionAudit: true}))
+	require.NotNil(t, newApp(simtestutil.AppOptionsMap{"distro.queries.audit": false}))
 	for _, bad := range []any{distrotypes.MinMaxPageSize - 1, "many"} {
 		func() {
 			defer func() {
@@ -900,9 +905,19 @@ func TestDistroQueryOptionsAtStartUp(t *testing.T) {
 	func() {
 		defer func() {
 			r := recover()
-			require.NotNil(t, r, "audit \"maybe\": the node started")
-			require.Contains(t, fmt.Sprint(r), distrotypes.QueryOptionAudit)
+			require.NotNil(t, r, "module-audit \"maybe\": the node started")
+			require.Contains(t, fmt.Sprint(r), distrotypes.QueryOptionModuleAudit)
 		}()
-		newApp(simtestutil.AppOptionsMap{distrotypes.QueryOptionAudit: "maybe"})
+		newApp(simtestutil.AppOptionsMap{distrotypes.QueryOptionModuleAudit: "maybe"})
+	}()
+	func() {
+		defer func() {
+			r := recover()
+			require.NotNil(t, r, "the retired distro.queries.audit = true: the node started")
+			require.Contains(t, fmt.Sprint(r), "distro: the node cannot start")
+			require.Contains(t, fmt.Sprint(r), "distro.queries.audit = true")
+			require.Contains(t, fmt.Sprint(r), "set "+distrotypes.QueryOptionModuleAudit+" = true")
+		}()
+		newApp(simtestutil.AppOptionsMap{"distro.queries.audit": true})
 	}()
 }

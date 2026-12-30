@@ -136,7 +136,7 @@ func TestV4_3ChallengeBondToCommunityPool(t *testing.T) {
 			Challenger: challenger.String(), DistributionType: DistroTypeNetwork, Date: date,
 			Bond: sdk.NewCoin(BaseDenom, bond.Amount.SubRaw(1)), Summary: "node X is paid twice",
 		})
-		require.ErrorIs(t, err, distrotypes.ErrChallengeBondMismatch, "a bond other than the current one")
+		require.ErrorIs(t, err, distrotypes.ErrWrongChallengeBond, "a bond other than the current one")
 		require.Equal(t, before, balance(challenger), "a refused filing takes nothing")
 		res, err := ms.FileChallenge(env.ctx, &distrotypes.MsgFileChallenge{
 			Challenger: challenger.String(), DistributionType: DistroTypeNetwork, Date: date,

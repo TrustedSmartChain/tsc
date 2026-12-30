@@ -131,8 +131,8 @@ func TestV4_3NanoRewardClaimAgainstItsRelease(t *testing.T) {
 		voters = append(voters, sdk.AccAddress(bz).String())
 	}
 	vote := votetest.New("", DistroTypeNetwork, upgradeDate, d.Round, DistroAlgorithm, snap.Height, "nano claim",
-		distrotypes.RewardTypeAmount{RewardType: DistroRewardNodeNano, Amount: held.Add(free)},
-		distrotypes.RewardTypeAmount{RewardType: DistroRewardNodeTrust, Amount: trust})
+		distrotypes.RewardTypeTotal{RewardType: DistroRewardNodeNano, Amount: held.Add(free)},
+		distrotypes.RewardTypeTotal{RewardType: DistroRewardNodeTrust, Amount: trust})
 	vote.RewardsRoot = root.Bytes()
 	vote.Summary.RewardCount = 3
 	vote.Summary.RewardDenom = DistroRewardDenom

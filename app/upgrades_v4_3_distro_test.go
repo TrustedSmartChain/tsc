@@ -461,7 +461,7 @@ func TestV4_3RefusesFirstDateBeforeUpgradeDay(t *testing.T) {
 }
 
 // ReplaceEarlierModule keeps refusing limit rules that fail on a type's
-// first date, with ErrInvalidTypeConfig as the module's genesis import gives
+// first date, with ErrInvalidConfig as the module's genesis import gives
 // it: here the rules know no staking type (distroRulesWithout).
 func TestV4_3ReplaceRefusesBadLimitRules(t *testing.T) {
 	// The rules fail only once the chain before the upgrade is set up, as
@@ -475,7 +475,7 @@ func TestV4_3ReplaceRefusesBadLimitRules(t *testing.T) {
 	env, ctx, _ := setupV4_3(t)
 	*failing = true
 	err := requireV4_3Refused(t, env.app, ctx, "replace the distro module")
-	require.ErrorIs(t, err, distrotypes.ErrInvalidTypeConfig)
+	require.ErrorIs(t, err, distrotypes.ErrInvalidConfig)
 	require.ErrorContains(t, err, `the limit rules fail for distribution type "staking" on its first date not yet finalized, `+v4_3FirstDate)
 	require.ErrorContains(t, err, `unknown distribution type: "staking"`)
 }

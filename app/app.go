@@ -756,10 +756,11 @@ func NewChainApp(
 	app.TSCDistroKeeper.SetActionKeeper(app.DistroKeeper)
 	// The node's own distro query options, the distro.queries section of
 	// its app.toml: the largest page of a paged query, and whether it
-	// answers Audit, TallyPreview and ChallengeSupport. Only the query
-	// service reads them, so nodes can differ. A value the module refuses,
-	// such as a max-page-size below 100, stops the node here, with the
-	// reason.
+	// answers ModuleAudit, DistributionAudit, TallyPreview and
+	// ChallengeSupport. Only the query service reads them, so nodes can
+	// differ. A value the module refuses, such as a max-page-size below 100,
+	// or the retired distro.queries.audit set to true, stops the node here,
+	// with the reason.
 	distroQueries, err := distrotypes.ReadQueryOptions(appOpts)
 	if err == nil {
 		err = app.DistroKeeper.SetQueryOptions(distroQueries)

@@ -292,7 +292,7 @@ func distroUpgradeLocalValues(chainID string, firstDay uint32, blockTime time.Ti
 //   - a height at or above blockHeight, the upgrade block's.
 //
 // The module checks the run again when the upgrade writes it
-// (ReplaceEarlierModule, ErrInvalidSeededSnapshot); these checks run first,
+// (ReplaceEarlierModule, ErrInvalidSnapshot); these checks run first,
 // before the handler changes any state, and say which build-time value is
 // wrong.
 func distroBackfillSnapshots(heights string, firstDay uint32, blockTime time.Time, blockHeight int64) ([]distrotypes.Snapshot, error) {

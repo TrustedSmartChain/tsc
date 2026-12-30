@@ -638,12 +638,14 @@ paths:
   /nodelabs/license/actions:
     get:
       summary: >-
-        Actions queries the action vocabulary this module recognises. It is
+        Actions queries the action vocabulary this module recognises, with the
 
-        compiled into the binary rather than stored, so the answer is the same
-        for
+        type of scope each action's grants name. It is compiled into the binary
 
-        every node running this version.
+        rather than stored, so the answer is the same for every node running
+        this
+
+        version.
       operationId: Actions
       responses:
         '200':
@@ -654,18 +656,26 @@ paths:
               actions:
                 type: array
                 items:
-                  type: string
-                description: actions is the full vocabulary, in ascending order.
-              unscoped:
-                type: array
-                items:
-                  type: string
-                description: >-
-                  unscoped is the subset of actions granted module-wide, whose
-                  grants must
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      description: id is the action's name, as a grant's action gives it.
+                    scope_type:
+                      type: string
+                      description: >-
+                        scope_type is what a grant's scope has to name:
+                        license_type for an
 
-                  carry an empty scope. Every other action must name a license
-                  type.
+                        action granted per license type (issue, revoke). Unset
+                        (null) for an
+
+                        action that takes no scope and covers the whole module
+                        (type.create).
+                  description: Action is an action that can be granted. It is never stored.
+                description: >-
+                  actions is every action that can be granted, in ascending
+                  order of id.
             description: >-
               QueryActionsResponse is the response type for the Query/Actions
               RPC method.
@@ -2971,12 +2981,14 @@ paths:
   /nodelabs/network/actions:
     get:
       summary: >-
-        Actions queries the action vocabulary this module recognises. It is
+        Actions queries the action vocabulary this module recognises, with the
 
-        compiled into the binary rather than stored, so the answer is the same
-        for
+        type of scope each action's grants name. It is compiled into the binary
 
-        every node running this version.
+        rather than stored, so the answer is the same for every node running
+        this
+
+        version.
       operationId: NetworkActions
       responses:
         '200':
@@ -2987,8 +2999,25 @@ paths:
               actions:
                 type: array
                 items:
-                  type: string
-                description: actions is the full vocabulary, in ascending order.
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      description: id is the action's name, as a grant's action gives it.
+                    scope_type:
+                      type: string
+                      description: >-
+                        scope_type is what a grant's scope has to name. Unset
+                        (null) for an
+
+                        action that takes no scope, which is every action of
+                        this module: none
+
+                        is scoped, so each covers the whole module.
+                  description: Action is an action that can be granted. It is never stored.
+                description: >-
+                  actions is every action that can be granted, in ascending
+                  order of id.
             description: >-
               QueryActionsResponse is the response type for the Query/Actions
               RPC method.
@@ -2996,10 +3025,7 @@ paths:
               The vocabulary is compiled in rather than stored, so this query is
               not
 
-              paginated. There is no unscoped list: this module does not scope
-              its
-
-              actions, so every action is module-wide.
+              paginated.
         default:
           description: An unexpected error response.
           schema:
@@ -5741,7 +5767,9 @@ paths:
                                     properties:
                                       name:
                                         type: string
-                                        description: name is unique within the reward type.
+                                        description: >-
+                                          name is unique within the reward type,
+                                          of the form [a-z0-9_]{1,64}.
                                       kind:
                                         description: kind is the field's kind.
                                         type: string
@@ -5890,7 +5918,9 @@ paths:
                                   properties:
                                     name:
                                       type: string
-                                      description: name is unique within the reward type.
+                                      description: >-
+                                        name is unique within the reward type,
+                                        of the form [a-z0-9_]{1,64}.
                                     kind:
                                       description: kind is the field's kind.
                                       type: string
@@ -6070,12 +6100,12 @@ paths:
   /nodelabs/distro/audit:
     get:
       summary: |-
-        Audit runs the module's audit, the one an upgrade runs last, on the
-        node's state at the height asked for, and returns how many problems it
-        found and the first 100. It is off by default: a node answers it only
-        with distro.queries.audit on in its app.toml, and fails with
+        ModuleAudit runs the module's audit, the one an upgrade runs last, on
+        the node's state at the height asked for, and returns how many problems
+        it found and the first 100. It is off by default: a node answers it only
+        with distro.queries.module-audit on in its app.toml, and fails with
         ErrQueryDisabled otherwise.
-      operationId: Audit
+      operationId: ModuleAudit
       responses:
         '200':
           description: A successful response.
@@ -6123,7 +6153,9 @@ paths:
                   detail;
 
                   empty if there are none.
-            description: QueryAuditResponse is the response type for Query/Audit.
+            description: >-
+              QueryModuleAuditResponse is the response type for
+              Query/ModuleAudit.
         default:
           description: An unexpected error response.
           schema:
@@ -7386,8 +7418,11 @@ paths:
                                 type: string
                                 description: amount is in base units.
                             description: >-
-                              RewardTypeAmount is a summary's total for one
-                              reward type.
+                              RewardTypeTotal is a summary's total for one
+                              reward type, as stored and
+
+                              sent; the summary hash reads it as
+                              merkle.RewardTypeTotal.
                           description: >-
                             reward_type_totals are the totals per reward type,
                             each reward type at
@@ -7778,8 +7813,11 @@ paths:
                               type: string
                               description: amount is in base units.
                           description: >-
-                            RewardTypeAmount is a summary's total for one reward
-                            type.
+                            RewardTypeTotal is a summary's total for one reward
+                            type, as stored and
+
+                            sent; the summary hash reads it as
+                            merkle.RewardTypeTotal.
                         description: >-
                           reward_type_totals are the totals per reward type,
                           each reward type at
@@ -7902,6 +7940,225 @@ paths:
       parameters:
         - name: distribution_type
           description: distribution_type is the type.
+          in: path
+          required: true
+          type: string
+        - name: date
+          description: date is the date, YYYY-MM-DD.
+          in: path
+          required: true
+          type: string
+      tags:
+        - Query
+  /nodelabs/distro/distributions/{distribution_type}/{date}/audit:
+    get:
+      summary: |-
+        DistributionAudit runs the audit's checks for one distribution, the
+        same ones ModuleAudit makes for it, and returns how many problems it
+        found and the first 100, how many records of each kind it has, and its
+        pruning record. It is off by default: a node answers it only with
+        distro.queries.distribution-audit on in its app.toml, and fails with
+        ErrQueryDisabled otherwise.
+      operationId: DistributionAudit
+      responses:
+        '200':
+          description: A successful response.
+          schema:
+            type: object
+            properties:
+              height:
+                type: string
+                format: int64
+                description: height is the height of the state it checked.
+              distribution_type:
+                type: string
+                description: distribution_type is the distribution's type.
+              date:
+                type: string
+                description: date is its date, YYYY-MM-DD.
+              problem_count:
+                type: string
+                format: uint64
+                description: >-
+                  problem_count is how many problems it found; 0 if everything
+                  agrees.
+              problems:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    code:
+                      type: string
+                      description: >-
+                        code is what kind of problem it is, one of the audit's
+                        codes.
+                    detail:
+                      type: string
+                      description: >-
+                        detail is the record, and what does not agree, in words.
+                        The wording can
+
+                        change: code tells problems apart.
+                  description: >-
+                    AuditProblem is one problem the audit found in the module's
+                    state
+
+                    (Technical reference 13). Where a tally, finalization or
+                    closing gives a
+
+                    reason for the same fault, the code is that reason. It is
+                    never stored.
+                description: >-
+                  problems are the first 100 problems, sorted by code and then
+                  detail;
+
+                  empty if there are none.
+              record_counts:
+                description: >-
+                  record_counts are how many records of each kind it has now,
+                  counted
+
+                  from the stored records for this request.
+                type: object
+                properties:
+                  round_count:
+                    type: string
+                    format: uint64
+                    description: round_count is its rounds.
+                  candidate_root_count:
+                    type: string
+                    format: uint64
+                    description: candidate_root_count is the roots voted for in each round.
+                  vote_count:
+                    type: string
+                    format: uint64
+                    description: vote_count is its votes, which can be pruned.
+                  vote_counter_count:
+                    type: string
+                    format: uint64
+                    description: >-
+                      vote_counter_count is its vote counters, which can be
+                      pruned.
+                  tally_count:
+                    type: string
+                    format: uint64
+                    description: tally_count is its tallies, one for each round tallied.
+                  root_tally_count:
+                    type: string
+                    format: uint64
+                    description: >-
+                      root_tally_count is the totals for each root, from each
+                      round's latest
+
+                      tally.
+                  challenge_count:
+                    type: string
+                    format: uint64
+                    description: challenge_count is its challenges.
+                  claim_chunk_count:
+                    type: string
+                    format: uint64
+                    description: >-
+                      claim_chunk_count is its claim chunks, which can be
+                      pruned.
+              pruning:
+                description: >-
+                  pruning is its stored DistributionPruning record's progress,
+                  unchanged:
+
+                  each part null if pruning that kind has not started.
+                type: object
+                properties:
+                  votes:
+                    description: votes is the pruning of its votes, in every round.
+                    type: object
+                    properties:
+                      started_height:
+                        type: string
+                        format: int64
+                        description: >-
+                          started_height is the block that deleted the first of
+                          them. It is
+
+                          written in that block, before the first delete.
+                      finished_height:
+                        type: string
+                        format: int64
+                        description: >-
+                          finished_height is the block that deleted the last of
+                          them; 0 while any
+
+                          are left.
+                  vote_counters:
+                    description: >-
+                      vote_counters is the pruning of its vote counters, in
+                      every round.
+                    type: object
+                    properties:
+                      started_height:
+                        type: string
+                        format: int64
+                        description: >-
+                          started_height is the block that deleted the first of
+                          them. It is
+
+                          written in that block, before the first delete.
+                      finished_height:
+                        type: string
+                        format: int64
+                        description: >-
+                          finished_height is the block that deleted the last of
+                          them; 0 while any
+
+                          are left.
+                  claim_chunks:
+                    description: claim_chunks is the pruning of its claim chunks.
+                    type: object
+                    properties:
+                      started_height:
+                        type: string
+                        format: int64
+                        description: >-
+                          started_height is the block that deleted the first of
+                          them. It is
+
+                          written in that block, before the first delete.
+                      finished_height:
+                        type: string
+                        format: int64
+                        description: >-
+                          finished_height is the block that deleted the last of
+                          them; 0 while any
+
+                          are left.
+            description: |-
+              QueryDistributionAuditResponse is the response type for
+              Query/DistributionAudit.
+        default:
+          description: An unexpected error response.
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                format: int32
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type_url:
+                      type: string
+                    value:
+                      type: string
+                      format: byte
+      parameters:
+        - name: distribution_type
+          description: distribution_type is the distribution type.
           in: path
           required: true
           type: string
@@ -8326,6 +8583,110 @@ paths:
           type: string
       tags:
         - Query
+  /nodelabs/distro/distributions/{distribution_type}/{date}/finalization_preview:
+    get:
+      summary: |-
+        FinalizationPreview queries what would stop an APPROVED distribution
+        from being finalized if it were checked now: finalization's own checks
+        on the node's state, without the checks of whether it is due (its
+        challenge period, its open challenges, a pause and the time since the
+        previous finalization). It saves, emits and logs nothing, and does not
+        change finalization_blocked. It is always on.
+      operationId: FinalizationPreview
+      responses:
+        '200':
+          description: A successful response.
+          schema:
+            type: object
+            properties:
+              height:
+                type: string
+                format: int64
+                description: height is the height of the state it checked.
+              distribution_type:
+                type: string
+                description: distribution_type is the distribution's type.
+              date:
+                type: string
+                description: date is its date, YYYY-MM-DD.
+              round:
+                type: integer
+                format: int64
+                description: round is its current round.
+              problems:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    reason:
+                      type: string
+                      description: >-
+                        reason is what the problem is, the name
+                        finalization_blocked gives it.
+                    detail:
+                      type: string
+                      description: >-
+                        detail is what explains it, in words: the amounts
+                        compared, the record
+
+                        that is wrong, or an error's message. The same text is
+                        in the line the
+
+                        node writes to its log. The wording can change: reason
+                        tells problems
+
+                        apart.
+                  description: >-
+                    FinalizationProblem is one reason a distribution would not
+                    be finalized
+
+                    now. It is never stored.
+                description: >-
+                  problems are everything that would stop it now, one for each
+                  reason,
+
+                  in the order finalization_blocked lists them. Empty if every
+                  check
+
+                  passes, which does not mean it is due.
+            description: |-
+              QueryFinalizationPreviewResponse is the response type for
+              Query/FinalizationPreview.
+        default:
+          description: An unexpected error response.
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                format: int32
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type_url:
+                      type: string
+                    value:
+                      type: string
+                      format: byte
+      parameters:
+        - name: distribution_type
+          description: distribution_type is the distribution type.
+          in: path
+          required: true
+          type: string
+        - name: date
+          description: date is the date, YYYY-MM-DD.
+          in: path
+          required: true
+          type: string
+      tags:
+        - Query
   /nodelabs/distro/distributions/{distribution_type}/{date}/rounds:
     get:
       summary: |-
@@ -8632,8 +8993,11 @@ paths:
                                 type: string
                                 description: amount is in base units.
                             description: >-
-                              RewardTypeAmount is a summary's total for one
-                              reward type.
+                              RewardTypeTotal is a summary's total for one
+                              reward type, as stored and
+
+                              sent; the summary hash reads it as
+                              merkle.RewardTypeTotal.
                           description: >-
                             reward_type_totals are the totals per reward type,
                             each reward type at
@@ -9170,9 +9534,13 @@ paths:
                     type: array
                     items:
                       type: string
-                    description: |-
+                    description: >-
                       blocked_reasons are why blocked_root was not approved, or
-                      voter_groups_invalid.
+
+                      invalid_voter_groups; the network's summary check's own
+                      reasons are
+
+                      among them (Tally.blocked_reasons).
               approved_root_tally:
                 description: >-
                   approved_root_tally is the approved root's vote count and
@@ -9858,7 +10226,9 @@ paths:
                   type: string
                 description: >-
                   blocked_reasons are why blocked_root fails, or
-                  voter_groups_invalid.
+                  invalid_voter_groups, as
+
+                  Tally.blocked_reasons gives them.
               root_tallies:
                 type: array
                 items:
@@ -11798,7 +12168,15 @@ paths:
                   fails the message with ErrInvalidSkipReason. Empty, the
                   default, means
 
-                  every reward must be paid.
+                  every reward must be paid. If the network's claim check fails,
+                  or gives
+
+                  a reason it does not list, the message fails with
+
+                  ErrClaimCheckUnavailable whatever skip names, and nothing is
+                  paid. Every
+
+                  error about an item names its position, "item i: ".
             description: MsgClaim is the Msg/Claim request type.
       tags:
         - Msg
@@ -12070,7 +12448,7 @@ paths:
                   exactly
 
                   the network's current challenges.bond, else
-                  ErrChallengeBondMismatch,
+                  ErrWrongChallengeBond,
 
                   whose text gives the current bond. Read it with the Params
                   query.
@@ -13501,8 +13879,11 @@ paths:
                           type: string
                           description: amount is in base units.
                       description: >-
-                        RewardTypeAmount is a summary's total for one reward
-                        type.
+                        RewardTypeTotal is a summary's total for one reward
+                        type, as stored and
+
+                        sent; the summary hash reads it as
+                        merkle.RewardTypeTotal.
                     description: >-
                       reward_type_totals are the totals per reward type, each
                       reward type at
@@ -15050,6 +15431,19 @@ definitions:
       There is no module field: a grant lives in the store of the module that
 
       governs it, so the store is the boundary.
+  license.v1.Action:
+    type: object
+    properties:
+      id:
+        type: string
+        description: id is the action's name, as a grant's action gives it.
+      scope_type:
+        type: string
+        description: |-
+          scope_type is what a grant's scope has to name: license_type for an
+          action granted per license type (issue, revoke). Unset (null) for an
+          action that takes no scope and covers the whole module (type.create).
+    description: Action is an action that can be granted. It is never stored.
   license.v1.License:
     type: object
     properties:
@@ -15158,17 +15552,24 @@ definitions:
       actions:
         type: array
         items:
-          type: string
-        description: actions is the full vocabulary, in ascending order.
-      unscoped:
-        type: array
-        items:
-          type: string
-        description: >-
-          unscoped is the subset of actions granted module-wide, whose grants
-          must
+          type: object
+          properties:
+            id:
+              type: string
+              description: id is the action's name, as a grant's action gives it.
+            scope_type:
+              type: string
+              description: >-
+                scope_type is what a grant's scope has to name: license_type for
+                an
 
-          carry an empty scope. Every other action must name a license type.
+                action granted per license type (issue, revoke). Unset (null)
+                for an
+
+                action that takes no scope and covers the whole module
+                (type.create).
+          description: Action is an action that can be granted. It is never stored.
+        description: actions is every action that can be granted, in ascending order of id.
     description: >-
       QueryActionsResponse is the response type for the Query/Actions RPC
       method.
@@ -16143,6 +16544,19 @@ definitions:
   license.v1.MsgUpdateParamsResponse:
     type: object
     description: MsgUpdateParamsResponse is the Msg/UpdateParams response type.
+  network.v1.Action:
+    type: object
+    properties:
+      id:
+        type: string
+        description: id is the action's name, as a grant's action gives it.
+      scope_type:
+        type: string
+        description: |-
+          scope_type is what a grant's scope has to name. Unset (null) for an
+          action that takes no scope, which is every action of this module: none
+          is scoped, so each covers the whole module.
+    description: Action is an action that can be granted. It is never stored.
   network.v1.ActivationKey:
     type: object
     properties:
@@ -16448,17 +16862,30 @@ definitions:
       actions:
         type: array
         items:
-          type: string
-        description: actions is the full vocabulary, in ascending order.
+          type: object
+          properties:
+            id:
+              type: string
+              description: id is the action's name, as a grant's action gives it.
+            scope_type:
+              type: string
+              description: >-
+                scope_type is what a grant's scope has to name. Unset (null) for
+                an
+
+                action that takes no scope, which is every action of this
+                module: none
+
+                is scoped, so each covers the whole module.
+          description: Action is an action that can be granted. It is never stored.
+        description: actions is every action that can be granted, in ascending order of id.
     description: >-
       QueryActionsResponse is the response type for the Query/Actions RPC
       method.
 
       The vocabulary is compiled in rather than stored, so this query is not
 
-      paginated. There is no unscoped list: this module does not scope its
-
-      actions, so every action is module-wide.
+      paginated.
   network.v1.QueryActivationKeyResponse:
     type: object
     properties:
@@ -17704,7 +18131,9 @@ definitions:
                 properties:
                   name:
                     type: string
-                    description: name is unique within the reward type.
+                    description: >-
+                      name is unique within the reward type, of the form
+                      [a-z0-9_]{1,64}.
                   kind:
                     description: kind is the field's kind.
                     type: string
@@ -17762,7 +18191,9 @@ definitions:
           properties:
             name:
               type: string
-              description: name is unique within the reward type.
+              description: >-
+                name is unique within the reward type, of the form
+                [a-z0-9_]{1,64}.
             kind:
               description: kind is the field's kind.
               type: string
@@ -17833,7 +18264,9 @@ definitions:
                       properties:
                         name:
                           type: string
-                          description: name is unique within the reward type.
+                          description: >-
+                            name is unique within the reward type, of the form
+                            [a-z0-9_]{1,64}.
                         kind:
                           description: kind is the field's kind.
                           type: string
@@ -17942,7 +18375,7 @@ definitions:
     properties:
       name:
         type: string
-        description: name is unique within the reward type.
+        description: name is unique within the reward type, of the form [a-z0-9_]{1,64}.
       kind:
         description: kind is the field's kind.
         type: string
@@ -17971,7 +18404,10 @@ definitions:
     default: ATTRIBUTE_KIND_UNSPECIFIED
     description: |-
       AttributeKind is the kind of a reward type's attribute field (Tree format,
-      Attribute kinds).
+      Attribute kinds). A value of any kind, as text, has no comma and no equals
+      sign, and neither has a field's name ([a-z0-9_]{1,64}): reward_claimed
+      lists a claim's attributes as name=value, separated by commas. A kind
+      added later must keep to the same rule.
 
        - ATTRIBUTE_KIND_UNSPECIFIED: ATTRIBUTE_KIND_UNSPECIFIED is never valid.
        - ATTRIBUTE_KIND_DATE: ATTRIBUTE_KIND_DATE is YYYY-MM-DD, encoded as days since 1970-01-01.
@@ -18053,7 +18489,11 @@ definitions:
                 amount:
                   type: string
                   description: amount is in base units.
-              description: RewardTypeAmount is a summary's total for one reward type.
+              description: >-
+                RewardTypeTotal is a summary's total for one reward type, as
+                stored and
+
+                sent; the summary hash reads it as merkle.RewardTypeTotal.
             description: >-
               reward_type_totals are the totals per reward type, each reward
               type at
@@ -18732,6 +19172,107 @@ definitions:
       panics on an invalid value. It is never stored, exported or imported; the
       Config query returns it. Every length of time is a duration in whole
       minutes.
+  distro.v2.DistributionPruningProgress:
+    type: object
+    properties:
+      votes:
+        description: votes is the pruning of its votes, in every round.
+        type: object
+        properties:
+          started_height:
+            type: string
+            format: int64
+            description: |-
+              started_height is the block that deleted the first of them. It is
+              written in that block, before the first delete.
+          finished_height:
+            type: string
+            format: int64
+            description: >-
+              finished_height is the block that deleted the last of them; 0
+              while any
+
+              are left.
+      vote_counters:
+        description: vote_counters is the pruning of its vote counters, in every round.
+        type: object
+        properties:
+          started_height:
+            type: string
+            format: int64
+            description: |-
+              started_height is the block that deleted the first of them. It is
+              written in that block, before the first delete.
+          finished_height:
+            type: string
+            format: int64
+            description: >-
+              finished_height is the block that deleted the last of them; 0
+              while any
+
+              are left.
+      claim_chunks:
+        description: claim_chunks is the pruning of its claim chunks.
+        type: object
+        properties:
+          started_height:
+            type: string
+            format: int64
+            description: |-
+              started_height is the block that deleted the first of them. It is
+              written in that block, before the first delete.
+          finished_height:
+            type: string
+            format: int64
+            description: >-
+              finished_height is the block that deleted the last of them; 0
+              while any
+
+              are left.
+    description: |-
+      DistributionPruningProgress is how far pruning a distribution's records
+      has got: each part is the stored DistributionPruning record's, unchanged,
+      and null if pruning that kind has not started.
+  distro.v2.DistributionRecordCounts:
+    type: object
+    properties:
+      round_count:
+        type: string
+        format: uint64
+        description: round_count is its rounds.
+      candidate_root_count:
+        type: string
+        format: uint64
+        description: candidate_root_count is the roots voted for in each round.
+      vote_count:
+        type: string
+        format: uint64
+        description: vote_count is its votes, which can be pruned.
+      vote_counter_count:
+        type: string
+        format: uint64
+        description: vote_counter_count is its vote counters, which can be pruned.
+      tally_count:
+        type: string
+        format: uint64
+        description: tally_count is its tallies, one for each round tallied.
+      root_tally_count:
+        type: string
+        format: uint64
+        description: |-
+          root_tally_count is the totals for each root, from each round's latest
+          tally.
+      challenge_count:
+        type: string
+        format: uint64
+        description: challenge_count is its challenges.
+      claim_chunk_count:
+        type: string
+        format: uint64
+        description: claim_chunk_count is its claim chunks, which can be pruned.
+    description: |-
+      DistributionRecordCounts is how many records of each kind are stored for a
+      distribution now, in every round. It is never stored.
   distro.v2.DistributionRoundView:
     type: object
     properties:
@@ -18843,7 +19384,11 @@ definitions:
             amount:
               type: string
               description: amount is in base units.
-          description: RewardTypeAmount is a summary's total for one reward type.
+          description: >-
+            RewardTypeTotal is a summary's total for one reward type, as stored
+            and
+
+            sent; the summary hash reads it as merkle.RewardTypeTotal.
         description: >-
           reward_type_totals are the totals per reward type, each reward type at
 
@@ -19071,7 +19616,11 @@ definitions:
                 amount:
                   type: string
                   description: amount is in base units.
-              description: RewardTypeAmount is a summary's total for one reward type.
+              description: >-
+                RewardTypeTotal is a summary's total for one reward type, as
+                stored and
+
+                sent; the summary hash reads it as merkle.RewardTypeTotal.
             description: >-
               reward_type_totals are the totals per reward type, each reward
               type at
@@ -19247,6 +19796,22 @@ definitions:
     description: |-
       FinalizationParams are the challenge period, the minimum challenge window
       and finalization spacing.
+  distro.v2.FinalizationProblem:
+    type: object
+    properties:
+      reason:
+        type: string
+        description: reason is what the problem is, the name finalization_blocked gives it.
+      detail:
+        type: string
+        description: |-
+          detail is what explains it, in words: the amounts compared, the record
+          that is wrong, or an error's message. The same text is in the line the
+          node writes to its log. The wording can change: reason tells problems
+          apart.
+    description: |-
+      FinalizationProblem is one reason a distribution would not be finalized
+      now. It is never stored.
   distro.v2.Implementation:
     type: object
     properties:
@@ -19611,6 +20176,26 @@ definitions:
       node's own pruning options in app.toml, which control how much of the
       chain's history that node keeps. Every switch is off by default: the
       module then prunes nothing and reads nothing for it.
+  distro.v2.PruningProgress:
+    type: object
+    properties:
+      started_height:
+        type: string
+        format: int64
+        description: |-
+          started_height is the block that deleted the first of them. It is
+          written in that block, before the first delete.
+      finished_height:
+        type: string
+        format: int64
+        description: >-
+          finished_height is the block that deleted the last of them; 0 while
+          any
+
+          are left.
+    description: |-
+      PruningProgress is how far the pruning of one kind of a distribution's
+      records has got.
   distro.v2.QueryActionsResponse:
     type: object
     properties:
@@ -19682,7 +20267,9 @@ definitions:
                           properties:
                             name:
                               type: string
-                              description: name is unique within the reward type.
+                              description: >-
+                                name is unique within the reward type, of the
+                                form [a-z0-9_]{1,64}.
                             kind:
                               description: kind is the field's kind.
                               type: string
@@ -19792,7 +20379,9 @@ definitions:
                             properties:
                               name:
                                 type: string
-                                description: name is unique within the reward type.
+                                description: >-
+                                  name is unique within the reward type, of the
+                                  form [a-z0-9_]{1,64}.
                               kind:
                                 description: kind is the field's kind.
                                 type: string
@@ -19897,44 +20486,6 @@ definitions:
           allocations are one entry for each distribution type in the algorithm,
           in order of distribution_type.
     description: QueryAllocationsResponse is the response type for Query/Allocations.
-  distro.v2.QueryAuditResponse:
-    type: object
-    properties:
-      height:
-        type: string
-        format: int64
-        description: height is the height of the state it checked.
-      problem_count:
-        type: string
-        format: uint64
-        description: problem_count is how many problems it found; 0 if everything agrees.
-      problems:
-        type: array
-        items:
-          type: object
-          properties:
-            code:
-              type: string
-              description: code is what kind of problem it is, one of the audit's codes.
-            detail:
-              type: string
-              description: >-
-                detail is the record, and what does not agree, in words. The
-                wording can
-
-                change: code tells problems apart.
-          description: >-
-            AuditProblem is one problem the audit found in the module's state
-
-            (Technical reference 13). Where a tally, finalization or closing
-            gives a
-
-            reason for the same fault, the code is that reason. It is never
-            stored.
-        description: |-
-          problems are the first 100 problems, sorted by code and then detail;
-          empty if there are none.
-    description: QueryAuditResponse is the response type for Query/Audit.
   distro.v2.QueryCandidateRootsResponse:
     type: object
     properties:
@@ -20012,7 +20563,11 @@ definitions:
                       amount:
                         type: string
                         description: amount is in base units.
-                    description: RewardTypeAmount is a summary's total for one reward type.
+                    description: >-
+                      RewardTypeTotal is a summary's total for one reward type,
+                      as stored and
+
+                      sent; the summary hash reads it as merkle.RewardTypeTotal.
                   description: >-
                     reward_type_totals are the totals per reward type, each
                     reward type at
@@ -20972,6 +21527,162 @@ definitions:
                   voting_agent_messages is whether MsgAuthorizeVotingAgent and
                   MsgRevokeVotingAgent are fee-exempt (D-143). Default false.
     description: QueryConfigResponse is the response type for Query/Config.
+  distro.v2.QueryDistributionAuditResponse:
+    type: object
+    properties:
+      height:
+        type: string
+        format: int64
+        description: height is the height of the state it checked.
+      distribution_type:
+        type: string
+        description: distribution_type is the distribution's type.
+      date:
+        type: string
+        description: date is its date, YYYY-MM-DD.
+      problem_count:
+        type: string
+        format: uint64
+        description: problem_count is how many problems it found; 0 if everything agrees.
+      problems:
+        type: array
+        items:
+          type: object
+          properties:
+            code:
+              type: string
+              description: code is what kind of problem it is, one of the audit's codes.
+            detail:
+              type: string
+              description: >-
+                detail is the record, and what does not agree, in words. The
+                wording can
+
+                change: code tells problems apart.
+          description: >-
+            AuditProblem is one problem the audit found in the module's state
+
+            (Technical reference 13). Where a tally, finalization or closing
+            gives a
+
+            reason for the same fault, the code is that reason. It is never
+            stored.
+        description: |-
+          problems are the first 100 problems, sorted by code and then detail;
+          empty if there are none.
+      record_counts:
+        description: |-
+          record_counts are how many records of each kind it has now, counted
+          from the stored records for this request.
+        type: object
+        properties:
+          round_count:
+            type: string
+            format: uint64
+            description: round_count is its rounds.
+          candidate_root_count:
+            type: string
+            format: uint64
+            description: candidate_root_count is the roots voted for in each round.
+          vote_count:
+            type: string
+            format: uint64
+            description: vote_count is its votes, which can be pruned.
+          vote_counter_count:
+            type: string
+            format: uint64
+            description: vote_counter_count is its vote counters, which can be pruned.
+          tally_count:
+            type: string
+            format: uint64
+            description: tally_count is its tallies, one for each round tallied.
+          root_tally_count:
+            type: string
+            format: uint64
+            description: >-
+              root_tally_count is the totals for each root, from each round's
+              latest
+
+              tally.
+          challenge_count:
+            type: string
+            format: uint64
+            description: challenge_count is its challenges.
+          claim_chunk_count:
+            type: string
+            format: uint64
+            description: claim_chunk_count is its claim chunks, which can be pruned.
+      pruning:
+        description: >-
+          pruning is its stored DistributionPruning record's progress,
+          unchanged:
+
+          each part null if pruning that kind has not started.
+        type: object
+        properties:
+          votes:
+            description: votes is the pruning of its votes, in every round.
+            type: object
+            properties:
+              started_height:
+                type: string
+                format: int64
+                description: >-
+                  started_height is the block that deleted the first of them. It
+                  is
+
+                  written in that block, before the first delete.
+              finished_height:
+                type: string
+                format: int64
+                description: >-
+                  finished_height is the block that deleted the last of them; 0
+                  while any
+
+                  are left.
+          vote_counters:
+            description: vote_counters is the pruning of its vote counters, in every round.
+            type: object
+            properties:
+              started_height:
+                type: string
+                format: int64
+                description: >-
+                  started_height is the block that deleted the first of them. It
+                  is
+
+                  written in that block, before the first delete.
+              finished_height:
+                type: string
+                format: int64
+                description: >-
+                  finished_height is the block that deleted the last of them; 0
+                  while any
+
+                  are left.
+          claim_chunks:
+            description: claim_chunks is the pruning of its claim chunks.
+            type: object
+            properties:
+              started_height:
+                type: string
+                format: int64
+                description: >-
+                  started_height is the block that deleted the first of them. It
+                  is
+
+                  written in that block, before the first delete.
+              finished_height:
+                type: string
+                format: int64
+                description: >-
+                  finished_height is the block that deleted the last of them; 0
+                  while any
+
+                  are left.
+    description: |-
+      QueryDistributionAuditResponse is the response type for
+      Query/DistributionAudit.
   distro.v2.QueryDistributionResponse:
     type: object
     properties:
@@ -21087,7 +21798,11 @@ definitions:
                     amount:
                       type: string
                       description: amount is in base units.
-                  description: RewardTypeAmount is a summary's total for one reward type.
+                  description: >-
+                    RewardTypeTotal is a summary's total for one reward type, as
+                    stored and
+
+                    sent; the summary hash reads it as merkle.RewardTypeTotal.
                 description: >-
                   reward_type_totals are the totals per reward type, each reward
                   type at
@@ -21530,7 +22245,11 @@ definitions:
                       amount:
                         type: string
                         description: amount is in base units.
-                    description: RewardTypeAmount is a summary's total for one reward type.
+                    description: >-
+                      RewardTypeTotal is a summary's total for one reward type,
+                      as stored and
+
+                      sent; the summary hash reads it as merkle.RewardTypeTotal.
                   description: >-
                     reward_type_totals are the totals per reward type, each
                     reward type at
@@ -21644,6 +22363,58 @@ definitions:
 
               was set, its value is undefined otherwise
     description: QueryDistributionsResponse is the response type for Query/Distributions.
+  distro.v2.QueryFinalizationPreviewResponse:
+    type: object
+    properties:
+      height:
+        type: string
+        format: int64
+        description: height is the height of the state it checked.
+      distribution_type:
+        type: string
+        description: distribution_type is the distribution's type.
+      date:
+        type: string
+        description: date is its date, YYYY-MM-DD.
+      round:
+        type: integer
+        format: int64
+        description: round is its current round.
+      problems:
+        type: array
+        items:
+          type: object
+          properties:
+            reason:
+              type: string
+              description: >-
+                reason is what the problem is, the name finalization_blocked
+                gives it.
+            detail:
+              type: string
+              description: >-
+                detail is what explains it, in words: the amounts compared, the
+                record
+
+                that is wrong, or an error's message. The same text is in the
+                line the
+
+                node writes to its log. The wording can change: reason tells
+                problems
+
+                apart.
+          description: >-
+            FinalizationProblem is one reason a distribution would not be
+            finalized
+
+            now. It is never stored.
+        description: |-
+          problems are everything that would stop it now, one for each reason,
+          in the order finalization_blocked lists them. Empty if every check
+          passes, which does not mean it is due.
+    description: |-
+      QueryFinalizationPreviewResponse is the response type for
+      Query/FinalizationPreview.
   distro.v2.QueryGranteeGrantsResponse:
     type: object
     properties:
@@ -21754,6 +22525,44 @@ definitions:
 
               was set, its value is undefined otherwise
     description: QueryGrantsResponse is the response type for Query/Grants.
+  distro.v2.QueryModuleAuditResponse:
+    type: object
+    properties:
+      height:
+        type: string
+        format: int64
+        description: height is the height of the state it checked.
+      problem_count:
+        type: string
+        format: uint64
+        description: problem_count is how many problems it found; 0 if everything agrees.
+      problems:
+        type: array
+        items:
+          type: object
+          properties:
+            code:
+              type: string
+              description: code is what kind of problem it is, one of the audit's codes.
+            detail:
+              type: string
+              description: >-
+                detail is the record, and what does not agree, in words. The
+                wording can
+
+                change: code tells problems apart.
+          description: >-
+            AuditProblem is one problem the audit found in the module's state
+
+            (Technical reference 13). Where a tally, finalization or closing
+            gives a
+
+            reason for the same fault, the code is that reason. It is never
+            stored.
+        description: |-
+          problems are the first 100 problems, sorted by code and then detail;
+          empty if there are none.
+    description: QueryModuleAuditResponse is the response type for Query/ModuleAudit.
   distro.v2.QueryParamsResponse:
     type: object
     properties:
@@ -22212,7 +23021,11 @@ definitions:
         type: array
         items:
           type: string
-        description: blocked_reasons are why blocked_root fails, or voter_groups_invalid.
+        description: >-
+          blocked_reasons are why blocked_root fails, or invalid_voter_groups,
+          as
+
+          Tally.blocked_reasons gives them.
       root_tallies:
         type: array
         items:
@@ -22426,9 +23239,13 @@ definitions:
             type: array
             items:
               type: string
-            description: |-
+            description: >-
               blocked_reasons are why blocked_root was not approved, or
-              voter_groups_invalid.
+
+              invalid_voter_groups; the network's summary check's own reasons
+              are
+
+              among them (Tally.blocked_reasons).
       approved_root_tally:
         description: |-
           approved_root_tally is the approved root's vote count and weights, the
@@ -22961,7 +23778,7 @@ definitions:
 
           empty if it has none.
     description: QueryVotingAgentsResponse is the response type for Query/VotingAgents.
-  distro.v2.RewardTypeAmount:
+  distro.v2.RewardTypeTotal:
     type: object
     properties:
       reward_type:
@@ -22970,7 +23787,9 @@ definitions:
       amount:
         type: string
         description: amount is in base units.
-    description: RewardTypeAmount is a summary's total for one reward type.
+    description: |-
+      RewardTypeTotal is a summary's total for one reward type, as stored and
+      sent; the summary hash reads it as merkle.RewardTypeTotal.
   distro.v2.RootTallyItem:
     type: object
     properties:
@@ -23319,7 +24138,8 @@ definitions:
           type: string
         description: |-
           blocked_reasons are why blocked_root was not approved, or
-          voter_groups_invalid.
+          invalid_voter_groups; the network's summary check's own reasons are
+          among them (Tally.blocked_reasons).
     description: TallyView is a stored Tally with its date as text. It is never stored.
   distro.v2.TallyVoterGroup:
     type: object
@@ -24304,13 +25124,26 @@ definitions:
         type: array
         items:
           type: string
-        description: |-
+        description: >-
           skip are the reasons for which a reward is skipped instead of failing
+
           the message (D-180): claim.already_paid, or one the network's claim
+
           check lists. A reward is skipped only if every one of
+
           its reasons is here. Each is listed once; an unknown or repeated one
+
           fails the message with ErrInvalidSkipReason. Empty, the default, means
-          every reward must be paid.
+
+          every reward must be paid. If the network's claim check fails, or
+          gives
+
+          a reason it does not list, the message fails with
+
+          ErrClaimCheckUnavailable whatever skip names, and nothing is paid.
+          Every
+
+          error about an item names its position, "item i: ".
     description: MsgClaim is the Msg/Claim request type.
   distro.v2.MsgClaimResponse:
     type: object
@@ -24470,7 +25303,7 @@ definitions:
       bond:
         description: |-
           bond is the bond the challenger agrees to post: required, and exactly
-          the network's current challenges.bond, else ErrChallengeBondMismatch,
+          the network's current challenges.bond, else ErrWrongChallengeBond,
           whose text gives the current bond. Read it with the Params query.
         type: object
         properties:
@@ -25158,7 +25991,11 @@ definitions:
                 amount:
                   type: string
                   description: amount is in base units.
-              description: RewardTypeAmount is a summary's total for one reward type.
+              description: >-
+                RewardTypeTotal is a summary's total for one reward type, as
+                stored and
+
+                sent; the summary hash reads it as merkle.RewardTypeTotal.
             description: >-
               reward_type_totals are the totals per reward type, each reward
               type at

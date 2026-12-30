@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/hex"
 	"testing"
 	"time"
 
@@ -37,9 +38,9 @@ const (
 func stakingVote(t *testing.T, agent string, snapshotHeight int64, label string, validator, delegator, extended math.Int) *distrotypes.MsgVote {
 	t.Helper()
 	m := votetest.New(agent, DistroTypeStaking, v4_3FirstDate, 1, DistroAlgorithm, snapshotHeight, label,
-		distrotypes.RewardTypeAmount{RewardType: DistroRewardStakingValidator, Amount: validator},
-		distrotypes.RewardTypeAmount{RewardType: DistroRewardStakingDelegator, Amount: delegator},
-		distrotypes.RewardTypeAmount{RewardType: DistroRewardStakingExtendedDelegator, Amount: extended})
+		distrotypes.RewardTypeTotal{RewardType: DistroRewardStakingValidator, Amount: validator},
+		distrotypes.RewardTypeTotal{RewardType: DistroRewardStakingDelegator, Amount: delegator},
+		distrotypes.RewardTypeTotal{RewardType: DistroRewardStakingExtendedDelegator, Amount: extended})
 	m.Summary.RewardDenom = DistroRewardDenom
 	return votetest.Seal(m, gaslessTestChainID, 3)
 }
@@ -51,13 +52,13 @@ func stakingVote(t *testing.T, agent string, snapshotHeight int64, label string,
 func TestDistroSummaryCheckRefusesRewardTypeListedTwice(t *testing.T) {
 	day := dayOf(t, v4_3FirstDate)
 	validators := mustDistroAmount(summaryValidatorsLimit)
-	summary := func(totals ...distrotypes.RewardTypeAmount) distrotypes.DistributionSummary {
+	summary := func(totals ...distrotypes.RewardTypeTotal) distrotypes.DistributionSummary {
 		return distrotypes.DistributionSummary{RewardDenom: DistroRewardDenom, RewardTypeTotals: totals}
 	}
-	over := distrotypes.RewardTypeAmount{RewardType: DistroRewardStakingValidator, Amount: validators.Add(math.OneInt())}
-	under := distrotypes.RewardTypeAmount{RewardType: DistroRewardStakingValidator, Amount: math.OneInt()}
+	over := distrotypes.RewardTypeTotal{RewardType: DistroRewardStakingValidator, Amount: validators.Add(math.OneInt())}
+	under := distrotypes.RewardTypeTotal{RewardType: DistroRewardStakingValidator, Amount: math.OneInt()}
 
-	for _, totals := range [][]distrotypes.RewardTypeAmount{{over, under}, {under, over}} {
+	for _, totals := range [][]distrotypes.RewardTypeTotal{{over, under}, {under, over}} {
 		reasons, err := DistroSummaryCheck.CheckSummary(DistroTypeStaking, day, summary(totals...))
 		require.ErrorContains(t, err, "is listed twice")
 		require.Nil(t, reasons)
@@ -196,9 +197,10 @@ func (c summaryCheckAfter) CheckSummary(distributionType string, day uint32, s d
 
 // A root that meets every enabled group but whose summary TSC's check
 // refuses is not approved: the tally runs, records the round as not
-// approved, and its tally_run event says limit_check summary_check for
-// that root. The votes are cast while the check gives no reason
-// (summaryCheckAfter), and TSC's check is on for the tally.
+// approved with TSC's own reason, and its distribution_tallied event gives
+// that root as blocked_root and TSC's reason, as itself, in blocked_reasons.
+// The votes are cast while the check gives no reason (summaryCheckAfter),
+// and TSC's check is on for the tally.
 func TestDistroTallySummaryCheckRefusesRoot(t *testing.T) {
 	prev := distroSummary
 	t.Cleanup(func() { distroSummary = prev })
@@ -262,26 +264,43 @@ func TestDistroTallySummaryCheckRefusesRoot(t *testing.T) {
 	rec, err := chainApp.DistroKeeper.Tallies.Get(env.ctx, collections.Join3(DistroTypeStaking, day, uint32(1)))
 	require.NoError(t, err, "the tally ran")
 	require.False(t, rec.Approved, "a root TSC's summary check refuses is not approved")
-	require.Equal(t, []string{distrotypes.TallySummaryCheck}, rec.BlockedReasons, "the tally records why")
+	require.Equal(t, []string{"tsc.staking.validator_over_limit"}, rec.BlockedReasons, "the tally records TSC's own reason, as itself")
+	require.Equal(t, vote.Root, rec.BlockedRoot, "the root every group met is the one blocked")
+	require.Empty(t, rec.ApprovedRoot)
 	d, err = chainApp.DistroKeeper.Distributions.Get(env.ctx, key)
 	require.NoError(t, err)
 	require.Equal(t, distrotypes.StatusVoting, d.Status)
+	require.NotNil(t, d.NextTallyTime, "the date is tallied again later")
 
-	var limitChecks []string
+	// The tally's one distribution_tallied event, with the Event
+	// reference's fields in its order, under the words an indexer reads.
+	var tallied [][][2]string
 	for _, e := range events {
-		if e.Type != "tally_run" {
+		require.NotEqual(t, "tally_run", e.Type, "the tally event's earlier name")
+		if e.Type != "distribution_tallied" {
 			continue
 		}
-		attrs := map[string]string{}
+		var attrs [][2]string
 		for _, a := range e.Attributes {
-			attrs[a.Key] = a.Value
+			attrs = append(attrs, [2]string{a.Key, a.Value})
 		}
-		if attrs[distrotypes.AttributeKeyDistributionType] == DistroTypeStaking && attrs[distrotypes.AttributeKeyDate] == v4_3FirstDate {
-			limitChecks = append(limitChecks, attrs[distrotypes.AttributeKeyLimitCheck])
-			require.Equal(t, distrotypes.TallySummaryCheck, attrs[distrotypes.AttributeKeyBlockedReasons], "the tally_run event says why the root does not qualify")
+		if len(attrs) >= 2 && attrs[0] == [2]string{"distribution_type", DistroTypeStaking} && attrs[1] == [2]string{"date", v4_3FirstDate} {
+			tallied = append(tallied, attrs)
 		}
 	}
-	require.Equal(t, []string{distrotypes.LimitCheckSummaryCheck}, limitChecks, "the tally_run event says why the root does not qualify")
+	require.Equal(t, distrotypes.EventTypeDistributionTallied, "distribution_tallied")
+	require.Equal(t, [][][2]string{{
+		{"distribution_type", DistroTypeStaking},
+		{"date", v4_3FirstDate},
+		{"round", "1"},
+		{"approved", "false"},
+		{"approved_root", ""},
+		{"blocked_root", hex.EncodeToString(vote.Root)},
+		{"blocked_reasons", "tsc.staking.validator_over_limit"},
+		{"next_tally_time", d.NextTallyTime.UTC().Format(time.RFC3339Nano)},
+		// Added by the SDK to every event of the block step.
+		{"mode", "BeginBlock"},
+	}}, tallied, "the distribution_tallied event gives the blocked root and TSC's reason")
 	require.NoError(t, chainApp.DistroKeeper.CheckInvariants(env.ctx))
 }
 
