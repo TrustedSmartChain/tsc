@@ -93,7 +93,7 @@ func writtenDistroSchedule(t *testing.T) []networktest.ScheduleAmount {
 	t.Helper()
 	rows := append([]struct{ date, forDay, through string }{
 		{"2025-03-29", "7186858316220000000000", "7186858316220000000000"},
-		{"2026-12-31", "7186858316220000000000", "4621149897329460000000000"},
+		{"2027-01-14", "7186858316220000000000", "4721765913756540000000000"},
 	}, distroD19Table...)
 	out := make([]networktest.ScheduleAmount, len(rows))
 	for i, r := range rows {
@@ -106,7 +106,7 @@ func writtenDistroSchedule(t *testing.T) []networktest.ScheduleAmount {
 // algorithms, limit rules, summary check and written schedule amounts, with
 // the algorithms compared with the written-out copy (D-192), and on the
 // genesis the v4.3 upgrade builds for mainnet and the default genesis. On mainnet the copy's effective date is written as a number,
-// 20819, 2027-01-01 (D-9), so the code's date for mainnet is checked too. The
+// 20833, 2027-01-15 (D-9), so the code's date for mainnet is checked too. The
 // other first dates (each set in distroNetworks, a local chain's, dates
 // across precision steps) check the rest of the network for an algorithm
 // effective that day.
@@ -117,7 +117,7 @@ func TestDistroNetworkCheck(t *testing.T) {
 	}
 	mainnetDay, err := distroFirstDay("tsc_87878-1", func() (time.Time, bool) { return time.Time{}, false }, time.Now())
 	require.NoError(t, err)
-	require.NoError(t, check(mainnetDay, writtenDistroAlgorithms(20819), DistroGenesis()))
+	require.NoError(t, check(mainnetDay, writtenDistroAlgorithms(20833), DistroGenesis()))
 	// The genesis the v4.3 upgrade gives the module on mainnet, the one
 	// network in the table: TSC's params with the network's owner, no
 	// snapshot.
@@ -125,9 +125,9 @@ func TestDistroNetworkCheck(t *testing.T) {
 		n := distroNetworkOf(chainID)
 		require.NotNil(t, n, chainID)
 		require.NotEmpty(t, n.owner, chainID)
-		local, err := distroUpgradeLocalValues(chainID, mainnetDay, time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC), 1_000_000)
+		local, err := distroUpgradeLocalValues(chainID, mainnetDay, time.Date(2027, 1, 13, 12, 0, 0, 0, time.UTC), 1_000_000)
 		require.NoError(t, err, chainID)
-		require.NoError(t, check(mainnetDay, writtenDistroAlgorithms(20819), distroUpgradeGenesis(n.owner, local)), chainID)
+		require.NoError(t, check(mainnetDay, writtenDistroAlgorithms(20833), distroUpgradeGenesis(n.owner, local)), chainID)
 	}
 
 	days := []uint32{dayOf(t, "2025-03-29"), dayOf(t, "2026-07-04"), dayOf(t, "2026-12-09"), dayOf(t, "2029-03-29"), dayOf(t, "2037-03-28"),
@@ -170,25 +170,25 @@ func TestDistroNetworkCheck(t *testing.T) {
 			} else {
 				off[i].ForDay = off[i].ForDay.AddRaw(1)
 			}
-			err := networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, DistroSummaryCheck, DistroTreeFormats(mainnetDay), off, nil)
+			err := networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20833), DistroLimitRules, DistroSummaryCheck, DistroTreeFormats(mainnetDay), off, nil)
 			require.ErrorContains(t, err, "is written out", "%s through=%v", distrotypes.DateFromDay(schedule[i].Day), through)
 		}
 	}
 	// And on no summary check, or no limit rules.
-	require.ErrorContains(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, nil, DistroTreeFormats(mainnetDay), schedule, nil), "summary check")
-	require.ErrorContains(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), nil, DistroSummaryCheck, DistroTreeFormats(mainnetDay), schedule, nil), "limit rules")
+	require.ErrorContains(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20833), DistroLimitRules, nil, DistroTreeFormats(mainnetDay), schedule, nil), "summary check")
+	require.ErrorContains(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20833), nil, DistroSummaryCheck, DistroTreeFormats(mainnetDay), schedule, nil), "limit rules")
 	// And on tree formats that start after the types' first date.
-	require.Error(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20819), DistroLimitRules, DistroSummaryCheck, DistroTreeFormats(mainnetDay+1), schedule, nil), "tree formats")
+	require.Error(t, networktest.CheckNetwork(distroDefinitions(mainnetDay), writtenDistroAlgorithms(20833), DistroLimitRules, DistroSummaryCheck, DistroTreeFormats(mainnetDay+1), schedule, nil), "tree formats")
 
 	// The comparison fails on any change to the algorithm in code: its
 	// number, its effective date, a type, a reward type, an attribute field.
 	changed := func(edit func(a *distrotypes.Algorithm)) []distrotypes.Algorithm {
-		as := writtenDistroAlgorithms(20819)
+		as := writtenDistroAlgorithms(20833)
 		edit(&as[0])
 		return as
 	}
 	for name, written := range map[string][]distrotypes.Algorithm{
-		"another effective date": changed(func(a *distrotypes.Algorithm) { a.EffectiveDay = 20820 }),
+		"another effective date": changed(func(a *distrotypes.Algorithm) { a.EffectiveDay = 20834 }),
 		"another number":         changed(func(a *distrotypes.Algorithm) { a.Number = 3 }),
 		"a reward type more": changed(func(a *distrotypes.Algorithm) {
 			a.DistributionTypes[1].RewardTypes = append(a.DistributionTypes[1].RewardTypes, distrotypes.AlgorithmRewardType{Id: "staking.other"})
@@ -465,7 +465,7 @@ func TestDistroDailyLimits(t *testing.T) {
 var distroNetworksPin = map[string]distroNetwork{
 	"tsc_87878-1": {
 		name: "mainnet", chainID: "tsc_87878-1",
-		firstDate:    "2027-01-01", // TSC design decision D-9
+		firstDate:    "2027-01-15", // TSC design decision D-9
 		oldStartDate: "2025-03-29",
 		owner:        "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl",
 	},
@@ -499,12 +499,17 @@ func TestDistroFirstDates(t *testing.T) {
 	}
 	require.Equal(t, distroNetworksPin, got, "distroNetworks and distroNetworksPin must be changed together")
 
-	// Mainnet's first date is 2027-01-01, for both types (D-9).
-	mainnetDay, err := distroFirstDay("tsc_87878-1", func() (time.Time, bool) { return time.Time{}, false }, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC))
+	// Mainnet's first date is 2027-01-15, for both types (D-9). The upgrade
+	// is planned for 2027-01-13 (D-24) and may slip to 2027-01-15 (UTC) at
+	// the latest; from 2027-01-16 the upgrade refuses until the date is
+	// moved (D-9).
+	mainnetDay, err := distroFirstDay("tsc_87878-1", func() (time.Time, bool) { return time.Time{}, false }, time.Date(2027, 1, 13, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	require.Equal(t, "2027-01-01", distrotypes.DateFromDay(mainnetDay))
-	require.NoError(t, checkDistroFirstDay("tsc_87878-1", mainnetDay, time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC)), "an upgrade in December 2026")
-	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", mainnetDay, time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)), "so it must be that day or later")
+	require.Equal(t, "2027-01-15", distrotypes.DateFromDay(mainnetDay))
+	require.NoError(t, checkDistroFirstDay("tsc_87878-1", mainnetDay, time.Date(2027, 1, 13, 15, 0, 0, 0, time.UTC)), "the planned upgrade day")
+	require.NoError(t, checkDistroFirstDay("tsc_87878-1", mainnetDay, time.Date(2027, 1, 15, 23, 59, 59, 999_999_999, time.UTC)), "the last moment of the first date")
+	require.ErrorContains(t, checkDistroFirstDay("tsc_87878-1", mainnetDay, time.Date(2027, 1, 16, 0, 0, 0, 0, time.UTC)),
+		"the distro first date is 2027-01-15, but the upgrade runs on 2027-01-16, so it must be that day or later")
 
 	// The old start date each chain's upgrade expects: the network's, or
 	// the coded origin for a chain not in the table.
@@ -641,7 +646,7 @@ func TestDistroFirstDayAtStartUp(t *testing.T) {
 	build := func() *ChainApp {
 		return NewChainApp(log.NewNopLogger(), dbm.NewMemDB(), nil, false, opts)
 	}
-	require.Equal(t, dayOf(t, "2027-01-01"), build().distroFirstDay, "mainnet's entry")
+	require.Equal(t, dayOf(t, "2027-01-15"), build().distroFirstDay, "mainnet's entry")
 	setDistroNetworkFirstDate(t, "mainnet", "")
 	require.Equal(t, dayOf(t, "2026-11-30"), build().distroFirstDay, "unset mainnet entry: the genesis day")
 	setDistroNetworkFirstDate(t, "mainnet", "2027-01-10")

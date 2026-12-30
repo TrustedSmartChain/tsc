@@ -99,10 +99,11 @@ type distroNetwork struct {
 // A firstDate is also the day TSC's algorithm 2 takes effect on the network
 // (DistroAlgorithms), so both types start on it. Each firstDate must be the
 // UTC day of the block the network's v4.3 upgrade runs in, or a later day. A network whose entry is empty cannot
-// take the upgrade (checkDistroFirstDay). Mainnet's is 2027-01-01, the TSC
+// take the upgrade (checkDistroFirstDay). Mainnet's is 2027-01-15, the TSC
 // design's start date for both types (TSC design decision D-9); its v4.3
-// upgrade lands in December 2026, before that date, so it seeds no
-// snapshots, and the handler mints TSC's schedule through 2026-12-31
+// upgrade is planned for 2027-01-13 (D-24) and must land by 2027-01-15
+// (UTC), so it seeds no snapshots; on a later day the upgrade refuses until
+// the date is moved. The handler mints TSC's schedule through 2027-01-14
 // (D-14). x/distro v2 is then the only minter of aTSC, and the supply is
 // the schedule's total through the day before the first date, as the
 // module's supply check needs.
@@ -117,7 +118,7 @@ type distroNetwork struct {
 var distroNetworks = []distroNetwork{
 	{
 		name: "mainnet", chainID: "tsc_87878-1",
-		firstDate:    "2027-01-01", // TSC design decision D-9
+		firstDate:    "2027-01-15", // TSC design decision D-9
 		oldStartDate: "2025-03-29",
 		owner:        "tsc1xkymmauvpa7y7zjlxj2j448xx7whmjrxpfzjpl", // the owner of x/license and x/network on mainnet
 	},

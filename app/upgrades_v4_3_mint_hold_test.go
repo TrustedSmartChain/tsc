@@ -207,7 +207,7 @@ func TestV4_3RefusesBadReceivingAddress(t *testing.T) {
 func TestV4_3NetworkValues(t *testing.T) {
 	t.Run("mainnet first date not set", func(t *testing.T) {
 		env, ctx, _ := setupV4_3(t)
-		// This build sets mainnet's first date (2027-01-01); clear it to
+		// This build sets mainnet's first date (2027-01-15); clear it to
 		// check the refusal of a build without one.
 		setDistroNetworkFirstDate(t, "mainnet", "")
 		requireV4_3Refused(t, env.app, ctx.WithChainID("tsc_87878-1"), "the distro first date of mainnet (chain tsc_87878-1) is not set in this build")
@@ -223,6 +223,52 @@ func TestV4_3NetworkValues(t *testing.T) {
 		gs, err := env.app.DistroKeeper.ExportGenesis(ctx)
 		require.NoError(t, err)
 		require.Empty(t, gs.TrustedOperators, "no trusted operator on mainnet either: they are added by message on upgrade day")
+	})
+	// Mainnet with its own first date from the table, 2027-01-15 (D-9): the
+	// upgrade planned for 2027-01-13 (D-24) and one that slips to the first
+	// date itself both mint the schedule's total through 2027-01-14 (D-14)
+	// and start both types on 2027-01-15, with no snapshot; from 2027-01-16
+	// the upgrade refuses, changing nothing, until the date is moved.
+	mainnetFirst := distroNetworksPin["tsc_87878-1"].firstDate
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+	}{
+		{"mainnet on its planned upgrade day", time.Date(2027, 1, 13, 15, 0, 0, 0, time.UTC)},
+		{"mainnet on its first date", time.Date(2027, 1, 15, 23, 59, 59, 0, time.UTC)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, ctx, _ := setupV4_3At(t, mainnetFirst, tc.at)
+			chainApp := env.app
+			ctx = ctx.WithChainID("tsc_87878-1").WithEventManager(sdk.NewEventManager())
+			recv := receivingAddress(t)
+			supply := chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount
+			recvBefore := chainApp.BankKeeper.GetBalance(ctx, recv, BaseDenom).Amount
+			total := mustInt(t, "4721765913756540000000000")
+			require.True(t, total.GT(supply))
+
+			applyV4_3(t, chainApp, ctx)
+
+			require.Equal(t, total.String(), chainApp.BankKeeper.GetSupply(ctx, BaseDenom).Amount.String())
+			require.Equal(t, recvBefore.Add(total.Sub(supply)).String(), chainApp.BankKeeper.GetBalance(ctx, recv, BaseDenom).Amount.String())
+			evs := remainderMintEvents(ctx)
+			require.Len(t, evs, 1)
+			require.Equal(t, "2027-01-14", eventAttr(evs[0], "through_date"))
+			defs := chainApp.DistroKeeper.TypeDefinitions().List()
+			require.Len(t, defs, 2)
+			for _, dt := range defs {
+				require.Equal(t, "2027-01-15", distrotypes.DateFromDay(dt.FirstDay), dt.Id)
+			}
+			gs, err := chainApp.DistroKeeper.ExportGenesis(ctx)
+			require.NoError(t, err)
+			require.Empty(t, gs.Snapshots)
+			require.NoError(t, chainApp.DistroKeeper.CheckInvariants(ctx))
+		})
+	}
+	t.Run("mainnet after its first date", func(t *testing.T) {
+		env, ctx, _ := setupV4_3At(t, mainnetFirst, time.Date(2027, 1, 16, 0, 0, 0, 0, time.UTC))
+		requireV4_3Refused(t, env.app, ctx.WithChainID("tsc_87878-1"),
+			"the distro first date is 2027-01-15, but the upgrade runs on 2027-01-16, so it must be that day or later")
 	})
 	t.Run("owner not set", func(t *testing.T) {
 		env, ctx, _ := setupV4_3(t)

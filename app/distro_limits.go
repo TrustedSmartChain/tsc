@@ -105,7 +105,7 @@ var DistroSummaryCheck distrotypes.SummaryCheck = distroSummaryCheck{}
 // section 3. A release that changes the schedule has to change them in the
 // same release.
 //
-//   - 2027-01-01: the distro module's first date on mainnet;
+//   - 2027-01-15: the distro module's first date on mainnet;
 //   - 2029-03-28: the last day of the first cycle, its whole total less
 //     truncation;
 //   - 2029-03-29: the first halving;
@@ -116,7 +116,7 @@ var DistroSummaryCheck distrotypes.SummaryCheck = distroSummaryCheck{}
 //   - 2317-03-29: the first date with no emission, and the total of the
 //     whole schedule.
 var distroScheduleExpected = mustDistroScheduleExpected([]struct{ date, forDay, through string }{
-	{"2027-01-01", "7186858316220000000000", "4628336755645680000000000"},
+	{"2027-01-15", "7186858316220000000000", "4728952772072760000000000"},
 	{"2029-03-28", "7186858316220000000000", "10499999999997420000000000"},
 	{"2029-03-29", "3593429158110000000000", "10503593429155530000000000"},
 	{"2097-03-28", "54831377534600000", "20999919891341634781500000"},

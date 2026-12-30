@@ -217,7 +217,7 @@ const DistroAlgorithm uint32 = 2
 // DistroAlgorithms is TSC's algorithms in code, which the app passes the
 // distro keeper (the module's D-190, D-191, D-192): algorithm 2 alone,
 // effective from firstDay, the chain's first date (distroFirstDay:
-// 2027-01-01 on mainnet). It lists both distribution types, so both start on
+// 2027-01-15 on mainnet). It lists both distribution types, so both start on
 // firstDay and neither has a last date:
 //   - network, for node rewards: network.node.trust, with no attribute, and
 //     network.node.nano, with one optional date attribute, hold_start_date

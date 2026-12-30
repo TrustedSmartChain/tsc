@@ -122,25 +122,29 @@ func TestDistroAllocationThroughDayIsTheDailySum(t *testing.T) {
 	require.True(t, before.IsZero())
 }
 
-// The v4.3 pre-mint for mainnet's first date, 2027-01-01, is TSC's schedule
-// total through 2026-12-31, 643 days of cycle 1's amount, and the removed
+// The v4.3 pre-mint for mainnet's first date, 2027-01-15, is TSC's schedule
+// total through 2027-01-14, 657 days of cycle 1's amount, and the removed
 // module's own pro-rata limit through that day is larger by
-// 1,135,482,546,201 aTSC, so the upgrade mints the smaller, new figure. The
-// figure is the one the removed x/distro/limits rules gave before v4.3's
-// move to emission, 4621149897329460000000000 aTSC, to the aTSC.
+// 1,160,205,338,809 aTSC, so the upgrade mints the smaller, new figure,
+// 4721765913756540000000000 aTSC. The day before mainnet's first date is
+// worked out from its entry in distroNetworks, so moving the date moves
+// what this checks.
 func TestDistroPreMintForMainnetsFirstDate(t *testing.T) {
-	through := dayOf(t, "2026-12-31")
-	require.Equal(t, uint32(643), through-DistroOriginDay+1)
+	first, err := distrotypes.DayFromDate(distroNetworkOf("tsc_87878-1").firstDate)
+	require.NoError(t, err)
+	through := first - 1
+	require.Equal(t, "2027-01-14", distrotypes.DateFromDay(through))
+	require.Equal(t, uint32(657), through-DistroOriginDay+1)
 
 	limit, err := DistroLimitRules.AllocationThroughDay(through)
 	require.NoError(t, err)
-	require.Equal(t, "4621149897329460000000000", limit.String())
-	require.Equal(t, aTSCOf("7186.85831622").MulRaw(643).String(), limit.String())
+	require.Equal(t, "4721765913756540000000000", limit.String())
+	require.Equal(t, aTSCOf("7186.85831622").MulRaw(657).String(), limit.String())
 
 	old, err := legacydistro.TotalDistributableThrough(removedDistroParams(), through)
 	require.NoError(t, err)
-	require.Equal(t, "4621149897330595482546201", old.String())
-	require.Equal(t, "1135482546201", old.Sub(limit).String(), "the removed module's limit is the larger")
+	require.Equal(t, "4721765913757700205338809", old.String())
+	require.Equal(t, "1160205338809", old.Sub(limit).String(), "the removed module's limit is the larger")
 }
 
 // The start-up check of TSC design decision D-19, with the values the TSC
@@ -148,7 +152,7 @@ func TestDistroPreMintForMainnetsFirstDate(t *testing.T) {
 // more: the code's schedule gives exactly these, and the maximum supply is
 // 21,000,000 TSC.
 var distroD19Table = []struct{ date, forDay, through string }{
-	{"2027-01-01", "7186858316220000000000", "4628336755645680000000000"},
+	{"2027-01-15", "7186858316220000000000", "4728952772072760000000000"},
 	{"2029-03-28", "7186858316220000000000", "10499999999997420000000000"},
 	{"2029-03-29", "3593429158110000000000", "10503593429155530000000000"},
 	{"2097-03-28", "54831377534600000", "20999919891341634781500000"},
